@@ -1,0 +1,132 @@
+@page
+@using Zoorce.Web.UI.Diagrams
+@using Zoorce.Web.UI.Layout.Components
+@model Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Artifacts.DetailModel
+@{
+    ViewData["Title"] = "Artifact details";
+    var artifact = Model.Artifact;
+    var artifactId = artifact?.Id.ToString() ?? string.Empty;
+    string Timestamp(DateTime? value) => value.HasValue ? $"{value.Value:yyyy-MM-dd HH:mm:ss} UTC" : "—";
+    if (artifact is not null)
+    {
+        ViewData["ZoorceTopBarBack"] = new ZoorceTopBarBackOptions
+        {
+            Visible = true,
+            Label = "Back to artifact versions",
+            Url = Url.Page("./Index", new { orchestrationKey = artifact.OrchestrationDefinitionKey })
+        };
+    }
+}
+
+@section Head {
+    <link rel="stylesheet" href="~/_content/Krackend.Sagas.Orchestrations.Runtime.WebUI/css/orchestrator-runtime.css" asp-append-version="true" />
+}
+
+@if (artifact is not null)
+{
+<section class="od-artifact-detail" data-artifact-detail data-artifact-id="@artifactId">
+    <header class="od-artifact-summary" title="Checksum @artifact.ArtifactChecksum.Value">
+        <div class="od-artifact-detail-identity">
+            <div>
+                <h1>@artifact.OrchestrationDefinitionKey</h1>
+                <div class="od-artifact-summary-meta" aria-label="Artifact status">
+                    <span class="od-artifact-state od-artifact-state-@artifact.Status.ToString().ToLowerInvariant()">@artifact.Status</span>
+                    <span>@artifact.LifecycleStatus</span>
+                    <span>@(artifact.IsActive ? "Ingress active" : "Ingress inactive")</span>
+                    <span>Deployed @Timestamp(artifact.DeployedOnUtc)</span>
+                </div>
+            </div>
+        </div>
+        <label class="od-artifact-version-picker">
+            <span>Version</span>
+            <select data-artifact-version>
+                @foreach (var choice in Model.Versions)
+                {
+                    if (choice.Id == artifactId)
+                    {
+                        <option value="@Url.Page("./Detail", new { artifactId = choice.Id, view = Model.View })" selected>@choice.Version · @choice.Status@(choice.IsActive ? " · active" : "")</option>
+                    }
+                    else
+                    {
+                        <option value="@Url.Page("./Detail", new { artifactId = choice.Id, view = Model.View })">@choice.Version · @choice.Status@(choice.IsActive ? " · active" : "")</option>
+                    }
+                }
+            </select>
+        </label>
+    </header>
+
+    <nav class="od-artifact-detail-tabs" aria-label="Artifact views">
+        <a asp-page="./Detail" asp-route-artifactId="@artifactId" asp-route-view="roadmap" aria-current="@(Model.View == "roadmap" ? "page" : null)">
+            <i class="bi bi-diagram-3" aria-hidden="true"></i> Roadmap
+        </a>
+        <a asp-page="./Detail" asp-route-artifactId="@artifactId" asp-route-view="ingresses" aria-current="@(Model.View == "ingresses" ? "page" : null)">
+            <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i> Ingresses
+        </a>
+    </nav>
+
+    @if (!ViewData.ModelState.IsValid)
+    {
+        <section class="od-artifact-view-error" role="alert">
+            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+            <div><strong>The artifact could not be visualized.</strong><p>@ViewData.ModelState.Values.SelectMany(x => x.Errors).FirstOrDefault()?.ErrorMessage</p></div>
+        </section>
+    }
+    else if (Model.View == "roadmap" && Model.Diagram is not null && Model.Roadmap is not null)
+    {
+        <section class="od-artifact-roadmap" aria-label="Orchestration roadmap">
+            <header>
+                <div class="od-roadmap-heading">
+                    <h2>Execution path</h2>
+                    <div class="od-roadmap-legend" aria-label="Roadmap legend">
+                        <span class="is-trigger">Trigger</span><span class="is-stage">Stage</span><span class="is-task">Task</span><span class="is-parallel">Parallel</span><span class="is-disabled">Disabled</span>
+                    </div>
+                </div>
+                <div class="od-roadmap-counts" aria-label="Roadmap totals">
+                    <span><strong>@Model.Roadmap.TriggerCount</strong> triggers</span>
+                    <span><strong>@Model.Roadmap.StageCount</strong> stages</span>
+                    <span><strong>@Model.Roadmap.TaskCount</strong> tasks</span>
+                    @if (Model.Roadmap.ParallelGroupCount > 0) { <span><strong>@Model.Roadmap.ParallelGroupCount</strong> parallel groups</span> }
+                    @if (Model.Roadmap.BranchCount > 0) { <span><strong>@Model.Roadmap.BranchCount</strong> branches</span> }
+                </div>
+            </header>
+            <div class="od-roadmap-surface">
+                @await Component.InvokeAsync("ZoorceDiagram", Model.Diagram)
+            </div>
+        </section>
+
+        <div class="od-artifact-drawer-backdrop" data-artifact-drawer-backdrop hidden></div>
+        <aside class="od-artifact-node-drawer" data-artifact-node-drawer hidden aria-labelledby="artifact-node-title">
+            <header>
+                <div><p data-artifact-node-kind>Roadmap node</p><h2 id="artifact-node-title" data-artifact-node-title>Details</h2></div>
+                <button type="button" class="od-icon-button" data-artifact-drawer-close aria-label="Close node details" title="Close"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+            </header>
+            <dl data-artifact-node-fields></dl>
+        </aside>
+    }
+    else if (Model.View == "ingresses")
+    {
+        <section class="od-artifact-ingresses" data-artifact-ingresses
+                 data-source="@Url.Page("./Detail", "Ingresses", new { artifactId })">
+            <header>
+                <h2>Ingresses <span data-ingress-count aria-live="polite">Loading…</span></h2>
+            </header>
+            <div class="od-ingress-filters">
+                <label class="od-ingress-search"><span class="visually-hidden">Search</span><i class="bi bi-search" aria-hidden="true"></i><input type="search" data-ingress-search placeholder="Search origin or configuration" /></label>
+                <label><span class="visually-hidden">Role</span><select data-ingress-kind aria-label="Ingress role"><option value="all">All roles</option><option value="Trigger">Trigger</option><option value="Backchannel">Backchannel</option></select></label>
+                <label><span class="visually-hidden">Transport</span><select data-ingress-transport aria-label="Ingress transport"><option value="all">All transports</option><option value="Messaging">Messaging</option><option value="Http">HTTP</option></select></label>
+                <label><span class="visually-hidden">State</span><select data-ingress-active aria-label="Ingress state"><option value="all">All states</option><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
+            </div>
+            <div class="od-ingress-card-grid" data-ingress-cards></div>
+            <div class="od-ingress-empty" data-ingress-empty hidden><i class="bi bi-inboxes" aria-hidden="true"></i><strong>No matching ingresses</strong><p>This version has no projected entry points for the selected filters.</p></div>
+            <p class="od-ingress-load-status" data-ingress-status aria-live="polite"></p>
+            <div data-ingress-sentinel aria-hidden="true"></div>
+            <button type="button" class="z-button z-button-secondary od-ingress-more" data-ingress-more hidden>Load more</button>
+        </section>
+    }
+</section>
+}
+
+@section Scripts {
+    <script src="~/_content/Zoorce.Web.UI.Diagrams/js/zoorce-diagrams.js" asp-append-version="true"></script>
+    <script src="~/_content/Krackend.Sagas.Orchestrations.Runtime.WebUI/js/orchestrator-runtime-artifact-detail.js" asp-append-version="true"></script>
+}

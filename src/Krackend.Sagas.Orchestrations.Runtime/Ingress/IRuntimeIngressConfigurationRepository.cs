@@ -59,6 +59,31 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Ingress
             Id runtimeOrchestrationArtifactId,
             CancellationToken cancellationToken = default);
     }
+
+    /// <summary>
+    /// Provides bounded, read-only ingress pages for operator-facing catalogs.
+    /// Implementations must not use this contract from the runtime processing path.
+    /// </summary>
+    public interface IRuntimeIngressConfigurationUiCatalog
+    {
+        /// <summary>Returns one filtered page of projected ingress configurations for an artifact.</summary>
+        Task<RuntimeIngressConfigurationPage> GetPageByArtifactIdAsync(
+            Id runtimeOrchestrationArtifactId,
+            int page,
+            int pageSize,
+            string search,
+            IngressKind? kind,
+            IngressTransport? transport,
+            bool? isActive,
+            CancellationToken cancellationToken = default);
+    }
+
+    /// <summary>One bounded page of projected ingress configurations.</summary>
+    public sealed record RuntimeIngressConfigurationPage(
+        IReadOnlyCollection<RuntimeIngressConfiguration> Items,
+        long TotalCount,
+        int PageNumber,
+        int PageSize);
 }
 
 namespace Krackend.Sagas.Orchestrations.Runtime.Ingress

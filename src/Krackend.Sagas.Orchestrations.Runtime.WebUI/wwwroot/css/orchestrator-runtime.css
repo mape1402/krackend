@@ -4095,3 +4095,110 @@ html[data-bs-theme="dark"] .od-instance-trace .od-json-view {
 .od-instance-trace .od-data-workspace { min-height: max-content; }
 .od-instance-trace .od-data-workspace > article { min-height: max-content; }
 .od-instance-trace .od-exception-view { height: 20rem; min-height: 12rem; max-height: 65vh; resize: vertical; }
+
+/* Artifact version explorer: one compact workspace, a truthful execution graph and safe ingress facts. */
+body:has([data-artifact-detail]) { height: 100dvh; overflow: hidden; }
+body:has([data-artifact-detail]) .z-app-shell,
+body:has([data-artifact-detail]) .z-page-shell { height: 100%; min-height: 0; }
+body:has([data-artifact-detail]) .z-main { min-height: 0; overflow: hidden; }
+.od-artifact-detail { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: .48rem; height: 100%; min-width: 0; min-height: 0; color: var(--z-text, var(--od-text)); }
+.od-artifact-summary { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-width: 0; padding: .48rem .7rem; border: 1px solid var(--z-border, var(--od-border)); border-radius: .62rem; background: var(--z-surface, var(--od-surface)); }
+.od-artifact-detail-identity { min-width: 0; }
+.od-artifact-detail-identity h1 { margin: 0; font-size: .92rem; font-weight: 760; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.od-artifact-summary-meta { display: flex; align-items: center; flex-wrap: wrap; gap: .15rem .72rem; margin-top: .16rem; color: var(--z-muted, var(--od-muted)); font-size: .62rem; }
+.od-artifact-summary-meta span { position: relative; white-space: nowrap; }
+.od-artifact-summary-meta span + span::before { content: ""; position: absolute; left: -.4rem; top: 50%; width: .18rem; height: .18rem; border-radius: 50%; background: var(--z-border, var(--od-border)); transform: translateY(-50%); }
+.od-icon-button { display: inline-grid; place-items: center; width: 2.2rem; height: 2.2rem; flex: 0 0 auto; border: 1px solid var(--z-border, var(--od-border)); border-radius: .55rem; color: var(--z-text, var(--od-text)); background: var(--z-surface, var(--od-surface)); cursor: pointer; transition: border-color .16s, color .16s, background .16s, transform .16s; }
+.od-icon-button:hover { border-color: var(--z-primary, var(--od-primary)); color: var(--z-primary, var(--od-primary)); background: var(--z-primary-soft, var(--od-subtle)); transform: translateY(-1px); }
+.od-icon-button:focus-visible { outline: 3px solid var(--z-glow, #4a80ff4d); outline-offset: 2px; }
+.od-artifact-version-picker { display: grid; grid-template-columns: auto minmax(10rem, 15rem); align-items: center; gap: .45rem; flex: 0 0 auto; color: var(--z-muted, var(--od-muted)); font-size: .63rem; }
+.od-artifact-version-picker select, .od-ingress-filters select, .od-ingress-filters input { min-height: 2rem; border: 1px solid var(--z-border, var(--od-border)); border-radius: .45rem; padding: .28rem .52rem; color: var(--z-text, var(--od-text)); background: var(--z-surface, var(--od-surface)); font-size: .68rem; }
+.od-artifact-version-picker select:hover, .od-ingress-filters select:hover, .od-ingress-filters input:hover { border-color: var(--z-primary, var(--od-primary)); }
+.od-artifact-state-ready { color: var(--z-success, #087f5b) !important; }
+.od-artifact-state-failed { color: var(--z-danger, #c92a2a) !important; }
+.od-artifact-detail-tabs { display: flex; gap: .25rem; min-height: 2rem; border-bottom: 1px solid var(--z-border, var(--od-border)); }
+.od-artifact-detail-tabs a { display: inline-flex; align-items: center; gap: .35rem; padding: .38rem .68rem; border-bottom: 2px solid transparent; color: var(--z-muted, var(--od-muted)); font-size: .68rem; font-weight: 700; text-decoration: none; transition: color .16s, border-color .16s, background .16s; }
+.od-artifact-detail-tabs a:hover { color: var(--z-primary, var(--od-primary)); background: var(--z-primary-soft, var(--od-subtle)); }
+.od-artifact-detail-tabs a[aria-current="page"] { color: var(--z-primary, var(--od-primary)); border-bottom-color: var(--z-primary, var(--od-primary)); }
+.od-artifact-roadmap, .od-artifact-ingresses { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--z-border, var(--od-border)); border-radius: .68rem; padding: .55rem; background: var(--z-surface, var(--od-surface)); }
+.od-artifact-roadmap > header, .od-artifact-ingresses > header { display: flex; justify-content: space-between; align-items: center; gap: .8rem; flex: 0 0 auto; margin-bottom: .42rem; }
+.od-artifact-roadmap h2, .od-artifact-ingresses h2 { margin: 0; font-size: .82rem; font-weight: 760; }
+.od-roadmap-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .7rem; }
+.od-roadmap-counts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem; }
+.od-roadmap-counts span { padding: .18rem .38rem; border-radius: 999px; color: var(--z-muted, var(--od-muted)); background: var(--z-subtle, var(--od-subtle)); font-size: .59rem; }
+.od-roadmap-counts strong { color: var(--z-text, var(--od-text)); }
+.od-roadmap-legend { display: flex; flex-wrap: wrap; gap: .65rem; margin: 0; color: var(--z-muted, var(--od-muted)); font-size: .59rem; }
+.od-roadmap-legend span { display: inline-flex; align-items: center; gap: .35rem; }
+.od-roadmap-legend span::before { content: ""; width: .5rem; height: .5rem; border-radius: .14rem; background: var(--z-primary, var(--od-primary)); }
+.od-roadmap-legend .is-trigger::before { border-radius: 50%; background: var(--z-success, #087f5b); }
+.od-roadmap-legend .is-stage::before { background: var(--z-info, #1971c2); }
+.od-roadmap-legend .is-parallel::before { transform: rotate(45deg); background: var(--z-warning, #e67700); }
+.od-roadmap-legend .is-disabled::before { background: var(--z-border, var(--od-border)); }
+.od-roadmap-surface { flex: 1 1 0; min-height: 0; overflow: hidden; border: 1px solid var(--z-border, var(--od-border)); border-radius: .52rem; background: var(--z-canvas, var(--od-background)); }
+.od-roadmap-surface [data-z-diagram] {
+    height: 100%;
+    min-height: 0;
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+.od-roadmap-surface .z-diagram-workbench {
+    height: 100%;
+    min-height: 0;
+}
+.od-roadmap-surface [data-z-diagram-canvas] {
+    height: 100%;
+    min-height: 0;
+}
+.od-artifact-drawer-backdrop { position: fixed; inset: 0; z-index: 1090; background: #0005; }
+.od-artifact-node-drawer { position: fixed; z-index: 1100; top: 0; right: 0; bottom: 0; width: min(27rem, 94vw); overflow: auto; border-left: 1px solid var(--z-border, var(--od-border)); padding: 1rem; color: var(--z-text, var(--od-text)); background: var(--z-surface, var(--od-surface)); box-shadow: -12px 0 40px #0003; }
+.od-artifact-node-drawer > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding-bottom: .8rem; border-bottom: 1px solid var(--z-border, var(--od-border)); }
+.od-artifact-node-drawer header p { margin: 0; color: var(--z-primary, var(--od-primary)); font-size: .67rem; font-weight: 750; text-transform: uppercase; letter-spacing: .055em; }
+.od-artifact-node-drawer h2 { margin: .18rem 0 0; font-size: 1.05rem; }
+.od-artifact-node-drawer dl { display: grid; grid-template-columns: minmax(7rem, .7fr) minmax(0, 1.3fr); margin: .75rem 0 0; }
+.od-artifact-node-drawer dt, .od-artifact-node-drawer dd { margin: 0; padding: .55rem .2rem; border-bottom: 1px solid var(--z-border, var(--od-border)); font-size: .72rem; overflow-wrap: anywhere; }
+.od-artifact-node-drawer dt { color: var(--z-muted, var(--od-muted)); }
+.od-artifact-view-error { display: flex; gap: .7rem; padding: 1rem; border: 1px solid var(--z-danger, #c92a2a); border-radius: .75rem; background: var(--z-danger-soft, #fff0f0); }
+.od-artifact-view-error p { margin: .2rem 0 0; }
+.od-artifact-ingresses h2 span { margin-left: .35rem; color: var(--z-primary, var(--od-primary)); font-size: .62rem; font-weight: 700; }
+.od-ingress-filters { display: grid; grid-template-columns: minmax(15rem, 1fr) repeat(3, minmax(8rem, 10rem)); gap: .42rem; flex: 0 0 auto; margin-bottom: .5rem; }
+.od-ingress-filters label { min-width: 0; margin: 0; }
+.od-ingress-search { position: relative; }
+.od-ingress-search i { position: absolute; z-index: 1; left: .58rem; top: 50%; color: var(--z-muted, var(--od-muted)); font-size: .7rem; transform: translateY(-50%); pointer-events: none; }
+.od-ingress-search input { width: 100%; padding-left: 1.7rem; }
+.od-ingress-filters select { width: 100%; }
+.od-ingress-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(22rem, 100%), 1fr)); grid-auto-rows: max-content; align-content: start; gap: .55rem; flex: 1 1 0; min-height: 0; overflow: auto; padding: .08rem .18rem .4rem .02rem; }
+.od-ingress-card { min-width: 0; overflow: hidden; border: 1px solid var(--z-border, var(--od-border)); border-radius: .62rem; background: color-mix(in srgb, var(--z-surface, var(--od-surface)) 96%, var(--z-primary, var(--od-primary))); transition: border-color .16s, transform .16s, box-shadow .16s; }
+.od-ingress-card:hover { border-color: var(--z-primary, var(--od-primary)); transform: translateY(-1px); box-shadow: 0 8px 22px #00000014; }
+.od-ingress-card.is-inactive { opacity: .72; }
+.od-ingress-card > header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .55rem; padding: .62rem .68rem .45rem; }
+.od-ingress-icon { display: inline-grid; place-items: center; width: 1.85rem; height: 1.85rem; border-radius: .48rem; color: var(--z-primary, var(--od-primary)); background: var(--z-primary-soft, var(--od-subtle)); }
+.od-ingress-card header div { min-width: 0; }
+.od-ingress-card header div span { color: var(--z-muted, var(--od-muted)); font-size: .6rem; }
+.od-ingress-card h3 { margin: .06rem 0 0; font-size: .73rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.od-ingress-state { padding: .2rem .4rem; border-radius: 999px; font-size: .6rem; font-weight: 750; }
+.od-ingress-state.is-active { color: var(--z-success, #087f5b); background: var(--z-success-soft, #e6fcf5); }
+.od-ingress-state.is-inactive { color: var(--z-muted, var(--od-muted)); background: var(--z-subtle, var(--od-subtle)); }
+.od-ingress-card-tags { display: flex; flex-wrap: wrap; gap: .28rem; padding: 0 .68rem .52rem; }
+.od-ingress-card-tags span { padding: .16rem .35rem; border: 1px solid color-mix(in srgb, var(--z-border, var(--od-border)) 76%, transparent); border-radius: .35rem; color: var(--z-muted, var(--od-muted)); background: var(--z-surface, var(--od-surface)); font-size: .59rem; }
+.od-ingress-card footer { display: flex; align-items: center; justify-content: space-between; gap: .6rem; min-width: 0; padding: .4rem .68rem; border-top: 1px solid color-mix(in srgb, var(--z-border, var(--od-border)) 76%, transparent); color: var(--z-muted, var(--od-muted)); font-size: .59rem; }
+.od-ingress-card footer code { min-width: 0; max-width: 55%; overflow: hidden; color: var(--z-muted, var(--od-muted)); text-overflow: ellipsis; white-space: nowrap; }
+.od-ingress-retired { margin: 0; padding: .45rem .7rem; color: var(--z-muted, var(--od-muted)); background: var(--z-subtle, var(--od-subtle)); font-size: .62rem; }
+.od-ingress-empty { display: grid; place-items: center; flex: 1 1 0; min-height: 0; color: var(--z-muted, var(--od-muted)); text-align: center; }
+.od-ingress-empty i { font-size: 1.5rem; }
+.od-ingress-empty p { margin: .2rem 0 0; font-size: .72rem; }
+.od-ingress-load-status { margin: .65rem 0 0; color: var(--z-muted, var(--od-muted)); text-align: center; font-size: .68rem; }
+.od-ingress-load-status:empty { display: none; }
+.od-ingress-more { display: block; margin: .5rem auto 0; }
+@media (max-width: 900px) {
+    .od-ingress-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+    body:has([data-artifact-detail]) { height: auto; overflow: auto; }
+    body:has([data-artifact-detail]) .z-main { overflow: visible; }
+    .od-artifact-detail { height: auto; }
+    .od-artifact-summary, .od-artifact-roadmap > header, .od-artifact-ingresses > header { align-items: stretch; flex-direction: column; }
+    .od-artifact-version-picker { grid-template-columns: 1fr; }
+    .od-ingress-filters { grid-template-columns: 1fr; }
+    .od-roadmap-counts { justify-content: flex-start; }
+    .od-roadmap-surface { min-height: 30rem; }
+    .od-ingress-card-grid { max-height: none; overflow: visible; }
+}
