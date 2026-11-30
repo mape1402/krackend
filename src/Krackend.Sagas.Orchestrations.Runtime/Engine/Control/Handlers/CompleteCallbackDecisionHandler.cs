@@ -10,6 +10,7 @@ using Krackend.Sagas.Orchestrations.Runtime.Engine.Payloads;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Persistence;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Validation;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Timeouts;
+using Krackend.Sagas.Orchestrations.Runtime.Health;
 using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json.Nodes;
 
@@ -29,6 +30,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
         private readonly IRuntimeStateTransaction _stateTransaction;
         private readonly ITaskResponseTimeoutScheduler? _timeoutScheduler;
         private readonly IOrchestrationInstanceCoordinator? _coordinator;
+        private readonly RuntimeTrafficCounters _trafficCounters;
 
         public CompleteCallbackDecisionHandler(
             IOrchestrationInstanceRepository instanceRepository,
@@ -42,7 +44,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
             IOrchestrationValidationExecutor validationExecutor,
             IRuntimeStateTransaction stateTransaction = null,
             ITaskResponseTimeoutScheduler? timeoutScheduler = null,
-            IOrchestrationInstanceCoordinator? coordinator = null)
+            IOrchestrationInstanceCoordinator? coordinator = null,
+            RuntimeTrafficCounters trafficCounters = null)
         {
             _instanceRepository = instanceRepository ?? throw new ArgumentNullException(nameof(instanceRepository));
             _stageRepository = stageRepository ?? throw new ArgumentNullException(nameof(stageRepository));
@@ -56,6 +59,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
             _stateTransaction = stateTransaction;
             _timeoutScheduler = timeoutScheduler;
             _coordinator = coordinator;
+            _trafficCounters = trafficCounters;
         }
 
         public async Task HandleAsync(CompleteCallbackDecision decision, CancellationToken cancellationToken = default)
@@ -174,6 +178,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                     ProducedBy = nameof(CompleteCallbackDecisionHandler)
                 }, token);
             }, cancellationToken);
+
+            _trafficCounters?.RecordTaskProcessed(succeeded);
 
             if (_timeoutScheduler?.UsesDurableScheduling == true)
             {

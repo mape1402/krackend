@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Nullable>enable</Nullable>
+    <PackageId>Krackend.Sagas.Orchestrations.Runtime.Gossip.CrowCast</PackageId>
+    <Description>CrowCast replica membership and coalesced gossip adapter for Krackend saga orchestration runtime.</Description>
+    <PackageTags>saga;orchestration;runtime;crowcast;gossip;replicas;dotnet</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="CrowCast" Version="1.1.0" />
+    <PackageReference Include="CrowCast.Akka" Version="1.1.0" />
+    <ProjectReference Include="..\Krackend.Sagas.Orchestrations.Runtime\Krackend.Sagas.Orchestrations.Runtime.csproj" />
+  </ItemGroup>
+</Project>

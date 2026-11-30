@@ -106,11 +106,14 @@ dotnet add package Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework
 dotnet add package Krackend.Sagas.Orchestrations.Runtime.Buffering.Mule
 dotnet add package Krackend.Sagas.Orchestrations.Runtime.Messaging.Pigeon
 dotnet add package Krackend.Sagas.Orchestrations.Runtime.Gossip.Redis
+dotnet add package Krackend.Sagas.Orchestrations.Runtime.Gossip.CrowCast
 dotnet add package Krackend.Sagas.Orchestrations.Runtime.HotState.Redis
 dotnet add package Krackend.Sagas.Orchestrations.Runtime.ButterMorph
 dotnet add package Krackend.Sagas.Orchestrations.Runtime.WebUI
 dotnet add package Krackend.Sagas.Orchestrations.Runtime.Api
 ```
+
+Runtime hosts include a cached functional-health collector and Zoorce dashboard for pipeline progress, durable backlogs, recovery, completion SLA, resources, and optional replica membership. Redis and CrowCast are mutually exclusive host-selected replica providers. See [Runtime functional health](docs/runtime-health-dashboard.md).
 
 Saga orchestration client and schema packages:
 

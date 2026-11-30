@@ -2,6 +2,7 @@ using Krackend.Sagas.Orchestrations.Runtime.DependencyInjection;
 using Krackend.Sagas.Orchestrations.Runtime.Gossip;
 using Krackend.Sagas.Orchestrations.Runtime.Gossip.Redis.Operations;
 using Krackend.Sagas.Orchestrations.Runtime.Operations;
+using Krackend.Sagas.Orchestrations.Runtime.Replication;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -27,6 +28,7 @@ public static class ServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(configuration);
+        RuntimeReplicaProviderRegistration.EnsureSingle(builder.Services, "Redis");
 
         builder.Services.PostConfigure<RuntimeGossipOptions>(options =>
         {
@@ -41,6 +43,8 @@ public static class ServiceCollectionExtensions
         builder.Services.TryAddSingleton<RedisRuntimeReactiveFanout>();
         builder.Services.TryAddSingleton<IRuntimeReactiveFanout>(provider => provider.GetRequiredService<RedisRuntimeReactiveFanout>());
         builder.Services.TryAddSingleton<IRuntimeStatisticsFanout>(provider => provider.GetRequiredService<RedisRuntimeReactiveFanout>());
+        builder.Services.Replace(ServiceDescriptor.Singleton<IRuntimeReplicaDiagnostics>(provider =>
+            provider.GetRequiredService<RedisRuntimeReactiveFanout>()));
         builder.Services.AddHostedService(provider => provider.GetRequiredService<RedisRuntimeReactiveFanout>());
         builder.Services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IRuntimeDependencyProbe, RedisRuntimeGossipDependencyProbe>());

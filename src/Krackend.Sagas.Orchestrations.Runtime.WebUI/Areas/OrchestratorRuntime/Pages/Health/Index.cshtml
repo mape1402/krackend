@@ -1,0 +1,147 @@
+@page
+@using Zoorce.Web.UI.Foundation.Skeleton
+@model Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Health.IndexModel
+@{ ViewData["Title"] = "Runtime health"; }
+@section Head {
+    <link rel="stylesheet" href="/_content/Krackend.Sagas.Orchestrations.Runtime.WebUI/css/orchestrator-runtime.css" asp-append-version="true" />
+    <link rel="stylesheet" href="/_content/Krackend.Sagas.Orchestrations.Runtime.WebUI/css/runtime-health.css" asp-append-version="true" />
+}
+
+<section class="runtime-health" data-runtime-health data-snapshot-url="@Url.Page(null, "Snapshot")" data-history-url="@Url.Page(null, "History")" data-incidents-url="@Url.Page(null, "Incidents")">
+    <section class="runtime-health-dashboard-grid">
+        <article class="runtime-health-activity-panel">
+            <header class="runtime-health-panel-header">
+                <div><h2>Throughput</h2><p>Inputs and task operations processed per second</p></div>
+                <div class="runtime-health-activity-controls">
+                    <label><span class="sr-only">Throughput view</span>
+                        <select data-activity-view>
+                            <option value="flow">Inputs + tasks</option>
+                            <option value="inputs">Inputs</option>
+                            <option value="tasks">Tasks</option>
+                            <option value="reliability">Retries + failures</option>
+                            <option value="all">All signals</option>
+                        </select>
+                    </label>
+                    <b data-health-activity-bucket>Operations / second</b>
+                </div>
+            </header>
+            <figure class="runtime-health-activity-figure">
+                <figcaption><strong data-activity-title>Inputs + tasks</strong><span>Transport-independent runtime throughput</span></figcaption>
+                <div data-health-chart="activity" class="runtime-health-chart"></div>
+            </figure>
+            <div class="runtime-health-throughput-strip" aria-label="Live throughput">
+                <span><small>Trigger inputs</small><strong data-traffic-rate="triggers">—</strong><em data-traffic-total="triggers">—</em></span>
+                <span><small>Backchannels</small><strong data-traffic-rate="backchannels">—</strong><em data-traffic-total="backchannels">—</em></span>
+                <span><small>Events</small><strong data-traffic-rate="events">—</strong><em data-traffic-total="events">—</em></span>
+                <span><small>Dispatched</small><strong data-traffic-rate="dispatched">—</strong><em data-traffic-total="dispatched">—</em></span>
+                <span><small>Processed</small><strong data-traffic-rate="processed">—</strong><em data-traffic-total="processed">—</em></span>
+                <span><small>Retries</small><strong data-traffic-rate="retries">—</strong><em data-traffic-total="retries">—</em></span>
+            </div>
+        </article>
+
+        <article class="runtime-health-pressure-panel">
+            <header class="runtime-health-panel-header"><div><h2>Resources</h2><p data-health-resource-scope>Used against available capacity</p></div></header>
+            <div class="runtime-health-pressure" data-health-pressure></div>
+        </article>
+
+        <article class="runtime-health-readiness-panel">
+            <header class="runtime-health-panel-header"><div><h2>Readiness</h2><p>Can the runtime accept work?</p></div><span class="runtime-health-live-pill">LIVE</span></header>
+            <div class="runtime-health-readiness-ring" data-health-readiness-ring data-status="starting">
+                <div><strong data-health-readiness-verdict>Starting</strong><span>runtime</span></div>
+            </div>
+            <div class="runtime-health-readiness-summary">
+                <strong data-health-readiness-summary>Evaluating checks</strong>
+                <span data-health-readiness-detail>No blocking condition detected yet</span>
+            </div>
+            <button type="button" class="runtime-health-link-button" data-health-readiness-open>View exact checks</button>
+        </article>
+    </section>
+
+    <section class="runtime-health-attention" data-health-attention-panel hidden>
+        <header class="runtime-health-panel-header"><div><h2>Requires action</h2><p>Current conditions that can affect runtime health</p></div><b data-health-attention-count>0</b></header>
+        <div data-health-attention></div>
+    </section>
+
+    <section class="runtime-health-continuity-grid">
+        <article class="runtime-health-heartbeat-panel">
+            <header class="runtime-health-panel-header">
+                <div><h2>Service continuity</h2><p>Heartbeats and exact interruption windows</p></div>
+                <div class="runtime-health-range" aria-label="Dashboard range">
+                    <button type="button" data-history-hours="1" class="is-active">1h</button>
+                    <button type="button" data-history-hours="6">6h</button>
+                    <button type="button" data-history-hours="24">24h</button>
+                    <button type="button" data-history-hours="168">7d</button>
+                    <button type="button" data-history-hours="720">30d</button>
+                </div>
+            </header>
+            <div class="runtime-health-heartbeat-legend"><span><i data-status="healthy"></i>Healthy</span><span><i data-status="degraded"></i>Degraded</span><span><i data-status="unhealthy"></i>Down</span><span><i data-status="unknown"></i>No signal</span></div>
+            <div class="runtime-health-heartbeat" data-health-heartbeat>
+                @await Component.InvokeAsync("ZoorceSkeleton", new ZoorceSkeletonOptions { Shape = ZoorceSkeletonShape.Block, Height = "10rem", AriaLabel = "Loading health heartbeat" })
+            </div>
+            <div class="runtime-health-time-axis" data-health-time-axis></div>
+            <div class="runtime-health-outages" data-health-outages hidden></div>
+        </article>
+
+        <article class="runtime-health-topology-panel">
+            <header class="runtime-health-panel-header">
+                <div><h2>Ingress &amp; replicas</h2><p>Available runtime entry capacity</p></div>
+                <div class="runtime-health-topology-actions">
+                    <b data-health-connectors-summary>Collecting</b>
+                    <button type="button" class="runtime-health-inline-details" data-health-topology-open title="Connector and replica details" aria-label="Open connector and replica details"><i class="bi bi-info-circle" aria-hidden="true"></i></button>
+                </div>
+            </header>
+            <div class="runtime-health-ingress-availability" data-health-ingress-status="starting">
+                <div><strong data-health-ingress-connected>—</strong><span>connected</span></div>
+                <div><strong data-health-ingress-configured>—</strong><span>configured</span></div>
+                <i data-health-ingress-bar></i>
+            </div>
+            <div class="runtime-health-topology-facts">
+                <span><small>Triggers</small><strong data-health-trigger-count>—</strong></span>
+                <span><small>Backchannels</small><strong data-health-backchannel-count>—</strong></span>
+                <span><small>Artifacts ready</small><strong data-health-artifact-ready>—</strong></span>
+                <span><small>Replicas alive</small><strong data-health-replica-alive>—</strong></span>
+            </div>
+        </article>
+    </section>
+
+    <section class="runtime-health-incidents-panel">
+        <div class="runtime-health-incident-toolbar">
+            <label>Severity<select data-incident-severity><option value="">Warnings + errors</option><option value="Warning">Warnings</option><option value="Error">Errors</option><option value="Critical">Critical</option></select></label>
+            <label class="runtime-health-incident-search">Search<input type="search" data-incident-search placeholder="Message, component or replica" /></label>
+            <button type="button" class="runtime-health-refresh-button" data-incident-refresh>
+                <i class="bi bi-arrow-clockwise" aria-hidden="true"></i><span>Refresh</span>
+            </button>
+            <button type="button" class="runtime-health-icon-button" data-incident-focus aria-pressed="false" aria-label="Maximize incidents grid" title="Maximize incidents grid">
+                <i class="bi bi-arrows-fullscreen" aria-hidden="true"></i>
+            </button>
+        </div>
+        <div class="runtime-health-incident-grid-wrap">
+            <table class="runtime-health-incident-grid">
+                <thead><tr><th>Severity</th><th>Incident</th><th>Component</th><th>Replica</th><th>First seen</th><th>Last seen</th><th>Count</th><th><span class="sr-only">View</span></th></tr></thead>
+                <tbody data-health-incidents-body><tr><td colspan="8">Loading incidents…</td></tr></tbody>
+            </table>
+            <div class="runtime-health-incident-sentinel" data-incident-sentinel aria-hidden="true"></div>
+        </div>
+        <footer class="runtime-health-incident-pagination"><span data-incident-page-summary>Loading…</span><span data-incident-load-state>Scroll for more</span></footer>
+    </section>
+
+    <dialog class="runtime-health-diagnostics-dialog" data-health-readiness-dialog>
+        <header><div><h2>Readiness checks</h2><p>The exact signals behind the current Ready, Limited or Blocked verdict</p></div><form method="dialog"><button aria-label="Close readiness checks">×</button></form></header>
+        <section class="runtime-health-diagnostic-section"><h3>Current checks</h3><div class="runtime-health-readiness-groups" data-health-readiness-groups></div></section>
+    </dialog>
+
+    <dialog class="runtime-health-diagnostics-dialog" data-health-topology-dialog>
+        <header><div><h2>Ingress &amp; replica details</h2><p>Configured capacity, live connections and replica membership</p></div><form method="dialog"><button aria-label="Close topology details">×</button></form></header>
+        <section class="runtime-health-diagnostic-section"><h3>By orchestration role</h3><div data-health-connector-roles></div></section>
+        <section class="runtime-health-diagnostic-section"><h3>By transport</h3><div data-health-connector-transports></div></section>
+        <section class="runtime-health-diagnostic-section"><h3>Replica membership</h3><div class="runtime-health-replica-facts"><span><small>Alive</small><strong data-replica-detail="alive">—</strong></span><span><small>Suspect</small><strong data-replica-detail="suspect">—</strong></span><span><small>Dead</small><strong data-replica-detail="dead">—</strong></span><span><small>Left</small><strong data-replica-detail="left">—</strong></span></div><p class="runtime-health-diagnostic-caption" data-replica-provider>Provider unavailable</p></section>
+        <section class="runtime-health-diagnostic-section"><h3>Artifacts</h3><div class="runtime-health-artifact-strip" data-health-artifacts></div></section>
+    </dialog>
+
+    <dialog class="runtime-health-incident-dialog" data-incident-dialog>
+        <form method="dialog"><button class="runtime-health-dialog-close" aria-label="Close">×</button></form>
+        <div data-incident-detail></div>
+    </dialog>
+</section>
+
+@section Scripts { <script src="/_content/Krackend.Sagas.Orchestrations.Runtime.WebUI/js/orchestrator-runtime-health.js" asp-append-version="true"></script> }

@@ -11,12 +11,37 @@ internal sealed class RuntimeForegroundActivity
     private int _active;
     private long _lastActivityTimestamp;
     private readonly AsyncLocal<int> _recoveryBypassDepth = new();
+    private readonly object _interruptGate = new();
+    private CancellationTokenSource _foregroundInterrupt = new();
 
     public ActivityLease Enter()
     {
         Interlocked.Exchange(ref _lastActivityTimestamp, Stopwatch.GetTimestamp());
-        Interlocked.Increment(ref _active);
+        if (Interlocked.Increment(ref _active) == 1)
+        {
+            CancellationTokenSource interrupt;
+            lock (_interruptGate)
+                interrupt = _foregroundInterrupt;
+
+            // SQL command cancellation may execute provider callbacks synchronously.
+            // Schedule it away from intake so yielding diagnostics never add latency
+            // to the foreground operation they are protecting.
+            ThreadPool.UnsafeQueueUserWorkItem(static state =>
+            {
+                try { state.Cancel(); }
+                catch (ObjectDisposedException) { }
+                finally { state.Dispose(); }
+            }, interrupt, preferLocal: false);
+        }
         return new ActivityLease(this);
+    }
+
+    public CancellationTokenSource CreateForegroundInterruptSource(CancellationToken cancellationToken)
+    {
+        lock (_interruptGate)
+            return CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken,
+                _foregroundInterrupt.Token);
     }
 
     public bool ShouldYieldRecovery(TimeSpan quietPeriod)
@@ -45,7 +70,13 @@ internal sealed class RuntimeForegroundActivity
     private void Exit()
     {
         Interlocked.Exchange(ref _lastActivityTimestamp, Stopwatch.GetTimestamp());
-        Interlocked.Decrement(ref _active);
+        if (Interlocked.Decrement(ref _active) != 0)
+            return;
+
+        lock (_interruptGate)
+        {
+            _foregroundInterrupt = new CancellationTokenSource();
+        }
     }
 
     internal readonly struct ActivityLease(RuntimeForegroundActivity owner) : IDisposable

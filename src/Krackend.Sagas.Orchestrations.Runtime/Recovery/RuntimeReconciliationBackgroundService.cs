@@ -2,6 +2,7 @@ using Krackend.Sagas.Orchestrations.Abstractions.Runtime.Storage;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Timeouts;
 using Krackend.Sagas.Orchestrations.Runtime.Ingress;
 using Krackend.Sagas.Orchestrations.Runtime.Operations;
+using Krackend.Sagas.Orchestrations.Runtime.Health;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -20,6 +21,7 @@ internal sealed class RuntimeReconciliationBackgroundService : BackgroundService
     private readonly IOptionsMonitor<RuntimeReconciliationOptions> _options;
     private readonly ILogger<RuntimeReconciliationBackgroundService> _logger;
     private readonly RuntimeForegroundActivity _foregroundActivity;
+    private readonly IRuntimeBackgroundServiceHealthRegistry _health;
     private long _deferredSinceTimestamp;
 
     public RuntimeReconciliationBackgroundService(
@@ -27,7 +29,7 @@ internal sealed class RuntimeReconciliationBackgroundService : BackgroundService
         IRuntimeOperationalStateController stateController,
         IOptionsMonitor<RuntimeReconciliationOptions> options,
         ILogger<RuntimeReconciliationBackgroundService> logger)
-        : this(scopeFactory, stateController, options, logger, null)
+        : this(scopeFactory, stateController, options, logger, null, null)
     {
     }
 
@@ -37,12 +39,24 @@ internal sealed class RuntimeReconciliationBackgroundService : BackgroundService
         IOptionsMonitor<RuntimeReconciliationOptions> options,
         ILogger<RuntimeReconciliationBackgroundService> logger,
         RuntimeForegroundActivity foregroundActivity)
+        : this(scopeFactory, stateController, options, logger, foregroundActivity, null)
+    {
+    }
+
+    public RuntimeReconciliationBackgroundService(
+        IServiceScopeFactory scopeFactory,
+        IRuntimeOperationalStateController stateController,
+        IOptionsMonitor<RuntimeReconciliationOptions> options,
+        ILogger<RuntimeReconciliationBackgroundService> logger,
+        RuntimeForegroundActivity foregroundActivity,
+        IRuntimeBackgroundServiceHealthRegistry health)
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _stateController = stateController ?? throw new ArgumentNullException(nameof(stateController));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _foregroundActivity = foregroundActivity ?? new RuntimeForegroundActivity();
+        _health = health;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -51,6 +65,7 @@ internal sealed class RuntimeReconciliationBackgroundService : BackgroundService
         {
             var options = _options.CurrentValue;
             var interval = TimeSpan.FromSeconds(Math.Max(1, options.ScanIntervalSeconds));
+            _health?.Configure("reconciliation", "Runtime reconciliation", options.Enabled);
 
             if (options.Enabled)
             {
@@ -59,6 +74,10 @@ internal sealed class RuntimeReconciliationBackgroundService : BackgroundService
                 {
                     using (recoveryBypass)
                         await ReconcileIfAvailableAsync(stoppingToken);
+                }
+                else
+                {
+                    _health?.Deferred("reconciliation", "Yielded to foreground orchestration traffic.");
                 }
             }
 
@@ -103,30 +122,42 @@ internal sealed class RuntimeReconciliationBackgroundService : BackgroundService
 
     private async Task ReconcileIfAvailableAsync(CancellationToken cancellationToken)
     {
+        _health?.Started("reconciliation");
         try
         {
             var evaluated = await _stateController.EvaluateAsync(cancellationToken);
             if (evaluated.State == RuntimeOperationalState.Closed)
             {
+                _health?.Deferred("reconciliation", "Runtime is closed by a critical dependency.");
                 return;
             }
 
             await using var scope = _scopeFactory.CreateAsyncScope();
             var reconciler = scope.ServiceProvider.GetRequiredService<IOrchestrationRuntimeReconciler>();
-            await reconciler.ReconcileAsync(DateTime.UtcNow, cancellationToken);
-            await ScheduleReadyArtifactsAsync(scope.ServiceProvider, cancellationToken);
+            var result = await reconciler.ReconcileAsync(DateTime.UtcNow, cancellationToken);
+            scope.ServiceProvider.GetRequiredService<RuntimeRecoveryHealthState>()
+                .Record(result, DateTime.UtcNow);
+            var artifacts = await ScheduleReadyArtifactsAsync(scope.ServiceProvider, cancellationToken);
             await _stateController.EvaluateAsync(cancellationToken);
+            var processed = result.InstancesAdvanced + result.TimeoutsProcessed + result.DeliveriesRecovered +
+                result.CompensationsRecovered + result.DispatchCancellationsReconciled +
+                result.CallbacksRecovered + artifacts;
+            _health?.Succeeded("reconciliation", processed,
+                result.Skipped
+                    ? result.Reason ?? "Reconciliation was skipped."
+                    : $"Observed {result.InstancesObserved:N0} stalled candidates; advanced {result.InstancesAdvanced:N0}.");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
         }
         catch (Exception exception)
         {
+            _health?.Failed("reconciliation", exception);
             _logger.LogError(exception, "Unexpected error while reconciling orchestration runtime state.");
         }
     }
 
-    private static async Task ScheduleReadyArtifactsAsync(
+    private static async Task<int> ScheduleReadyArtifactsAsync(
         IServiceProvider serviceProvider,
         CancellationToken cancellationToken)
     {
@@ -143,5 +174,7 @@ internal sealed class RuntimeReconciliationBackgroundService : BackgroundService
                 RequestedOnUtc = DateTime.UtcNow
             }, cancellationToken);
         }
+
+        return artifacts.Count;
     }
 }

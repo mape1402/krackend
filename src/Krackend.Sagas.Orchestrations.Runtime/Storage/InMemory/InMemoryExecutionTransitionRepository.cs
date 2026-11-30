@@ -3,6 +3,7 @@ using Krackend.Sagas.Orchestrations.Abstractions.Runtime;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime.Reactive;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime.Storage;
 using Krackend.Sagas.Orchestrations.Runtime.Diagnostics;
+using Krackend.Sagas.Orchestrations.Runtime.Health;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.Storage.InMemory
 {
@@ -10,13 +11,16 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Storage.InMemory
     {
         private readonly InMemoryRuntimeStore _store;
         private readonly IRuntimeReactiveEventPublisher _reactiveEventPublisher;
+        private readonly RuntimeTrafficCounters _trafficCounters;
 
         public InMemoryExecutionTransitionRepository(
             InMemoryRuntimeStore store,
-            IRuntimeReactiveEventPublisher reactiveEventPublisher)
+            IRuntimeReactiveEventPublisher reactiveEventPublisher,
+            RuntimeTrafficCounters trafficCounters = null)
         {
             _store = store ?? throw new ArgumentNullException(nameof(store));
             _reactiveEventPublisher = reactiveEventPublisher ?? throw new ArgumentNullException(nameof(reactiveEventPublisher));
+            _trafficCounters = trafficCounters;
         }
 
         public async Task Create(ExecutionTransition transition, CancellationToken cancellationToken = default)
@@ -26,6 +30,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Storage.InMemory
             if (eventData is not null)
             {
                 await _reactiveEventPublisher.Publish(eventData, cancellationToken);
+                _trafficCounters?.RecordEventPublished();
             }
         }
 

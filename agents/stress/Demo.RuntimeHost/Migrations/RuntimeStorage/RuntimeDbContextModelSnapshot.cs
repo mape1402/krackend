@@ -247,9 +247,11 @@ namespace Demo.RuntimeHost.Migrations.RuntimeStorage
                         .HasColumnType("binary(16)");
 
                     b.Property<DateTime?>("ActiveLeaseExpiresOnUtc")
+                        .IsConcurrencyToken()
                         .HasColumnType("datetime2");
 
                     b.Property<string>("ActiveLeaseId")
+                        .IsConcurrencyToken()
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
 
@@ -390,10 +392,6 @@ namespace Demo.RuntimeHost.Migrations.RuntimeStorage
                     b.HasIndex("CorrelationId")
                         .HasAnnotation("Npgsql:IndexOperators", new[] { "varchar_pattern_ops" });
 
-                    b.HasIndex("Id")
-                        .HasDatabaseName("IX_OrchestrationInstances_DispatchCancellationPending_Id")
-                        .HasFilter("[DispatchCancellationPending] = 1");
-
                     b.HasIndex("StartIdempotencyKey")
                         .IsUnique()
                         .HasFilter("[StartIdempotencyKey] IS NOT NULL");
@@ -415,16 +413,24 @@ namespace Demo.RuntimeHost.Migrations.RuntimeStorage
 
                     b.HasIndex("StartedOnUtc", "Id")
                         .IsDescending()
-                        .HasDatabaseName("IX_OrchestrationInstances_Running_StartedOnUtc_Id")
-                        .HasFilter("[Status] = 'Running'");
+                        .HasDatabaseName("IX_OrchestrationInstances_StartedOnUtc_Id");
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("StartedOnUtc", "Id"), new[] { "CorrelationId" });
 
-                    b.HasIndex(new[] { "StartedOnUtc", "Id" }, "PortableCatalogStartedOnUtcId")
-                        .IsDescending()
-                        .HasDatabaseName("IX_OrchestrationInstances_StartedOnUtc_Id");
+                    b.HasIndex("Status", "ExpiresOnUtc", "Id");
 
-                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "StartedOnUtc", "Id" }, "PortableCatalogStartedOnUtcId"), new[] { "CorrelationId" });
+                    b.HasIndex("Status", "IdleExpiresOnUtc", "Id");
+
+                    b.HasIndex(new[] { "Id" }, "SqlServerDispatchCancellationPendingId")
+                        .HasDatabaseName("IX_OrchestrationInstances_DispatchCancellationPending_Id")
+                        .HasFilter("[DispatchCancellationPending] = 1");
+
+                    b.HasIndex(new[] { "StartedOnUtc", "Id" }, "SqlServerRunningStartedOnUtcId")
+                        .IsDescending()
+                        .HasDatabaseName("IX_OrchestrationInstances_Running_StartedOnUtc_Id")
+                        .HasFilter("[Status] = 'Running'");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "StartedOnUtc", "Id" }, "SqlServerRunningStartedOnUtcId"), new[] { "CorrelationId" });
 
                     b.ToTable("OrchestrationInstances", "Runtime");
 
@@ -1302,6 +1308,157 @@ namespace Demo.RuntimeHost.Migrations.RuntimeStorage
                     b.ToTable("RuntimeIngressConfigurations", "Runtime");
                 });
 
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.Health.RuntimeHealthHistoryObservation", b =>
+                {
+                    b.Property<string>("ReplicaId")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("ReplicaBootId")
+                        .HasMaxLength(320)
+                        .HasColumnType("nvarchar(320)");
+
+                    b.Property<DateTime>("ObservedOnUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("AvailableIo")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("AvailableWorkers")
+                        .HasColumnType("int");
+
+                    b.Property<long>("BackchannelMessages")
+                        .HasColumnType("bigint");
+
+                    b.Property<double?>("CpuPercent")
+                        .HasColumnType("float");
+
+                    b.Property<long>("EventsPublished")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("ManagedHeapBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("MaximumIo")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("MaximumWorkers")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("MemoryCeilingBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("PendingWorkItems")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("PrivateMemoryBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("SignalsJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<long>("TaskRetries")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("TasksDispatched")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("TasksFailed")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("TasksProcessed")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("TriggerMessages")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("WorkingSetBytes")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("ReplicaId", "ReplicaBootId", "ObservedOnUtc");
+
+                    b.HasIndex("ObservedOnUtc");
+
+                    b.HasIndex("ReplicaId", "ObservedOnUtc");
+
+                    b.ToTable("RuntimeHealthHistory", "Runtime");
+                });
+
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.Health.RuntimeLogIncidentObservation", b =>
+                {
+                    b.Property<string>("ReplicaBootId")
+                        .HasMaxLength(320)
+                        .HasColumnType("nvarchar(320)");
+
+                    b.Property<DateTime>("BucketOnUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Fingerprint")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
+                    b.Property<int>("EventId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("EventName")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("ExceptionType")
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
+                    b.Property<DateTime>("FirstSeenOnUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("LastSeenOnUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasMaxLength(16384)
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("MessageTemplate")
+                        .IsRequired()
+                        .HasMaxLength(16384)
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<long>("Occurrences")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ReplicaId")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("Severity")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.HasKey("ReplicaBootId", "BucketOnUtc", "Fingerprint");
+
+                    b.HasIndex("LastSeenOnUtc");
+
+                    b.HasIndex("Severity", "LastSeenOnUtc");
+
+                    b.HasIndex("Fingerprint", "ReplicaId", "LastSeenOnUtc");
+
+                    b.ToTable("RuntimeLogIncidents", "Runtime");
+                });
+
             modelBuilder.Entity("Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.Infrastructure.RuntimeDataProtectionKeyEntity", b =>
                 {
                     b.Property<int>("Id")
@@ -1458,14 +1615,16 @@ namespace Demo.RuntimeHost.Migrations.RuntimeStorage
                     b.HasKey("Id");
 
                     b.HasIndex("InstanceId", "Revision")
-                        .IsUnique()
-                        .HasDatabaseName("IX_SagaStatisticsObservations_Pending_InstanceId_Revision")
-                        .HasFilter("[Processed] = 0");
+                        .IsUnique();
 
                     b.HasIndex("OrchestrationKey", "OccurredOnUtc")
                         .HasFilter("[Processed] = 1 AND [StatusChanged] = 1 AND [IsBackfill] = 0");
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("OrchestrationKey", "OccurredOnUtc"), new[] { "Status" });
+
+                    b.HasIndex(new[] { "InstanceId", "Revision" }, "SqlServerPendingStatisticsObservation")
+                        .HasDatabaseName("IX_SagaStatisticsObservations_Pending_InstanceId_Revision")
+                        .HasFilter("[Processed] = 0");
 
                     b.ToTable("SagaStatisticsObservations", "Runtime");
                 });

@@ -11,6 +11,7 @@ using Krackend.Sagas.Orchestrations.Abstractions.Runtime;
 using Krackend.Sagas.Orchestrations.Runtime.Engine;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Timeouts;
 using Microsoft.Extensions.Hosting;
+using Krackend.Sagas.Orchestrations.Runtime.Health;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.Buffering.Mule
 {
@@ -24,6 +25,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Buffering.Mule
         private readonly IMuleBackchannelImmediateDispatcher? _immediateBackchannels;
         private readonly ISagaEngine? _sagaEngine;
         private readonly RuntimeForegroundActivity? _foregroundActivity;
+        private readonly RuntimeTrafficCounters? _trafficCounters;
         private readonly CancellationToken _applicationStopping;
 
         public IntakeBufferMule(
@@ -35,7 +37,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Buffering.Mule
             IMuleBackchannelImmediateDispatcher? immediateBackchannels = null,
             ISagaEngine? sagaEngine = null,
             RuntimeForegroundActivity? foregroundActivity = null,
-            IHostApplicationLifetime? applicationLifetime = null)
+            IHostApplicationLifetime? applicationLifetime = null,
+            RuntimeTrafficCounters? trafficCounters = null)
         {
             _muleClient = muleClient ?? throw new ArgumentNullException(nameof(muleClient));
             _admissionController = admissionController ?? throw new ArgumentNullException(nameof(admissionController));
@@ -45,14 +48,21 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Buffering.Mule
             _immediateBackchannels = immediateBackchannels;
             _sagaEngine = sagaEngine;
             _foregroundActivity = foregroundActivity;
+            _trafficCounters = trafficCounters;
             _applicationStopping = applicationLifetime?.ApplicationStopping ?? CancellationToken.None;
         }
 
         public async Task EnqueueWorkAsync(WorkItem workItem, CancellationToken cancellationToken = default)
         {
+            ArgumentNullException.ThrowIfNull(workItem);
+            _trafficCounters?.RecordIngressReceived(workItem.IngressKind, workItem.IngressTransport);
             using var activity = _foregroundActivity?.Enter();
             var started = Stopwatch.GetTimestamp();
-            try { await EnqueueWorkCoreAsync(workItem, cancellationToken); }
+            try
+            {
+                await EnqueueWorkCoreAsync(workItem, cancellationToken);
+                _trafficCounters?.RecordIngressProcessed(workItem.IngressKind);
+            }
             finally
             {
                 RuntimeConcurrencyMetrics.IntakeMilliseconds.Record(

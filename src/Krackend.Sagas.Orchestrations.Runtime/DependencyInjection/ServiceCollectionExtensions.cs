@@ -21,6 +21,7 @@ using Krackend.Sagas.Orchestrations.Runtime.Engine.Validation;
 using Krackend.Sagas.Orchestrations.Runtime.Execution;
 using Krackend.Sagas.Orchestrations.Runtime.Extensions;
 using Krackend.Sagas.Orchestrations.Runtime.Gossip;
+using Krackend.Sagas.Orchestrations.Runtime.Health;
 using Krackend.Sagas.Orchestrations.Runtime.Ingress;
 using Krackend.Sagas.Orchestrations.Runtime.Ingress.Http;
 using Krackend.Sagas.Orchestrations.Runtime.Ingress.Messaging;
@@ -39,6 +40,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.DependencyInjection
 {
@@ -55,6 +57,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.DependencyInjection
         public static KrackendOrchestrationsRuntimeBuilder AddKrackendOrchestrationsRuntime(this IServiceCollection services)
         {
             services.TryAddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+            services.TryAddSingleton(TimeProvider.System);
             services.TryAddSingleton<IIngressRegistry, IngressRegistry>();
             services.TryAddSingleton<IRuntimeIngressLocalState, RuntimeIngressLocalState>();
             services.TryAddScoped<IGetAllIngressConfigurationsAccessor, DefaultIngressConfigurationAccessor>();
@@ -68,11 +71,23 @@ namespace Krackend.Sagas.Orchestrations.Runtime.DependencyInjection
             services.TryAddScoped<IMessagingIngressAdapter, DefaultMessagingAdapter>();
             services.TryAddScoped<IIntakeBuffer, DefaultIntakeBuffer>();
             services.AddOptions<RuntimeOperationalOptions>().BindConfiguration("Runtime:Operations");
+            services.AddOptions<RuntimeHealthOptions>().BindConfiguration("Runtime:Health");
             services.AddOptions<RuntimeReconciliationOptions>().BindConfiguration("Runtime:Reconciliation");
             services.TryAddSingleton<IRuntimeOperationalStateController, DefaultRuntimeOperationalStateController>();
             services.TryAddSingleton<IRuntimeOperationalStateProvider>(provider =>
                 provider.GetRequiredService<IRuntimeOperationalStateController>());
             services.TryAddSingleton<IRuntimeAdmissionController, DefaultRuntimeAdmissionController>();
+            services.TryAddSingleton<IRuntimeHealthSnapshotProvider, RuntimeHealthSnapshotProvider>();
+            services.TryAddSingleton<IRuntimeBackgroundServiceHealthRegistry, RuntimeBackgroundServiceHealthRegistry>();
+            services.TryAddSingleton<RuntimeTrafficCounters>();
+            services.TryAddSingleton<RuntimeFunctionalPulseState>();
+            services.TryAddSingleton<RuntimeRecoveryHealthState>();
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IRuntimeHealthContributor, OperationalRuntimeHealthContributor>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IRuntimeHealthContributor, ProcessRuntimeHealthContributor>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IRuntimeHealthContributor, BackgroundServicesRuntimeHealthContributor>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IRuntimeHealthContributor, FunctionalPulseRuntimeHealthContributor>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IRuntimeHealthContributor, RecoveryRuntimeHealthContributor>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IRuntimeHealthContributor, RuntimeTrafficHealthContributor>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IRuntimeDependencyProbe, InMemoryRuntimePrimaryPersistenceProbe>());
             services.TryAddScoped<IOrchestrationRuntimeReconciler, DefaultOrchestrationRuntimeReconciler>();
             services.TryAddScoped<ISagaEngine, SagaEngine>();
@@ -141,6 +156,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.DependencyInjection
             services.AddOptions<OrchestrationTimeoutOptions>().BindConfiguration("Runtime:Timeouts");
             services.AddOptions<OrchestrationCoordinationOptions>().BindConfiguration("Runtime:Coordination");
             services.TryAddSingleton<IRuntimeReplicaIdentity, DefaultRuntimeReplicaIdentity>();
+            services.TryAddSingleton<IRuntimeReplicaDiagnostics, LocalRuntimeReplicaDiagnostics>();
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IRuntimeHealthContributor, ReplicaRuntimeHealthContributor>());
             services.TryAddSingleton<OrchestrationInstanceLocalGate>();
             services.TryAddScoped<IOrchestrationInstanceCoordinator, DefaultOrchestrationInstanceCoordinator>();
             // Lease ownership follows ExecutionContext rather than a DI scope. Keeping
@@ -187,6 +204,14 @@ namespace Krackend.Sagas.Orchestrations.Runtime.DependencyInjection
             services.TryAddScoped<IExecutionTransitionRepository, InMemoryExecutionTransitionRepository>();
             services.TryAddScoped<ICompensationExecutionRepository, InMemoryCompensationExecutionRepository>();
             services.TryAddScoped<IRuntimeIngressConfigurationRepository, InMemoryRuntimeIngressConfigurationRepository>();
+            services.TryAddScoped<IRuntimeHealthHistoryStore, NoopRuntimeHealthHistoryStore>();
+            services.TryAddScoped<IRuntimeReplicaResourceStore, NoopRuntimeReplicaResourceStore>();
+            services.TryAddSingleton<RuntimeHealthHistoryBuffer>();
+            services.TryAddSingleton<RuntimeLogIncidentBuffer>();
+            services.TryAddSingleton<IRuntimeLogIncidentDiagnostics>(provider =>
+                provider.GetRequiredService<RuntimeLogIncidentBuffer>());
+            services.TryAddSingleton<IRuntimeLogIncidentStore, InMemoryRuntimeLogIncidentStore>();
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<ILoggerProvider, RuntimeLogIncidentLoggerProvider>());
             services.TryAddScoped<DefaultOrchestrationMessageMetadataAccessor>();
             services.TryAddScoped<IOrchestrationMessageMetadataAccessor>(provider =>
                 provider.GetRequiredService<DefaultOrchestrationMessageMetadataAccessor>());
@@ -207,6 +232,10 @@ namespace Krackend.Sagas.Orchestrations.Runtime.DependencyInjection
             services.AddKeyedScoped<IIngressConector, DefaultHttpIngressConnector>(IngressTransport.Http);
             services.AddKeyedScoped<IRemoteCommandExecutor, MessagingRemoteCommandExecutor>(RemoteCommandTransport.Messaging);
             services.AddHostedService<RuntimeOperationalMonitorBackgroundService>();
+            services.AddHostedService<RuntimeHealthCollectorBackgroundService>();
+            services.AddHostedService<RuntimeHealthHistoryProjectionBackgroundService>();
+            services.AddHostedService<RuntimeLogIncidentProjectionBackgroundService>();
+            services.AddHostedService<RuntimeFunctionalPulseBackgroundService>();
             services.AddHostedService<RuntimeReconciliationBackgroundService>();
             services.AddHostedService<OrchestrationTimeoutBackgroundService>();
             services.AddHostedService<OrchestrationLifetimeBackgroundService>();

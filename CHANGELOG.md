@@ -9,7 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- No unreleased changes.
+### Added
+
+- Add a cached Runtime functional-health dashboard covering pipeline progress, durable backlogs, recovery loops, completion SLA, background workers, dependencies, replicas, and process pressure.
+- Add liveness, readiness, and detailed health endpoints plus an optional host-defined end-to-end functional pulse.
+- Add the optional CrowCast adapter for replica membership, topology, coordinator diagnostics, artifact gossip, and coalesced UI invalidation.
+
+### Changed
+
+- Keep Redis and CrowCast as mutually exclusive optional replica providers selected by the host; Runtime core and health contracts remain provider-neutral.
+- Serve dashboard health from bounded background snapshots so browser refreshes never query durable storage or enter the saga hot path.
+
+### Upgrade notes
+
+- Entity Framework hosts must generate and apply their host-owned migration for the bounded health-history, log-incident, and replica-resource projections before enabling durable dashboard history. Hosts using CrowCast add `Krackend.Sagas.Orchestrations.Runtime.Gossip.CrowCast` and configure exactly one CrowCast transport/discovery strategy. Existing Redis hosts require no provider change.
 
 ------
 

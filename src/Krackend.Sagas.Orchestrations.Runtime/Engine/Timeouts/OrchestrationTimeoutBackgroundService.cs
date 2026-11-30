@@ -1,4 +1,5 @@
 using Krackend.Sagas.Orchestrations.Runtime.Operations;
+using Krackend.Sagas.Orchestrations.Runtime.Health;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -13,13 +14,14 @@ internal sealed class OrchestrationTimeoutBackgroundService : BackgroundService
     private readonly IOptionsMonitor<OrchestrationTimeoutOptions> _options;
     private readonly ILogger<OrchestrationTimeoutBackgroundService> _logger;
     private readonly RuntimeForegroundActivity _foregroundActivity;
+    private readonly IRuntimeBackgroundServiceHealthRegistry _health;
     private long _deferredSinceTimestamp;
 
     public OrchestrationTimeoutBackgroundService(
         IServiceScopeFactory scopeFactory,
         IOptionsMonitor<OrchestrationTimeoutOptions> options,
         ILogger<OrchestrationTimeoutBackgroundService> logger)
-        : this(scopeFactory, options, logger, null)
+        : this(scopeFactory, options, logger, null, null)
     {
     }
 
@@ -28,11 +30,22 @@ internal sealed class OrchestrationTimeoutBackgroundService : BackgroundService
         IOptionsMonitor<OrchestrationTimeoutOptions> options,
         ILogger<OrchestrationTimeoutBackgroundService> logger,
         RuntimeForegroundActivity foregroundActivity)
+        : this(scopeFactory, options, logger, foregroundActivity, null)
+    {
+    }
+
+    public OrchestrationTimeoutBackgroundService(
+        IServiceScopeFactory scopeFactory,
+        IOptionsMonitor<OrchestrationTimeoutOptions> options,
+        ILogger<OrchestrationTimeoutBackgroundService> logger,
+        RuntimeForegroundActivity foregroundActivity,
+        IRuntimeBackgroundServiceHealthRegistry health)
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _foregroundActivity = foregroundActivity ?? new RuntimeForegroundActivity();
+        _health = health;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -41,6 +54,7 @@ internal sealed class OrchestrationTimeoutBackgroundService : BackgroundService
         {
             var options = _options.CurrentValue;
             var interval = TimeSpan.FromSeconds(Math.Max(1, options.ScanIntervalSeconds));
+            _health?.Configure("timeouts", "Timeout and idle recovery", options.Enabled);
 
             if (options.Enabled)
             {
@@ -49,6 +63,10 @@ internal sealed class OrchestrationTimeoutBackgroundService : BackgroundService
                 {
                     using (recoveryBypass)
                         await ProcessTimeoutsAsync(stoppingToken);
+                }
+                else
+                {
+                    _health?.Deferred("timeouts", "Yielded to foreground orchestration traffic.");
                 }
             }
 
@@ -93,6 +111,7 @@ internal sealed class OrchestrationTimeoutBackgroundService : BackgroundService
 
     private async Task ProcessTimeoutsAsync(CancellationToken cancellationToken)
     {
+        _health?.Started("timeouts");
         try
         {
             await using var scope = _scopeFactory.CreateAsyncScope();
@@ -100,6 +119,7 @@ internal sealed class OrchestrationTimeoutBackgroundService : BackgroundService
             if (admission is not null &&
                 !admission.CanAccept(RuntimeAdmissionOperation.TimeoutProcessing))
             {
+                _health?.Deferred("timeouts", "Timeout processing is currently rejected by admission control.");
                 return;
             }
 
@@ -108,21 +128,26 @@ internal sealed class OrchestrationTimeoutBackgroundService : BackgroundService
             var scheduler = scope.ServiceProvider.GetService<ITaskResponseTimeoutScheduler>()
                 ?? new NoopTaskResponseTimeoutScheduler();
             var idleProcessor = scope.ServiceProvider.GetRequiredService<IOrchestrationIdleProcessor>();
-            await idleProcessor.ProcessExpiredAsync(DateTime.UtcNow, cancellationToken: cancellationToken);
+            var idle = await idleProcessor.ProcessExpiredAsync(DateTime.UtcNow, cancellationToken: cancellationToken);
             if (scheduler.UsesDurableScheduling)
             {
-                await scheduler.RepairAsync(take: 100, cancellationToken: cancellationToken);
+                var repaired = await scheduler.RepairAsync(take: 100, cancellationToken: cancellationToken);
+                _health?.Succeeded("timeouts", idle + repaired,
+                    $"Dead-lettered {idle:N0} expired idle instances and repaired {repaired:N0} durable timers.");
                 return;
             }
 
             var processor = scope.ServiceProvider.GetRequiredService<IOrchestrationTimeoutProcessor>();
-            await processor.ProcessDueTimeoutsAsync(DateTime.UtcNow, cancellationToken);
+            var processed = await processor.ProcessDueTimeoutsAsync(DateTime.UtcNow, cancellationToken);
+            _health?.Succeeded("timeouts", idle + processed,
+                $"Dead-lettered {idle:N0} expired idle instances and processed {processed:N0} response timeouts.");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
         }
         catch (Exception exception)
         {
+            _health?.Failed("timeouts", exception);
             _logger.LogError(exception, "Unexpected error while processing orchestration timeouts.");
         }
     }
