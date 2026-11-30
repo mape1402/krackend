@@ -2660,6 +2660,13 @@ public sealed class RuntimeEntityFrameworkRepositoryTests
         await ingress.UpsertForArtifactAsync(first.Id, [Ingress(first.Id, "trigger:one"), Ingress(first.Id, "trigger:two")]);
         await Assert.IsAssignableFrom<IRuntimeSelectiveTriggerIngressRepository>(ingress)
             .DeactivateTriggersAsync(first.Id, ["trigger:one"]);
+        var ingressCatalog = Assert.IsAssignableFrom<IRuntimeIngressConfigurationUiCatalog>(ingress);
+        var ingressPage = await ingressCatalog.GetPageByArtifactIdAsync(first.Id, 1, 1, string.Empty, null, null, null);
+        Assert.Equal(2, ingressPage.TotalCount);
+        Assert.Single(ingressPage.Items);
+        var inactiveIngresses = await ingressCatalog.GetPageByArtifactIdAsync(first.Id, 1, 25, string.Empty, null, null, false);
+        Assert.Equal("trigger:one", Assert.Single(inactiveIngresses.Items).ConfigurationKey);
+        Assert.Equal(2, (await ingressCatalog.GetPageByArtifactIdAsync(first.Id, 1, 25, "EVENTS.SALES", IngressKind.Trigger, IngressTransport.Messaging, null)).TotalCount);
         var groups = await catalog.GetGroups(1, 1, "sales");
         Assert.Equal(1, groups.TotalCount); Assert.Equal(2, Assert.Single(groups.Items).VersionCount);
         var versions = await catalog.GetVersions(first.OrchestrationDefinitionKey, 1, 1, "");

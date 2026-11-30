@@ -9,6 +9,7 @@ using Krackend.Sagas.Orchestrations.Runtime.WebUI.Reactive;
 using Krackend.Sagas.Orchestrations.Runtime.WebUI.Routing;
 using Krackend.Sagas.Orchestrations.WebUI.Shell;
 using Krackend.Sagas.Orchestrations.WebUI.Shell.Navigation;
+using Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Artifacts;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.WebUI;
 
@@ -48,6 +49,8 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<IRuntimeDiagnosticsReader, RuntimeDiagnosticsReader>();
         services.Replace(ServiceDescriptor.Singleton<IRuntimeReactiveEventPublisher, SignalRRuntimeReactiveEventPublisher>());
         services.TryAddSingleton<IRuntimeStatisticsUpdatePublisher, SignalRStatisticsUpdatePublisher>();
+        services.TryAddSingleton<ArtifactRoadmapBuilder>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IRuntimeIngressPresentationDescriptor, DefaultRuntimeIngressPresentationDescriptor>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IConfigureOptions<RazorPagesOptions>, ConfigureRuntimeAreaRoutes>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IOrchestratorNavigationContributor, RuntimeNavigationContributor>());
         return services;

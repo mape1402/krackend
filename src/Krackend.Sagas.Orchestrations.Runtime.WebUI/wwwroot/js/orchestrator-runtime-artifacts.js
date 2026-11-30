@@ -71,6 +71,12 @@
             const url = new URL(root.dataset.indexUrl, location.href); url.searchParams.set('orchestrationKey', item.key);
             link.href = url.toString(); entry.append(link);
         } else {
+            const roadmapEntry = document.createElement('li');
+            const roadmap = make('a', 'dropdown-item', 'View roadmap');
+            roadmap.href = item.roadmapUrl; roadmapEntry.append(roadmap); menu.append(roadmapEntry);
+            const ingressesEntry = document.createElement('li');
+            const ingresses = make('a', 'dropdown-item', 'View ingresses');
+            ingresses.href = item.ingressesUrl; ingressesEntry.append(ingresses); menu.append(ingressesEntry);
             const history = make('button', 'dropdown-item', 'View history');
             history.type = 'button'; history.addEventListener('click', () => showHistory(item)); entry.append(history);
             const exportEntry = document.createElement('li');

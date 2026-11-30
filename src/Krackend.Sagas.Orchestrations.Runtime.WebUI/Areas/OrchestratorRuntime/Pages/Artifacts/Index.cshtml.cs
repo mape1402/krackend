@@ -147,6 +147,8 @@ public sealed class IndexModel : PageModel
             items = result.Items.Select(x => new { id = x.Id.ToString(), key = x.Id.ToString(), x.Version, x.Status, x.LifecycleStatus,
                 x.LastReleaseId, x.LastControlPlaneArtifactId, x.ReleaseStrategy, x.IsActive, x.IngressGeneration, x.Checksum,
                 x.ActiveTriggerCount, x.TotalTriggerCount,
+                roadmapUrl = Url?.Page("./Detail", new { artifactId = x.Id.ToString(), view = "roadmap" }) ?? string.Empty,
+                ingressesUrl = Url?.Page("./Detail", new { artifactId = x.Id.ToString(), view = "ingresses" }) ?? string.Empty,
                 triggerReception = x.IsActive && x.Status == "Ready" ? $"{x.ActiveTriggerCount} of {x.TotalTriggerCount} enabled" : "Not enabled",
                 deployed = x.DeployedOnUtc.ToString("yyyy-MM-dd HH:mm:ss"), x.ActivatedOnUtc, x.ProjectionStartedOnUtc,
                 x.ProjectionCompletedOnUtc, x.ProjectionFailedOnUtc, x.ProjectionError }),

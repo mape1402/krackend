@@ -4,7 +4,7 @@ using Krackend.Sagas.Orchestrations.Runtime.Ingress;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.Storage.InMemory
 {
-    internal sealed class InMemoryRuntimeIngressConfigurationRepository : IRuntimeIngressConfigurationRepository, IRuntimeSelectiveTriggerIngressRepository, IRuntimeReactivatableTriggerIngressRepository
+    internal sealed class InMemoryRuntimeIngressConfigurationRepository : IRuntimeIngressConfigurationRepository, IRuntimeIngressConfigurationUiCatalog, IRuntimeSelectiveTriggerIngressRepository, IRuntimeReactivatableTriggerIngressRepository
     {
         private readonly InMemoryRuntimeStore _store;
 
@@ -142,6 +142,37 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Storage.InMemory
                         IsReadyArtifact(x.RuntimeOrchestrationArtifactId))
                     .OrderBy(x => x.ConfigurationKey)
                     .ToArray());
+
+        public Task<RuntimeIngressConfigurationPage> GetPageByArtifactIdAsync(
+            Id runtimeOrchestrationArtifactId,
+            int page,
+            int pageSize,
+            string search,
+            IngressKind? kind,
+            IngressTransport? transport,
+            bool? isActive,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            page = Math.Max(1, page);
+            pageSize = Math.Clamp(pageSize, 1, 100);
+            var query = _store.IngressConfigurations.Values.Where(x => x.RuntimeOrchestrationArtifactId == runtimeOrchestrationArtifactId);
+            if (kind.HasValue) query = query.Where(x => x.IngressKind == kind.Value);
+            if (transport.HasValue) query = query.Where(x => x.IngressTransport == transport.Value);
+            if (isActive.HasValue) query = query.Where(x => x.IsActive == isActive.Value);
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim();
+                if (term.Length > 512) term = term[..512];
+                query = query.Where(x => x.ConfigurationKey.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    (x.RouteTopic?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (x.RouteVersion?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false));
+            }
+            var rows = query.OrderByDescending(x => x.IsActive).ThenBy(x => x.IngressKind).ThenBy(x => x.ConfigurationKey).ToArray();
+            var skip = (int)Math.Min((long)(page - 1) * pageSize, int.MaxValue);
+            return Task.FromResult(new RuntimeIngressConfigurationPage(
+                rows.Skip(skip).Take(pageSize).ToArray(), rows.LongLength, page, pageSize));
+        }
 
         private bool IsReadyArtifact(Id runtimeOrchestrationArtifactId)
             => _store.Artifacts.TryGetValue(runtimeOrchestrationArtifactId, out var artifact) &&
