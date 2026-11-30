@@ -18,6 +18,7 @@ using Krackend.Sagas.Orchestrations.Runtime.Api;
 using Krackend.Sagas.Orchestrations.Runtime.Distribution;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Recovery;
 using Krackend.Sagas.Orchestrations.Runtime.Gossip;
+using Krackend.Sagas.Orchestrations.Runtime.Health;
 using Krackend.Sagas.Orchestrations.Runtime.Ingress;
 using Krackend.Sagas.Orchestrations.Runtime.Diagnostics;
 using Microsoft.AspNetCore.Builder;
@@ -360,6 +361,33 @@ public sealed class RestApiEndpointRouteBuilderTests
         Assert.Equal("/api/v1/control-plane", InvokeControlPlanePrivate<string>("NormalizePrefix", [typeof(string)], [null]));
         Assert.Equal("/api/v1/control-plane", InvokeControlPlanePrivate<string>("NormalizePrefix", [typeof(string)], [" "]));
         Assert.Equal("/custom/control", InvokeControlPlanePrivate<string>("NormalizePrefix", [typeof(string)], ["/custom/control/"]));
+    }
+
+    [Fact]
+    public async Task RuntimeHealthEndpointsUseCachedFunctionalSnapshot()
+    {
+        var health = Substitute.For<IRuntimeHealthSnapshotProvider>();
+        health.Current.Returns(new RuntimeHealthSnapshot(
+            DateTime.UtcNow,
+            RuntimeHealthStatus.Unhealthy,
+            "Dispatch backlog is stalled.",
+            [new RuntimeHealthComponentSnapshot(
+                "backlog:dispatch", "Dispatch backlog", "Dispatch",
+                RuntimeHealthStatus.Unhealthy, RuntimeHealthCriticality.Critical)],
+            []));
+
+        await using var app = BuildApp(
+            services => services.AddSingleton(health),
+            endpoints => endpoints.MapKrackendOrchestrationsRuntimeApi());
+
+        var detailed = await Invoke(app, "GET", "/api/v1/runtime/health");
+        var ready = await Invoke(app, "GET", "/api/v1/runtime/health/ready");
+        var live = await Invoke(app, "GET", "/api/v1/runtime/health/live");
+
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, detailed.StatusCode);
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, ready.StatusCode);
+        Assert.Equal(StatusCodes.Status200OK, live.StatusCode);
+        Assert.Contains("dispatch backlog is stalled", detailed.Body, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

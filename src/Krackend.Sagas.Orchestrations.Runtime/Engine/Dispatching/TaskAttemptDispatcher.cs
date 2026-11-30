@@ -13,6 +13,7 @@ using Krackend.Sagas.Orchestrations.Runtime.Execution;
 using Krackend.Sagas.Orchestrations.Runtime.Ingress;
 using Krackend.Sagas.Orchestrations.Runtime.Metadata;
 using Microsoft.Extensions.DependencyInjection;
+using Krackend.Sagas.Orchestrations.Runtime.Health;
 
 internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
 {
@@ -34,6 +35,7 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
     private readonly IRuntimeStorageUnitOfWork _storageUnitOfWork;
     private readonly IOrchestrationInstanceCoordinator _instanceCoordinator;
     private readonly IServiceProvider _serviceProvider;
+    private readonly RuntimeTrafficCounters _trafficCounters;
 
     public TaskAttemptDispatcher(
         ITaskRuntimeAdapterRegistry adapterRegistry,
@@ -49,7 +51,8 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
         IRuntimeStorageUnitOfWork storageUnitOfWork,
         IOrchestrationPropagationMetadataStore propagationMetadataStore = null,
         IOrchestrationInstanceCoordinator instanceCoordinator = null,
-        IServiceProvider serviceProvider = null)
+        IServiceProvider serviceProvider = null,
+        RuntimeTrafficCounters trafficCounters = null)
     {
         _adapterRegistry = adapterRegistry ?? throw new ArgumentNullException(nameof(adapterRegistry));
         _taskRepository = taskRepository ?? throw new ArgumentNullException(nameof(taskRepository));
@@ -65,6 +68,7 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
         _propagationMetadataStore = propagationMetadataStore ?? new DefaultOrchestrationPropagationMetadataStore();
         _instanceCoordinator = instanceCoordinator;
         _serviceProvider = serviceProvider;
+        _trafficCounters = trafficCounters;
     }
 
     public async Task DispatchAsync(TaskAttemptDispatchRequest request, CancellationToken cancellationToken = default)
@@ -282,6 +286,9 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
             }
 
             await provider.DispatchAsync(activation.Envelope, cancellationToken);
+            _trafficCounters?.RecordTaskDispatched();
+            if (request.Kind == TaskAttemptDispatchKind.Retry)
+                _trafficCounters?.RecordTaskRetry();
 
             if (provider is not IExecutionDispatchLifecycleProvider { OwnsDispatchLifecycle: true })
             {

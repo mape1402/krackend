@@ -94,11 +94,14 @@ public sealed class UnconsumedQueueTimeoutReproductionTests(RuntimeRealInfrastru
             Assert.Equal(0u, queue.ConsumerCount);
             Assert.Equal(1u, queue.MessageCount);
         }
-        var timeouts = await runtime.QueryAsync(db => db.ExecutionTransitions.AsNoTracking()
-            .Where(transition => transition.TransitionType == "TaskTimedOut")
-            .ToArrayAsync());
-        Assert.Equal(3, timeouts.Length);
-        Assert.Equal(3, timeouts.Select(transition => transition.TaskExecutionId).Distinct().Count());
+        await PollingAssert.EventuallyAsync(
+            () => runtime.QueryAsync(db => db.ExecutionTransitions.AsNoTracking()
+                .Where(transition => transition.TransitionType == "TaskTimedOut")
+                .ToArrayAsync()),
+            timeouts => timeouts.Length == 3 &&
+                timeouts.Select(transition => transition.TaskExecutionId).Distinct().Count() == 3,
+            "Each timed-out parallel task must persist its own timeout transition.",
+            TimeSpan.FromSeconds(15));
     }
 }
 

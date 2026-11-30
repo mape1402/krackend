@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime.Reactive;
 using Krackend.Sagas.Orchestrations.Runtime.Gossip;
+using Krackend.Sagas.Orchestrations.Runtime.Replication;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -11,22 +12,41 @@ using StackExchange.Redis;
 namespace Krackend.Sagas.Orchestrations.Runtime.Gossip.Redis;
 
 /// <summary>Best-effort Redis fanout for runtime-monitor notifications.</summary>
-public sealed class RedisRuntimeReactiveFanout : BackgroundService, IRuntimeReactiveFanout, IRuntimeStatisticsFanout, IRuntimeReactiveFanoutHealth
+public sealed class RedisRuntimeReactiveFanout : BackgroundService, IRuntimeReactiveFanout,
+    IRuntimeStatisticsFanout, IRuntimeReactiveFanoutHealth, IRuntimeReplicaDiagnostics
 {
     private static readonly JsonSerializerOptions SerializerOptions = CreateSerializerOptions();
     private readonly string _origin = Guid.NewGuid().ToString("N");
     private readonly RuntimeGossipOptions _options;
     private readonly IRedisRuntimeReactiveConnectionFactory _connectionFactory;
     private readonly ILogger<RedisRuntimeReactiveFanout> _logger;
+    private readonly IRuntimeReplicaIdentity _replicaIdentity;
+    private readonly TimeProvider _clock;
     private IConnectionMultiplexer _connection;
     private ISubscriber _subscriber;
     private int _synchronized;
+    private long _published;
+    private long _received;
+    private long _resyncs;
+    private long _failures;
 
     public RedisRuntimeReactiveFanout(IOptions<RuntimeGossipOptions> options, IRedisRuntimeReactiveConnectionFactory connectionFactory, ILogger<RedisRuntimeReactiveFanout> logger)
+        : this(options, connectionFactory, logger, null, null)
+    {
+    }
+
+    public RedisRuntimeReactiveFanout(
+        IOptions<RuntimeGossipOptions> options,
+        IRedisRuntimeReactiveConnectionFactory connectionFactory,
+        ILogger<RedisRuntimeReactiveFanout> logger,
+        IRuntimeReplicaIdentity replicaIdentity,
+        TimeProvider clock)
     {
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _connectionFactory = connectionFactory ?? throw new ArgumentNullException(nameof(connectionFactory));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _replicaIdentity = replicaIdentity;
+        _clock = clock ?? TimeProvider.System;
     }
 
     /// <inheritdoc />
@@ -41,6 +61,28 @@ public sealed class RedisRuntimeReactiveFanout : BackgroundService, IRuntimeReac
 
     /// <inheritdoc />
     public event Action<bool> SynchronizationChanged;
+
+    /// <inheritdoc />
+    public RuntimeReplicaProviderSnapshot Current => new(
+        "Redis",
+        _options.Enabled,
+        IsSynchronized,
+        RuntimeReplicaProviderCapabilities.Fanout | RuntimeReplicaProviderCapabilities.Resynchronization,
+        _replicaIdentity?.ReplicaBootId ?? _origin,
+        null,
+        _clock.GetUtcNow().UtcDateTime,
+        Array.Empty<RuntimeReplicaMemberSnapshot>(),
+        new Dictionary<string, long>(StringComparer.Ordinal)
+        {
+            ["published"] = Interlocked.Read(ref _published),
+            ["received"] = Interlocked.Read(ref _received),
+            ["resyncs"] = Interlocked.Read(ref _resyncs),
+            ["failures"] = Interlocked.Read(ref _failures)
+        },
+        !_options.Enabled
+            ? "Redis gossip is not enabled."
+            : IsSynchronized ? "Redis fanout is synchronized; membership is not provided by this adapter."
+            : "Redis fanout is not synchronized.");
 
     /// <inheritdoc />
     public async Task PublishStatisticsUpdatedAsync(CancellationToken cancellationToken = default)
@@ -108,11 +150,13 @@ public sealed class RedisRuntimeReactiveFanout : BackgroundService, IRuntimeReac
         {
             await subscriber.PublishAsync(RedisChannel.Literal(_options.ReactiveChannelName), payload)
                 .WaitAsync(TimeSpan.FromSeconds(1), cancellationToken);
+            Interlocked.Increment(ref _published);
             UpdateSynchronization();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch
         {
+            Interlocked.Increment(ref _failures);
             SetSynchronized(false);
             throw;
         }
@@ -151,7 +195,12 @@ public sealed class RedisRuntimeReactiveFanout : BackgroundService, IRuntimeReac
             UpdateSynchronization();
             var message = JsonSerializer.Deserialize<Message>(payload.ToString(), SerializerOptions);
             if (message is null || message.Origin == _origin) return;
-            if (message.Kind == "resync") RaiseResync();
+            Interlocked.Increment(ref _received);
+            if (message.Kind == "resync")
+            {
+                Interlocked.Increment(ref _resyncs);
+                RaiseResync();
+            }
             else if (message.Kind == "statistics") Updated?.Invoke();
             else if (message.Kind == "event" && message.Event is not null) Received?.Invoke(message.Event);
         }

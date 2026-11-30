@@ -13,6 +13,8 @@ using Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.Ingress;
 using Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.Infrastructure;
 using Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.Repositories;
 using Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.HotState;
+using Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.Health;
+using Krackend.Sagas.Orchestrations.Runtime.Health;
 using Krackend.Sagas.Orchestrations.Runtime.Statistics;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -139,6 +141,13 @@ public static class ServiceCollectionExtensions
         services.Replace(ServiceDescriptor.Scoped<IRuntimeExtensionPackageRepository, RuntimeExtensionPackageRepository>());
         services.TryAddSingleton<RuntimeSchemaProbeCache>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IRuntimeDependencyProbe, EntityFrameworkRuntimePrimaryPersistenceProbe>());
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IRuntimeHealthContributor, EntityFrameworkRuntimeHealthContributor>());
+        services.TryAddScoped<EntityFrameworkRuntimeHealthHistoryStore>();
+        services.Replace(ServiceDescriptor.Scoped<IRuntimeHealthHistoryStore>(provider =>
+            provider.GetRequiredService<EntityFrameworkRuntimeHealthHistoryStore>()));
+        services.Replace(ServiceDescriptor.Scoped<IRuntimeReplicaResourceStore>(provider =>
+            provider.GetRequiredService<EntityFrameworkRuntimeHealthHistoryStore>()));
+        services.Replace(ServiceDescriptor.Scoped<IRuntimeLogIncidentStore, EntityFrameworkRuntimeLogIncidentStore>());
         services.Replace(ServiceDescriptor.Scoped<IRuntimeArtifactProjectionScheduler, EntityFrameworkRuntimeArtifactProjectionScheduler>());
         services.Replace(ServiceDescriptor.Scoped<IRuntimeIngressStandupScheduler, EntityFrameworkRuntimeIngressStandupScheduler>());
         services.Replace(ServiceDescriptor.Scoped<IGetAllIngressConfigurationsAccessor, RuntimeIngressConfigurationAccessor>());

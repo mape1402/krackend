@@ -367,3 +367,7 @@ agents/stress/Payments/src/Payments.Api/*
 # MFractors (Xamarin productivity tool) working folder 
 .mfractor/
 /agents/runtime-artifact-ingress-synchronization-plan.md
+
+# Local inspection and package-output artifacts
+/.tmp-ilspy-*/
+/nupkgs/

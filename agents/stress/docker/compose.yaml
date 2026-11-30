@@ -222,7 +222,6 @@ services:
       Demo__SmtpHost: mailpit
       Demo__SmtpPort: "1025"
       Demo__TestingEnabled: "true"
-      Runtime__Replica__ReplicaId: "demo-runtime"
       # Statistics are a derived read model. Keep its batch projector out of the
       # latency lab so it cannot preempt functional saga commits every ten seconds.
       # The dashboard falls back to canonical execution state when observations are

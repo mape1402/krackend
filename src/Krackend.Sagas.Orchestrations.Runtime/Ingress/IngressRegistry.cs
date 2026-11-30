@@ -7,7 +7,7 @@ using System.Collections.Concurrent;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.Ingress
 {
-    internal class IngressRegistry : IIngressRegistry, IStagedIngressRegistry, IRollbackIngressRegistry, IRefreshIngressRegistry, IArchivedRecoveryIngressRegistry, IArchivedRecoveryIngressCleanup
+    internal class IngressRegistry : IIngressRegistry, IStagedIngressRegistry, IRollbackIngressRegistry, IRefreshIngressRegistry, IArchivedRecoveryIngressRegistry, IArchivedRecoveryIngressCleanup, IRuntimeIngressDiagnostics
     {
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly IRuntimeIngressLocalState _localState;
@@ -175,6 +175,23 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Ingress
         public IReadOnlyCollection<string> GetLocalArtifactIds()
             => _connectors.Where(x => !x.Value.IsEmpty).Select(x => x.Key).ToArray();
 
+        public RuntimeIngressDiagnosticsSnapshot GetSnapshot()
+        {
+            var connectors = _connectors.Values.SelectMany(value => value.Values).ToArray();
+            return new RuntimeIngressDiagnosticsSnapshot(
+                _connectors.Count(value => !value.Value.IsEmpty),
+                connectors.Length,
+                connectors.Count(value => value.IngressKind == IngressKind.Trigger),
+                connectors.Count(value => value.IngressKind == IngressKind.Backchannel),
+                connectors.Count(value => value.IngressTransport == IngressTransport.Messaging),
+                connectors.Count(value => value.IngressTransport == IngressTransport.Http))
+            {
+                Transports = connectors
+                    .GroupBy(value => value.IngressTransport.ToString(), StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase)
+            };
+        }
+
         public async Task<bool> ShutDownIfArchivedAsync(string artifactId, CancellationToken cancellationToken = default)
         {
             if (!System.Ulid.TryParse(artifactId, out var parsed)) return false;
@@ -221,7 +238,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Ingress
 
                 if (!connectorRegistrations.TryAdd(
                     configuration.Id,
-                    new IngressConnectorRegistration(configuration.Id, configuration.IngressTransport)))
+                    new IngressConnectorRegistration(configuration.Id, configuration.IngressTransport, configuration.IngressKind)))
                 {
                     if (verifyExisting || refreshExisting)
                     {
@@ -245,7 +262,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Ingress
                 try
                 {
                     await connector.ConnectAsync(configuration, cancellationToken);
-                    added?.Add(new IngressConnectorRegistration(configuration.Id, configuration.IngressTransport));
+                    added?.Add(new IngressConnectorRegistration(configuration.Id, configuration.IngressTransport, configuration.IngressKind));
                 }
                 catch
                 {

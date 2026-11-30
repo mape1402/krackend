@@ -1,3 +1,5 @@
+#nullable enable
+
 using Microsoft.Extensions.Options;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.Replication;
@@ -33,6 +35,17 @@ internal sealed class DefaultRuntimeReplicaIdentity : IRuntimeReplicaIdentity
 
     private static string ResolveReplicaId(RuntimeReplicaOptions options)
     {
+        if (IsKubernetes())
+        {
+            var podIdentity = FirstValue("POD_NAME", "HOSTNAME", "POD_UID", "KUBERNETES_POD_UID");
+            if (!string.IsNullOrWhiteSpace(podIdentity))
+            {
+                return string.IsNullOrWhiteSpace(options.ReplicaId)
+                    ? podIdentity
+                    : $"{options.ReplicaId}-{podIdentity}";
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(options.ReplicaId))
         {
             return options.ReplicaId;
@@ -57,6 +70,23 @@ internal sealed class DefaultRuntimeReplicaIdentity : IRuntimeReplicaIdentity
         }
 
         return $"{Environment.MachineName}-{Environment.ProcessId}";
+    }
+
+    private static bool IsKubernetes() =>
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("KUBERNETES_SERVICE_HOST")) ||
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("POD_NAME")) ||
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("POD_UID")) ||
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("KUBERNETES_POD_UID"));
+
+    private static string? FirstValue(params string[] names)
+    {
+        foreach (var name in names)
+        {
+            var value = Environment.GetEnvironmentVariable(name);
+            if (!string.IsNullOrWhiteSpace(value)) return value;
+        }
+
+        return null;
     }
 
     private static string NormalizeReplicaId(string value)

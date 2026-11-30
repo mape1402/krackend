@@ -1,0 +1,41 @@
+.runtime-health-activity-panel > header { align-items: center; }
+
+.runtime-health-activity-controls { display: flex; align-items: center; gap: .8rem; }
+.runtime-health-activity-controls > div { display: flex; padding: .16rem; border-radius: .48rem; background: var(--rh-surface-muted); }
+.runtime-health-activity-controls button { min-width: 2rem; padding: .25rem .42rem; border: 0; border-radius: .35rem; color: var(--rh-muted); background: transparent; font: inherit; font-size: .58rem; font-weight: 700; cursor: pointer; }
+.runtime-health-activity-controls button.is-active { color: var(--rh-primary); background: var(--rh-surface); box-shadow: 0 1px 4px color-mix(in srgb, var(--rh-text) 14%, transparent); }
+.runtime-health-activity-legend { display: flex; align-items: center; gap: .28rem; color: var(--rh-muted); font-size: .6rem; }
+.runtime-health-activity-legend i { width: .42rem; height: .42rem; border-radius: 50%; background: var(--rh-success); }
+.runtime-health-activity-legend i[data-series="backlog"] { margin-left: .25rem; background: var(--rh-warning); }
+.runtime-health-activity-legend i[data-series="stalled"] { margin-left: .25rem; background: var(--rh-danger); }
+
+.runtime-health-chart { position: relative; min-height: 11rem; margin-top: .35rem; }
+.runtime-health-chart svg { display: block; width: 100%; height: 12rem; overflow: visible; }
+.runtime-health-chart-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: .55rem; color: var(--rh-muted); background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--rh-surface-muted) 45%, transparent)); }
+.runtime-health-chart-empty[hidden] { display: none; }
+.runtime-health-chart-empty span { color: var(--rh-text); font-size: .7rem; font-weight: 700; }
+.runtime-health-chart-empty small { margin-top: .1rem; font-size: .6rem; }
+
+.runtime-health-chart-grid { stroke: color-mix(in srgb, var(--rh-border) 80%, transparent); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.runtime-health-chart-label,
+.runtime-health-chart-time { fill: var(--rh-muted); font-size: 10px; }
+.runtime-health-chart-area { fill: color-mix(in srgb, var(--rh-success) 10%, transparent); }
+.runtime-health-chart-line { fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.runtime-health-chart-line-active { stroke: var(--rh-success); }
+.runtime-health-chart-line-backlog { stroke: var(--rh-warning); }
+.runtime-health-chart-line-stalled { stroke: var(--rh-danger); stroke-dasharray: 4 3; }
+.runtime-health-chart-point { stroke: var(--rh-surface); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.runtime-health-chart-point-active { fill: var(--rh-success); }
+.runtime-health-chart-point-backlog { fill: var(--rh-warning); }
+.runtime-health-chart-point-stalled { fill: var(--rh-danger); }
+
+.runtime-health-activity-panel > footer { display: flex; justify-content: space-between; gap: 1rem; color: var(--rh-muted); font-size: .6rem; }
+.runtime-health-activity-panel > footer b { color: var(--rh-text); font-weight: 700; }
+
+@media (max-width: 720px) {
+    .runtime-health-activity-panel > header { align-items: flex-start; }
+    .runtime-health-activity-controls { align-items: flex-end; flex-direction: column-reverse; gap: .25rem; }
+    .runtime-health-activity-legend { font-size: .56rem; }
+    .runtime-health-chart { min-height: 9.5rem; }
+    .runtime-health-chart svg { height: 10rem; }
+}

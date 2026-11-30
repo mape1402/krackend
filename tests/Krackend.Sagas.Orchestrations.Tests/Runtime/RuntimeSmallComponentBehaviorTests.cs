@@ -391,6 +391,27 @@ public sealed class RuntimeSmallComponentBehaviorTests
     }
 
     [Fact]
+    public void DefaultRuntimeReplicaIdentityAppendsThePodNameToConfiguredKubernetesIdentity()
+    {
+        var previousServiceHost = Environment.GetEnvironmentVariable("KUBERNETES_SERVICE_HOST");
+        var previousPodName = Environment.GetEnvironmentVariable("POD_NAME");
+        try
+        {
+            Environment.SetEnvironmentVariable("KUBERNETES_SERVICE_HOST", "10.0.0.1");
+            Environment.SetEnvironmentVariable("POD_NAME", "runtime-7cbf8959c6-q2x4j");
+
+            var identity = CreateReplicaIdentity(new RuntimeReplicaOptions { ReplicaId = "orders" });
+
+            Assert.Equal("orders-runtime-7cbf8959c6-q2x4j", identity.ReplicaId);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("KUBERNETES_SERVICE_HOST", previousServiceHost);
+            Environment.SetEnvironmentVariable("POD_NAME", previousPodName);
+        }
+    }
+
+    [Fact]
     public async Task DefaultIntakeBufferRejectsWorkWhenNoBufferIsConfigured()
     {
         var buffer = new DefaultIntakeBuffer(NullLogger<DefaultIntakeBuffer>.Instance);

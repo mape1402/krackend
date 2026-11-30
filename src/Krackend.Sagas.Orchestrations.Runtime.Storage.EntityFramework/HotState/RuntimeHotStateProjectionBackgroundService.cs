@@ -7,16 +7,19 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Krackend.Sagas.Orchestrations.Runtime.Health;
 
 internal sealed class RuntimeHotStateProjectionBackgroundService(
     IRuntimeHotStateStore hotState,
     IServiceScopeFactory scopeFactory,
     ILogger<RuntimeHotStateProjectionBackgroundService> logger,
     IOptions<RuntimeEntityFrameworkStorageOptions> storageOptions,
-    RuntimeHotStateProjectionActivity activity) : BackgroundService
+    RuntimeHotStateProjectionActivity activity,
+    IRuntimeBackgroundServiceHealthRegistry? health = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        health?.Configure("hot-state-projection", "Hot-state durable projection", hotState.IsEnabled);
         if (!hotState.IsEnabled) return;
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -44,14 +47,19 @@ internal sealed class RuntimeHotStateProjectionBackgroundService(
                 {
                     activity.MarkDrained();
                     await hotState.CleanupProjectedTerminalStateAsync(100, stoppingToken);
+                    health?.Succeeded("hot-state-projection", summary: "Hot-state journal is fully projected.");
                     continue;
                 }
+                health?.Started("hot-state-projection");
                 await using var scope = scopeFactory.CreateAsyncScope();
                 await scope.ServiceProvider.GetRequiredService<IRuntimeHotStateProjectionSink>()
                     .ProjectAsync(lease.Batches, stoppingToken);
                 await hotState.AcknowledgeProjectionAsync(lease, stoppingToken);
+                var projected = lease.Batches.Count;
                 lease = null;
                 await hotState.CleanupProjectedTerminalStateAsync(100, stoppingToken);
+                health?.Succeeded("hot-state-projection", projected,
+                    $"Projected {projected:N0} hot-state batches to durable storage.");
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -59,6 +67,7 @@ internal sealed class RuntimeHotStateProjectionBackgroundService(
             }
             catch (Exception exception)
             {
+                health?.Failed("hot-state-projection", exception);
                 logger.LogError(exception, "Runtime hot-state durable projection failed.");
                 if (lease is not null)
                 {

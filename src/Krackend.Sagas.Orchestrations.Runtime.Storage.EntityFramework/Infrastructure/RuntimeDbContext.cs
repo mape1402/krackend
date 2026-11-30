@@ -4,6 +4,7 @@ using Krackend.Sagas.Orchestrations.Runtime.Distribution;
 using Krackend.Sagas.Orchestrations.Runtime.Extensions;
 using Krackend.Sagas.Orchestrations.Runtime.Ingress;
 using Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework;
+using Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.Health;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Options;
@@ -93,6 +94,8 @@ public sealed class RuntimeDbContext : DbContext
 
     internal DbSet<SagaFailureEvent> SagaFailureEvents => Set<SagaFailureEvent>();
     internal DbSet<SagaFailureBackfillCheckpoint> SagaFailureBackfillCheckpoints => Set<SagaFailureBackfillCheckpoint>();
+    internal DbSet<RuntimeHealthHistoryObservation> RuntimeHealthHistory => Set<RuntimeHealthHistoryObservation>();
+    internal DbSet<RuntimeLogIncidentObservation> RuntimeLogIncidents => Set<RuntimeLogIncidentObservation>();
 
     public DbSet<StageExecution> StageExecutions => Set<StageExecution>();
 
@@ -190,6 +193,8 @@ public sealed class RuntimeDbContext : DbContext
         ConfigureStatisticsProjections(modelBuilder);
         ConfigureStatisticsBackfill(modelBuilder);
         ConfigureFailureStatistics(modelBuilder);
+        ConfigureHealthHistory(modelBuilder);
+        ConfigureLogIncidents(modelBuilder);
         ConfigureStages(modelBuilder);
         ConfigureTasks(modelBuilder);
         ConfigureAttempts(modelBuilder);
@@ -215,6 +220,38 @@ public sealed class RuntimeDbContext : DbContext
         builder.HasKey(x => x.Id);
         builder.Property(x => x.FriendlyName).HasMaxLength(256);
         builder.Property(x => x.Xml).IsRequired();
+    }
+
+    private static void ConfigureHealthHistory(ModelBuilder modelBuilder)
+    {
+        var builder = modelBuilder.Entity<RuntimeHealthHistoryObservation>();
+        builder.ToTable("RuntimeHealthHistory");
+        builder.HasKey(item => new { item.ReplicaId, item.ReplicaBootId, item.ObservedOnUtc });
+        builder.Property(item => item.ReplicaId).HasMaxLength(256).IsRequired();
+        builder.Property(item => item.ReplicaBootId).HasMaxLength(320).IsRequired();
+        builder.Property(item => item.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
+        builder.Property(item => item.SignalsJson).IsRequired();
+        builder.HasIndex(item => new { item.ReplicaId, item.ObservedOnUtc });
+        builder.HasIndex(item => item.ObservedOnUtc);
+    }
+
+    private static void ConfigureLogIncidents(ModelBuilder modelBuilder)
+    {
+        var builder = modelBuilder.Entity<RuntimeLogIncidentObservation>();
+        builder.ToTable("RuntimeLogIncidents");
+        builder.HasKey(item => new { item.ReplicaBootId, item.BucketOnUtc, item.Fingerprint });
+        builder.Property(item => item.ReplicaBootId).HasMaxLength(320).IsRequired();
+        builder.Property(item => item.Fingerprint).HasMaxLength(32).IsRequired();
+        builder.Property(item => item.ReplicaId).HasMaxLength(256).IsRequired();
+        builder.Property(item => item.Severity).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(item => item.Category).HasMaxLength(512).IsRequired();
+        builder.Property(item => item.EventName).HasMaxLength(256);
+        builder.Property(item => item.MessageTemplate).HasMaxLength(16_384).IsRequired();
+        builder.Property(item => item.Message).HasMaxLength(16_384).IsRequired();
+        builder.Property(item => item.ExceptionType).HasMaxLength(512);
+        builder.HasIndex(item => item.LastSeenOnUtc);
+        builder.HasIndex(item => new { item.Severity, item.LastSeenOnUtc });
+        builder.HasIndex(item => new { item.Fingerprint, item.ReplicaId, item.LastSeenOnUtc });
     }
 
     private sealed class ProviderDurabilityDeferral(RuntimeDbContext context) : IDisposable

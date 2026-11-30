@@ -6,6 +6,7 @@ using Krackend.Sagas.Orchestrations.Runtime.Engine.Recovery;
 using Krackend.Sagas.Orchestrations.Runtime.Gossip;
 using Krackend.Sagas.Orchestrations.Runtime.Ingress;
 using Krackend.Sagas.Orchestrations.Runtime.Diagnostics;
+using Krackend.Sagas.Orchestrations.Runtime.Health;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -45,7 +46,11 @@ public static class EndpointRouteBuilderExtensions
             group.RequireAuthorization(options.AuthorizationPolicy);
         }
 
-        group.MapGet("/health", () => Results.Ok(new { status = "Healthy" }));
+        group.MapGet("/health", ([FromServices] IRuntimeHealthSnapshotProvider health) =>
+            HealthResult(health.Current));
+        group.MapGet("/health/ready", ([FromServices] IRuntimeHealthSnapshotProvider health) =>
+            HealthResult(health.Current));
+        group.MapGet("/health/live", () => Results.Ok(new { status = "Alive" }));
         MapDiagnostics(group, options);
         MapArtifacts(group, options);
         MapIngresses(group, options);
@@ -53,6 +58,14 @@ public static class EndpointRouteBuilderExtensions
         MapManualPull(group, options);
 
         return endpoints;
+    }
+
+    private static IResult HealthResult(RuntimeHealthSnapshot snapshot)
+    {
+        var available = snapshot.Status is not RuntimeHealthStatus.Unhealthy and not RuntimeHealthStatus.Closed;
+        return Results.Json(snapshot, statusCode: available
+            ? StatusCodes.Status200OK
+            : StatusCodes.Status503ServiceUnavailable);
     }
 
     private static void MapDiagnostics(RouteGroupBuilder group, RuntimeRestApiOptions options)

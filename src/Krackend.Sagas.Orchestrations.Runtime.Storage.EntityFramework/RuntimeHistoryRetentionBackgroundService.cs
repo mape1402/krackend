@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Krackend.Sagas.Orchestrations.Runtime.Health;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework;
 
@@ -9,10 +10,12 @@ internal sealed class RuntimeHistoryRetentionBackgroundService(
     IServiceScopeFactory scopes,
     IOptionsMonitor<RuntimeHistoryRetentionOptions> options,
     TimeProvider clock,
-    ILogger<RuntimeHistoryRetentionBackgroundService> logger) : BackgroundService
+    ILogger<RuntimeHistoryRetentionBackgroundService> logger,
+    IRuntimeBackgroundServiceHealthRegistry health = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        health?.Configure("history-retention", "Runtime history retention", options.CurrentValue.Enabled);
         if (!options.CurrentValue.Enabled) return;
         await Task.Delay(
             TimeSpan.FromSeconds(Math.Clamp(options.CurrentValue.InitialDelaySeconds, 1, 3_600)),
@@ -22,10 +25,12 @@ internal sealed class RuntimeHistoryRetentionBackgroundService(
         while (!stoppingToken.IsCancellationRequested)
         {
             var current = options.CurrentValue;
+            health?.Configure("history-retention", "Runtime history retention", current.Enabled);
             if (current.Enabled)
             {
                 try
                 {
+                    health?.Started("history-retention");
                     await SweepAsync(current, stoppingToken);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -34,6 +39,7 @@ internal sealed class RuntimeHistoryRetentionBackgroundService(
                 }
                 catch (Exception exception)
                 {
+                    health?.Failed("history-retention", exception);
                     logger.LogWarning(exception, "Runtime history retention sweep failed.");
                 }
             }
@@ -69,5 +75,7 @@ internal sealed class RuntimeHistoryRetentionBackgroundService(
                 removedInstances,
                 removedRows);
         }
+        health?.Succeeded("history-retention", removedRows,
+            $"Removed {removedInstances:N0} terminal execution graphs and {removedRows:N0} durable rows.");
     }
 }

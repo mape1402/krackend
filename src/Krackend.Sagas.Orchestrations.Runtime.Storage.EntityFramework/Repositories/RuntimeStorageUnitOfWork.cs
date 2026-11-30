@@ -11,6 +11,7 @@ using System.Diagnostics;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime;
 using Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.HotState;
+using Krackend.Sagas.Orchestrations.Runtime.Health;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.Repositories;
 
@@ -23,6 +24,7 @@ internal sealed class RuntimeStorageUnitOfWork : IRuntimeStorageUnitOfWork
     private readonly IRuntimeHotStateStore _hotState;
     private readonly RuntimeMutationLeaseScope _mutationLease;
     private readonly RuntimeHotStateProjectionActivity _hotStateProjectionActivity;
+    private readonly RuntimeTrafficCounters? _trafficCounters;
     private readonly List<RuntimeReactiveEvent> _pendingEvents = [];
     private readonly List<RuntimeHotStateMutation> _pendingHotMutations = [];
     private readonly List<RuntimeHotStateMutation> _pendingDurableHotCacheMutations = [];
@@ -34,7 +36,8 @@ internal sealed class RuntimeStorageUnitOfWork : IRuntimeStorageUnitOfWork
         IOptions<RuntimeEntityFrameworkStorageOptions> storageOptions,
         IRuntimeHotStateStore hotState,
         RuntimeMutationLeaseScope mutationLease,
-        RuntimeHotStateProjectionActivity hotStateProjectionActivity)
+        RuntimeHotStateProjectionActivity hotStateProjectionActivity,
+        RuntimeTrafficCounters? trafficCounters = null)
     {
         _dbContext = dbContext ?? throw new ArgumentNullException(nameof(dbContext));
         _reactiveEventPublisher = reactiveEventPublisher ?? throw new ArgumentNullException(nameof(reactiveEventPublisher));
@@ -44,6 +47,7 @@ internal sealed class RuntimeStorageUnitOfWork : IRuntimeStorageUnitOfWork
         _mutationLease = mutationLease ?? throw new ArgumentNullException(nameof(mutationLease));
         _hotStateProjectionActivity = hotStateProjectionActivity
             ?? throw new ArgumentNullException(nameof(hotStateProjectionActivity));
+        _trafficCounters = trafficCounters;
     }
 
     public bool AutoSaveChanges => _deferCount == 0;
@@ -224,6 +228,7 @@ internal sealed class RuntimeStorageUnitOfWork : IRuntimeStorageUnitOfWork
         try
         {
             await _reactiveEventPublisher.Publish(eventData, CancellationToken.None);
+            _trafficCounters?.RecordEventPublished();
         }
         catch (Exception exception)
         {
