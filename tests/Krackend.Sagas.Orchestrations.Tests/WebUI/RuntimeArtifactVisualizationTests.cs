@@ -113,6 +113,85 @@ public sealed class RuntimeArtifactVisualizationTests
     }
 
     [Fact]
+    public async Task SupersededReadyArtifactIsPresentedAsDrainingWithCallbacksActive()
+    {
+        var runtimeArtifact = RuntimeArtifact(Artifact([]));
+        runtimeArtifact.Status = RuntimeOrchestrationArtifactStatus.Ready;
+        runtimeArtifact.LifecycleStatus = RuntimeOrchestrationLifecycleStatus.Deprecated;
+        runtimeArtifact.IsActive = true;
+        var artifacts = Substitute.For<IRuntimeArtifactRepository>();
+        artifacts.GetById(runtimeArtifact.Id, Arg.Any<CancellationToken>()).Returns(runtimeArtifact);
+        var page = new DetailModel(
+            artifacts,
+            Substitute.For<IRuntimeIngressConfigurationRepository>(),
+            Substitute.For<IRuntimeArtifactSerializer>(),
+            new ArtifactRoadmapBuilder(),
+            [new DefaultRuntimeIngressPresentationDescriptor()])
+        {
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext() }
+        };
+
+        var result = await page.OnGetAsync(runtimeArtifact.Id.ToString(), "ingresses");
+
+        Assert.IsType<PageResult>(result);
+        Assert.Equal("Draining", page.RuntimeState);
+        Assert.Equal("Callbacks active", page.IngressState);
+        Assert.Equal("Draining", Assert.Single(page.Versions).Status);
+    }
+
+    [Fact]
+    public async Task LegacyReadyArtifactWithoutActiveTriggersIsProjectedAsDraining()
+    {
+        var runtimeArtifact = RuntimeArtifact(Artifact([]));
+        runtimeArtifact.Status = RuntimeOrchestrationArtifactStatus.Ready;
+        runtimeArtifact.LifecycleStatus = RuntimeOrchestrationLifecycleStatus.Active;
+        runtimeArtifact.IsActive = true;
+        var artifacts = Substitute.For<IRuntimeArtifactRepository, IRuntimeArtifactUiCatalog>();
+        artifacts.GetById(runtimeArtifact.Id, Arg.Any<CancellationToken>()).Returns(runtimeArtifact);
+        var row = new RuntimeArtifactCatalogItem(
+            runtimeArtifact.Id,
+            runtimeArtifact.OrchestrationDefinitionKey,
+            runtimeArtifact.Version.ToString(),
+            runtimeArtifact.Status.ToString(),
+            runtimeArtifact.LifecycleStatus.ToString(),
+            runtimeArtifact.LastReleaseId,
+            runtimeArtifact.LastControlPlaneArtifactId,
+            runtimeArtifact.ReleaseStrategy,
+            runtimeArtifact.IsActive,
+            runtimeArtifact.IngressGeneration,
+            runtimeArtifact.ArtifactChecksum.Value,
+            runtimeArtifact.DeployedOnUtc,
+            runtimeArtifact.ActivatedOnUtc,
+            runtimeArtifact.ProjectionStartedOnUtc,
+            runtimeArtifact.ProjectionCompletedOnUtc,
+            runtimeArtifact.ProjectionFailedOnUtc,
+            runtimeArtifact.ProjectionError)
+        {
+            ActiveTriggerCount = 0,
+            TotalTriggerCount = 1
+        };
+        ((IRuntimeArtifactUiCatalog)artifacts).GetVersions(
+            runtimeArtifact.OrchestrationDefinitionKey, 1, 100, string.Empty, Arg.Any<CancellationToken>())
+            .Returns(new RuntimeArtifactVersionPage([row], 1, 1, 100));
+        var page = new DetailModel(
+            artifacts,
+            Substitute.For<IRuntimeIngressConfigurationRepository>(),
+            Substitute.For<IRuntimeArtifactSerializer>(),
+            new ArtifactRoadmapBuilder(),
+            [new DefaultRuntimeIngressPresentationDescriptor()])
+        {
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext() }
+        };
+
+        var result = await page.OnGetAsync(runtimeArtifact.Id.ToString(), "ingresses");
+
+        Assert.IsType<PageResult>(result);
+        Assert.Equal("Draining", page.RuntimeState);
+        Assert.Equal("Deprecated", page.LifecycleState);
+        Assert.Equal("Callbacks active", page.IngressState);
+    }
+
+    [Fact]
     public async Task MatchingRoadmapEtagSkipsArtifactDeserializationAndGraphConstruction()
     {
         var definition = Artifact([]);

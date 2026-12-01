@@ -116,8 +116,8 @@ public sealed class RuntimeArtifactDeploymentService : IRuntimeArtifactDeploymen
         try { target = await _artifactRepository.GetById(new Id(parsed), cancellationToken); }
         catch (KeyNotFoundException) { return Rejected("The rollback target was not found."); }
         if (!target.IsActive || target.Status != RuntimeOrchestrationArtifactStatus.Ready ||
-            target.LifecycleStatus != RuntimeOrchestrationLifecycleStatus.Active)
-            return Rejected("Only an active, ready orchestration version can be used as a rollback target.");
+            target.LifecycleStatus is not (RuntimeOrchestrationLifecycleStatus.Active or RuntimeOrchestrationLifecycleStatus.Deprecated))
+            return Rejected("Only a ready active or draining orchestration version can be used as a rollback target.");
 
         OrchestrationArtifact definition;
         try { definition = _artifactSerializer.Deserialize(target.ArtifactPayload.ToJsonString()); }

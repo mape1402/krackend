@@ -119,8 +119,10 @@ public sealed class ProjectIngressConfigurationsAction : IMuleAction<RuntimeArti
             var staged = rollback || (request.RolloutReplacements?.Length ?? 0) > 0;
             if (staged && (rollback || artifact.Status != RuntimeOrchestrationArtifactStatus.Ready))
             {
+                var validLifecycle = artifact.LifecycleStatus == RuntimeOrchestrationLifecycleStatus.Active ||
+                    (rollback && artifact.LifecycleStatus == RuntimeOrchestrationLifecycleStatus.Deprecated);
                 if (artifact.IngressGeneration != request.IngressGeneration || !artifact.IsActive ||
-                    artifact.LifecycleStatus != RuntimeOrchestrationLifecycleStatus.Active)
+                    !validLifecycle)
                 {
                     await MarkRollbackFailedAsync(request, cancellationToken);
                     return;

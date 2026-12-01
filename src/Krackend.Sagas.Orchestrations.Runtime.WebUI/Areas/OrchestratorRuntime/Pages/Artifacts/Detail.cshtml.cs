@@ -42,6 +42,9 @@ public sealed class DetailModel : PageModel
     public ArtifactRoadmap? Roadmap { get; private set; }
     public ZoorceDiagramOptions? Diagram { get; private set; }
     public IReadOnlyCollection<ArtifactVersionChoice> Versions { get; private set; } = [];
+    public string RuntimeState { get; private set; } = string.Empty;
+    public string LifecycleState { get; private set; } = string.Empty;
+    public string IngressState { get; private set; } = string.Empty;
 
     public async Task<IActionResult> OnGetAsync(string artifactId, string? view = null, CancellationToken cancellationToken = default)
     {
@@ -52,13 +55,38 @@ public sealed class DetailModel : PageModel
         try
         {
             Artifact = await _artifacts.GetById(id, cancellationToken);
+            RuntimeState = ArtifactRuntimeStatePresentation.Resolve(Artifact.Status, Artifact.LifecycleStatus);
+            LifecycleState = Artifact.LifecycleStatus.ToString();
+            IngressState = ArtifactRuntimeStatePresentation.DescribeIngress(Artifact.IsActive, Artifact.LifecycleStatus);
             if (_artifacts is IRuntimeArtifactUiCatalog catalog)
             {
                 var versions = await catalog.GetVersions(Artifact.OrchestrationDefinitionKey, 1, 100, string.Empty, cancellationToken);
-                Versions = versions.Items.Select(x => new ArtifactVersionChoice(x.Id.ToString(), x.Version, x.IsActive, x.Status)).ToArray();
+                Versions = versions.Items.Select(x =>
+                {
+                    var lifecycle = ArtifactRuntimeStatePresentation.ResolveLifecycle(
+                        x.Status, x.LifecycleStatus, x.IsActive, x.ActiveTriggerCount, x.TotalTriggerCount);
+                    return new ArtifactVersionChoice(
+                        x.Id.ToString(),
+                        x.Version,
+                        ArtifactRuntimeStatePresentation.Resolve(
+                            x.Status, x.LifecycleStatus, x.IsActive, x.ActiveTriggerCount, x.TotalTriggerCount),
+                        ArtifactRuntimeStatePresentation.DescribeIngress(x.IsActive, lifecycle));
+                }).ToArray();
+                var selected = versions.Items.FirstOrDefault(x => x.Id == Artifact.Id);
+                if (selected is not null)
+                {
+                    LifecycleState = ArtifactRuntimeStatePresentation.ResolveLifecycle(
+                        selected.Status, selected.LifecycleStatus, selected.IsActive,
+                        selected.ActiveTriggerCount, selected.TotalTriggerCount);
+                    RuntimeState = ArtifactRuntimeStatePresentation.Resolve(
+                        selected.Status, selected.LifecycleStatus, selected.IsActive,
+                        selected.ActiveTriggerCount, selected.TotalTriggerCount);
+                    IngressState = ArtifactRuntimeStatePresentation.DescribeIngress(selected.IsActive, LifecycleState);
+                }
             }
             if (!Versions.Any(x => string.Equals(x.Id, Artifact.Id.ToString(), StringComparison.Ordinal)))
-                Versions = Versions.Append(new ArtifactVersionChoice(Artifact.Id.ToString(), Artifact.Version.ToString(), Artifact.IsActive, Artifact.Status.ToString())).ToArray();
+                Versions = Versions.Append(new ArtifactVersionChoice(
+                    Artifact.Id.ToString(), Artifact.Version.ToString(), RuntimeState, IngressState)).ToArray();
 
             if (View == "roadmap")
             {
@@ -196,4 +224,4 @@ public sealed class DetailModel : PageModel
     }
 }
 
-public sealed record ArtifactVersionChoice(string Id, string Version, bool IsActive, string Status);
+public sealed record ArtifactVersionChoice(string Id, string Version, string Status, string IngressState);

@@ -803,6 +803,8 @@ public sealed class RuntimeEntityFrameworkRepositoryTests
         var old = RuntimeArtifact(new(1, 0, 0), RuntimeOrchestrationArtifactStatus.Ready);
         var current = RuntimeArtifact(new(2, 0, 0), RuntimeOrchestrationArtifactStatus.Ready);
         var other = RuntimeArtifact(new(3, 0, 0), RuntimeOrchestrationArtifactStatus.Ready);
+        old.LifecycleStatus = RuntimeOrchestrationLifecycleStatus.Deprecated;
+        old.SupersededByArtifactId = current.Id;
         var oldTrigger = new TriggerBindingArtifact(Id.New(), TriggerType.Event,
             new EventTriggerChannelArtifact(null!, "events.orders", new(1, 0, 0)), true);
         var currentTrigger = new TriggerBindingArtifact(Id.New(), TriggerType.Event,
@@ -895,7 +897,13 @@ public sealed class RuntimeEntityFrameworkRepositoryTests
         Assert.True((await db.RuntimeIngressConfigurations.AsNoTracking().SingleAsync(x => x.ConfigurationKey == otherKey)).IsActive);
         Assert.True((await claims.ClaimAsync([exclusiveIdentity], Id.New(), [])).Succeeded);
         Assert.True((await db.RuntimeIngressConfigurations.AsNoTracking().SingleAsync(x => x.ConfigurationKey == "backchannel:old")).IsActive);
-        Assert.Equal(RuntimeOrchestrationArtifactStatus.Ready, (await artifacts.GetById(old.Id)).Status);
+        var restored = await artifacts.GetById(old.Id);
+        var displaced = await artifacts.GetById(current.Id);
+        Assert.Equal(RuntimeOrchestrationArtifactStatus.Ready, restored.Status);
+        Assert.Equal(RuntimeOrchestrationLifecycleStatus.Active, restored.LifecycleStatus);
+        Assert.Null(restored.SupersededByArtifactId);
+        Assert.Equal(RuntimeOrchestrationLifecycleStatus.Deprecated, displaced.LifecycleStatus);
+        Assert.Equal(old.Id, displaced.SupersededByArtifactId);
         Assert.Equal(RuntimeOrchestrationArtifactStatus.Ready, (await db.RuntimeArtifactDeploymentHistory.AsNoTracking().SingleAsync()).RuntimeStatus);
         preparation.Received(1).Complete();
         Assert.Equal(request.IngressGeneration + 1, (await artifacts.GetById(old.Id)).IngressGeneration);
@@ -1102,6 +1110,10 @@ public sealed class RuntimeEntityFrameworkRepositoryTests
         await action.ExecuteAsync(context, default);
         Assert.False((await db.RuntimeIngressConfigurations.AsNoTracking().SingleAsync()).IsActive);
         Assert.Equal(RuntimeOrchestrationArtifactStatus.Ready, (await artifacts.GetById(next.Id)).Status);
+        var superseded = await artifacts.GetById(old.Id);
+        Assert.Equal(RuntimeOrchestrationArtifactStatus.Ready, superseded.Status);
+        Assert.Equal(RuntimeOrchestrationLifecycleStatus.Deprecated, superseded.LifecycleStatus);
+        Assert.Equal(next.Id, superseded.SupersededByArtifactId);
         await notifier.Received(1).NotifyReadyAsync(
             Arg.Is<RuntimeArtifactReadyGossipMessage>(message => message.ArtifactId == old.Id.ToString()),
             Arg.Any<CancellationToken>());

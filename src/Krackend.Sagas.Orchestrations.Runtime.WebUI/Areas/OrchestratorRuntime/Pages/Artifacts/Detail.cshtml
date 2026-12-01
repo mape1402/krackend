@@ -6,6 +6,7 @@
     ViewData["Title"] = "Artifact details";
     var artifact = Model.Artifact;
     var artifactId = artifact?.Id.ToString() ?? string.Empty;
+    var runtimeStateClass = Model.RuntimeState.Replace(' ', '-').ToLowerInvariant();
     string Timestamp(DateTime? value) => value.HasValue ? $"{value.Value:yyyy-MM-dd HH:mm:ss} UTC" : "—";
     if (artifact is not null)
     {
@@ -30,9 +31,9 @@
             <div>
                 <h1>@artifact.OrchestrationDefinitionKey</h1>
                 <div class="od-artifact-summary-meta" aria-label="Artifact status">
-                    <span class="od-artifact-state od-artifact-state-@artifact.Status.ToString().ToLowerInvariant()">@artifact.Status</span>
-                    <span>@artifact.LifecycleStatus</span>
-                    <span>@(artifact.IsActive ? "Ingress active" : "Ingress inactive")</span>
+                    <span class="od-artifact-state od-artifact-state-@runtimeStateClass">@Model.RuntimeState</span>
+                    <span>@Model.LifecycleState</span>
+                    <span>@Model.IngressState</span>
                     <span>Deployed @Timestamp(artifact.DeployedOnUtc)</span>
                 </div>
             </div>
@@ -44,11 +45,11 @@
                 {
                     if (choice.Id == artifactId)
                     {
-                        <option value="@Url.Page("./Detail", new { artifactId = choice.Id, view = Model.View })" selected>@choice.Version · @choice.Status@(choice.IsActive ? " · active" : "")</option>
+                        <option value="@Url.Page("./Detail", new { artifactId = choice.Id, view = Model.View })" selected>@choice.Version · @choice.Status · @choice.IngressState</option>
                     }
                     else
                     {
-                        <option value="@Url.Page("./Detail", new { artifactId = choice.Id, view = Model.View })">@choice.Version · @choice.Status@(choice.IsActive ? " · active" : "")</option>
+                        <option value="@Url.Page("./Detail", new { artifactId = choice.Id, view = Model.View })">@choice.Version · @choice.Status · @choice.IngressState</option>
                     }
                 }
             </select>

@@ -144,14 +144,24 @@ public sealed class IndexModel : PageModel
         var result = await catalog.GetVersions(orchestrationKey, page, pageSize, search ?? string.Empty, cancellationToken);
         return new JsonResult(new
         {
-            items = result.Items.Select(x => new { id = x.Id.ToString(), key = x.Id.ToString(), x.Version, x.Status, x.LifecycleStatus,
-                x.LastReleaseId, x.LastControlPlaneArtifactId, x.ReleaseStrategy, x.IsActive, x.IngressGeneration, x.Checksum,
-                x.ActiveTriggerCount, x.TotalTriggerCount,
-                roadmapUrl = Url?.Page("./Detail", new { artifactId = x.Id.ToString(), view = "roadmap" }) ?? string.Empty,
-                ingressesUrl = Url?.Page("./Detail", new { artifactId = x.Id.ToString(), view = "ingresses" }) ?? string.Empty,
-                triggerReception = x.IsActive && x.Status == "Ready" ? $"{x.ActiveTriggerCount} of {x.TotalTriggerCount} enabled" : "Not enabled",
-                deployed = x.DeployedOnUtc.ToString("yyyy-MM-dd HH:mm:ss"), x.ActivatedOnUtc, x.ProjectionStartedOnUtc,
-                x.ProjectionCompletedOnUtc, x.ProjectionFailedOnUtc, x.ProjectionError }),
+            items = result.Items.Select(x =>
+            {
+                var lifecycle = ArtifactRuntimeStatePresentation.ResolveLifecycle(
+                    x.Status, x.LifecycleStatus, x.IsActive, x.ActiveTriggerCount, x.TotalTriggerCount);
+                return new { id = x.Id.ToString(), key = x.Id.ToString(), x.Version,
+                    status = ArtifactRuntimeStatePresentation.Resolve(
+                        x.Status, x.LifecycleStatus, x.IsActive, x.ActiveTriggerCount, x.TotalTriggerCount),
+                    lifecycleStatus = lifecycle,
+                    x.LastReleaseId, x.LastControlPlaneArtifactId, x.ReleaseStrategy, x.IsActive, x.IngressGeneration, x.Checksum,
+                    x.ActiveTriggerCount, x.TotalTriggerCount,
+                    roadmapUrl = Url?.Page("./Detail", new { artifactId = x.Id.ToString(), view = "roadmap" }) ?? string.Empty,
+                    ingressesUrl = Url?.Page("./Detail", new { artifactId = x.Id.ToString(), view = "ingresses" }) ?? string.Empty,
+                    triggerReception = x.IsActive && x.Status == "Ready" && lifecycle == "Active"
+                        ? $"{x.ActiveTriggerCount} of {x.TotalTriggerCount} enabled"
+                        : x.IsActive && lifecycle == "Deprecated" ? "Callbacks only" : "Not enabled",
+                    deployed = x.DeployedOnUtc.ToString("yyyy-MM-dd HH:mm:ss"), x.ActivatedOnUtc, x.ProjectionStartedOnUtc,
+                    x.ProjectionCompletedOnUtc, x.ProjectionFailedOnUtc, x.ProjectionError };
+            }),
             totalCount = result.TotalCount, hasMore = (long)result.PageNumber * result.PageSize < result.TotalCount
         });
     }

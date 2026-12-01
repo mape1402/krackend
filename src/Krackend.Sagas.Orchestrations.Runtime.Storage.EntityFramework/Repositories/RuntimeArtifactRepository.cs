@@ -125,11 +125,57 @@ internal sealed class RuntimeArtifactRepository : RuntimeRepositoryBase, IRuntim
         return true;
     }
 
+    public async Task ReconcileRolloutLifecycle(
+        Id activatedArtifactId,
+        IReadOnlyCollection<Id> replacedArtifactIds,
+        CancellationToken cancellationToken = default)
+    {
+        var replacedIds = (replacedArtifactIds ?? [])
+            .Where(id => id != activatedArtifactId)
+            .Distinct()
+            .ToArray();
+        var artifactIds = replacedIds.Append(activatedArtifactId).ToArray();
+        var artifacts = await DbContext.RuntimeOrchestrationArtifacts
+            .Where(artifact => artifactIds.Contains(artifact.Id))
+            .ToArrayAsync(cancellationToken);
+        var activated = artifacts.FirstOrDefault(artifact => artifact.Id == activatedArtifactId)
+            ?? throw new KeyNotFoundException($"Runtime artifact '{activatedArtifactId}' was not found.");
+
+        activated.LifecycleStatus = RuntimeOrchestrationLifecycleStatus.Active;
+        activated.SupersededByArtifactId = null;
+        activated.RetiredOnUtc = null;
+
+        if (replacedIds.Length > 0)
+        {
+            // Load every trigger, including rows deactivated earlier in this same
+            // transaction. EF returns the tracked instances, so the decision sees
+            // the handoff before SaveChanges reaches durable storage.
+            var triggers = await DbContext.RuntimeIngressConfigurations
+                .Where(configuration => replacedIds.Contains(configuration.RuntimeOrchestrationArtifactId) &&
+                    configuration.IngressKind == IngressKind.Trigger)
+                .ToArrayAsync(cancellationToken);
+            var triggersByArtifact = triggers.ToLookup(configuration => configuration.RuntimeOrchestrationArtifactId);
+            foreach (var source in artifacts.Where(artifact => replacedIds.Contains(artifact.Id)))
+            {
+                if (triggersByArtifact[source.Id].Any(configuration => configuration.IsActive &&
+                    configuration.MessageDisposition == IngressMessageDisposition.Process))
+                {
+                    continue;
+                }
+
+                source.LifecycleStatus = RuntimeOrchestrationLifecycleStatus.Deprecated;
+                source.SupersededByArtifactId = activatedArtifactId;
+            }
+        }
+
+        await SaveChanges(cancellationToken);
+    }
+
     public async Task<bool> TryFenceRollbackTarget(Id artifactId, long ingressGeneration, CancellationToken cancellationToken = default)
     {
         var artifact = await GetTrackedArtifact(artifactId, cancellationToken);
         if (artifact.IngressGeneration != ingressGeneration || !artifact.IsActive ||
-            artifact.LifecycleStatus != RuntimeOrchestrationLifecycleStatus.Active ||
+            artifact.LifecycleStatus is not (RuntimeOrchestrationLifecycleStatus.Active or RuntimeOrchestrationLifecycleStatus.Deprecated) ||
             artifact.Status != RuntimeOrchestrationArtifactStatus.Ready)
             return false;
         // A real write is required: MongoDB does not lock a document for a no-op update.
