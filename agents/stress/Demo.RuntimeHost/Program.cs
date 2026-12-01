@@ -264,9 +264,19 @@ await using (var scope = app.Services.CreateAsyncScope())
         }
     }
     var deployments = scope.ServiceProvider.GetRequiredService<IRuntimeArtifactDeploymentService>();
+    var seededDefinitionKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     foreach (var definition in DemoCases.All)
     {
         var artifact = DemoArtifactFactory.Create(definition);
+        var deployedVersions = await runtimeDb.RuntimeOrchestrationArtifacts
+            .AsNoTracking()
+            .Where(x => x.IsActive && x.OrchestrationDefinitionKey == artifact.Key)
+            .Select(x => x.Version)
+            .ToArrayAsync();
+        var seedAlreadyExists = deployedVersions.Any(version => version.Equals(artifact.Version));
+        if (seedAlreadyExists)
+            continue;
+
         var deployment = await deployments.DeployAsync(new RuntimeArtifactDeliveryPackage
         {
             ReleaseTargetId = "demo:" + definition.Id,
@@ -280,6 +290,7 @@ await using (var scope = app.Services.CreateAsyncScope())
         }, "demo-runtime", CancellationToken.None);
         if (!deployment.Accepted)
             throw new InvalidOperationException($"Demo artifact {definition.Id} was rejected: {deployment.Message}");
+        seededDefinitionKeys.Add(artifact.Key);
     }
 
     // A demo definition can change its trigger topology between versions (for
@@ -296,7 +307,8 @@ await using (var scope = app.Services.CreateAsyncScope())
             .AsNoTracking()
             .Where(x => x.IsActive)
             .ToArrayAsync())
-        .Where(x => currentVersions.TryGetValue(x.OrchestrationDefinitionKey, out var currentVersion) &&
+        .Where(x => seededDefinitionKeys.Contains(x.OrchestrationDefinitionKey) &&
+                    currentVersions.TryGetValue(x.OrchestrationDefinitionKey, out var currentVersion) &&
                     !string.Equals(x.Version.ToString(), currentVersion, StringComparison.Ordinal))
         .ToArray();
 
@@ -354,11 +366,13 @@ app.MapGet("/health", async (Krackend.Sagas.Orchestrations.Runtime.Operations.IR
     RuntimeDbContext db, CancellationToken ct) =>
     state.Current.State == Krackend.Sagas.Orchestrations.Runtime.Operations.RuntimeOperationalState.Healthy &&
     await db.RuntimeOrchestrationArtifacts.CountAsync(x => x.IsActive &&
-        x.Status == Krackend.Sagas.Orchestrations.Abstractions.Runtime.RuntimeOrchestrationArtifactStatus.Ready, ct) == DemoCases.All.Length
+        x.Status == Krackend.Sagas.Orchestrations.Abstractions.Runtime.RuntimeOrchestrationArtifactStatus.Ready &&
+        x.LifecycleStatus == Krackend.Sagas.Orchestrations.Abstractions.Runtime.RuntimeOrchestrationLifecycleStatus.Active, ct) == DemoCases.All.Length
         ? Results.Ok("runtime") : Results.StatusCode(503));
 app.MapGet("/demo/artifacts", async (RuntimeDbContext db, CancellationToken ct) =>
     await db.RuntimeOrchestrationArtifacts.AsNoTracking().Where(x => x.IsActive &&
-        x.Status == Krackend.Sagas.Orchestrations.Abstractions.Runtime.RuntimeOrchestrationArtifactStatus.Ready)
+        x.Status == Krackend.Sagas.Orchestrations.Abstractions.Runtime.RuntimeOrchestrationArtifactStatus.Ready &&
+        x.LifecycleStatus == Krackend.Sagas.Orchestrations.Abstractions.Runtime.RuntimeOrchestrationLifecycleStatus.Active)
         .Select(x => new { Id = x.Id.ToString(), Key = x.OrchestrationDefinitionKey }).ToArrayAsync(ct));
 app.MapGet("/demo/metrics", (RuntimeMetricsProbe metrics) => metrics.Snapshot());
 app.MapPost("/demo/metrics/reset", (RuntimeMetricsProbe metrics) =>

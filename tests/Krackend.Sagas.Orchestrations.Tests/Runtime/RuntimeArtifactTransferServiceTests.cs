@@ -31,6 +31,24 @@ public sealed class RuntimeArtifactTransferServiceTests
         Assert.StartsWith("sha256:", package.Delivery.Checksum, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ExportAsync_UnwrapsStronglyTypedDefinitionIdAndUsesPortableNewlines()
+    {
+        var artifact = CreateArtifact(RuntimeOrchestrationLifecycleStatus.Active);
+        var definitionId = artifact.ArtifactPayload!["orchestrationDefinitionId"]!.GetValue<string>();
+        artifact.ArtifactPayload["orchestrationDefinitionId"] = new JsonObject { ["value"] = definitionId };
+        var repository = Substitute.For<IRuntimeArtifactRepository>();
+        repository.GetById(artifact.Id, Arg.Any<CancellationToken>()).Returns(artifact);
+        var service = new RuntimeArtifactTransferService(repository, Substitute.For<IRuntimeArtifactDeploymentService>());
+
+        var package = await service.ExportAsync(artifact.Id.ToString());
+        var packageJson = service.Serialize(package);
+
+        Assert.Equal(definitionId, package.Delivery.OrchestrationDefinitionId);
+        Assert.DoesNotContain("\r\n", packageJson, StringComparison.Ordinal);
+        Assert.Equal(artifact.OrchestrationDefinitionKey, service.Inspect(packageJson).OrchestrationKey);
+    }
+
     [Theory]
     [InlineData(RuntimeOrchestrationLifecycleStatus.Deprecated, "orchestration-version.deprecated", "deprecate")]
     [InlineData(RuntimeOrchestrationLifecycleStatus.Archived, "orchestration-version.archived", "archive")]

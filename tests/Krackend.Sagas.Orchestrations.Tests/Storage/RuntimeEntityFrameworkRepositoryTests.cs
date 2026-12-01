@@ -859,6 +859,11 @@ public sealed class RuntimeEntityFrameworkRepositoryTests
         var request = System.Text.Json.JsonSerializer.Deserialize<RuntimeArtifactProjectionRequest>(durable.Payload,
             new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
         Assert.Equal(oldKey, Assert.Single(request.RollbackTargetTriggerKeys));
+        var rollbackIngress = await services.GetRequiredService<IGetRollbackIngressConfigurationAccessor>()
+            .GetRollbackConfigurationAsync(old.Id.ToString(), request.IngressGeneration, request.RollbackTargetTriggerKeys);
+        Assert.Equal(2, rollbackIngress.Count);
+        Assert.Contains(rollbackIngress, configuration => configuration.IngressKind == IngressKind.Trigger);
+        Assert.Contains(rollbackIngress, configuration => configuration.IngressKind == IngressKind.Backchannel);
         Assert.Equal(RuntimeOrchestrationArtifactStatus.Pending, (await db.RuntimeArtifactDeploymentHistory.AsNoTracking().SingleAsync()).RuntimeStatus);
         Assert.False((await db.RuntimeIngressConfigurations.AsNoTracking().SingleAsync(x => x.ConfigurationKey == oldKey)).IsActive);
         Assert.True((await db.RuntimeIngressConfigurations.AsNoTracking().SingleAsync(x => x.ConfigurationKey == currentKey)).IsActive);
