@@ -35,6 +35,11 @@ public static class RuntimeArtifactRolloutActivation
                 throw new IngressProjectionConfigurationException("The staged rollout is no longer the current active generation.");
             }
             await RuntimeArtifactRolloutHandoff.ApplyAsync(request, ingress, claims, cancellationToken);
+            var replacedArtifactIds = (request.RolloutReplacements ?? [])
+                .Select(replacement => new Id(Ulid.Parse(replacement.ArtifactId)))
+                .Distinct()
+                .ToArray();
+            await transitions.ReconcileRolloutLifecycle(artifactId, replacedArtifactIds, cancellationToken);
             if (rollback && (history is not IRuntimeArtifactRollbackStatusRepository rollbackStatus ||
                 !await rollbackStatus.TrySetRollbackStatus(request.RollbackOperationId, RuntimeOrchestrationArtifactStatus.Ready, cancellationToken)))
                 throw new IngressProjectionConfigurationException("The rollback outcome could not be recorded.");

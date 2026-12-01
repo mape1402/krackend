@@ -12,6 +12,15 @@ public interface IRuntimeArtifactRolloutTransitionRepository
     /// <summary>Stages a ready transition only for the expected pending or failed generation.</summary>
     Task<bool> TryMarkRolloutReady(Id artifactId, long ingressGeneration, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Makes the activated artifact the lifecycle owner and marks fully displaced
+    /// source artifacts as deprecated while preserving their callback ingress.
+    /// </summary>
+    Task ReconcileRolloutLifecycle(
+        Id activatedArtifactId,
+        IReadOnlyCollection<Id> replacedArtifactIds,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Conditionally advances a ready target generation before switching rollback triggers.</summary>
     Task<bool> TryFenceRollbackTarget(Id artifactId, long ingressGeneration, CancellationToken cancellationToken = default);
 

@@ -4115,6 +4115,8 @@ body:has([data-artifact-detail]) .z-main { min-height: 0; overflow: hidden; }
 .od-artifact-version-picker select, .od-ingress-filters select, .od-ingress-filters input { min-height: 2rem; border: 1px solid var(--z-border, var(--od-border)); border-radius: .45rem; padding: .28rem .52rem; color: var(--z-text, var(--od-text)); background: var(--z-surface, var(--od-surface)); font-size: .68rem; }
 .od-artifact-version-picker select:hover, .od-ingress-filters select:hover, .od-ingress-filters input:hover { border-color: var(--z-primary, var(--od-primary)); }
 .od-artifact-state-ready { color: var(--z-success, #087f5b) !important; }
+.od-artifact-state-draining { color: var(--z-warning, #e67700) !important; }
+.od-artifact-state-recovery-active { color: var(--z-info, #1971c2) !important; }
 .od-artifact-state-failed { color: var(--z-danger, #c92a2a) !important; }
 .od-artifact-detail-tabs { display: flex; gap: .25rem; min-height: 2rem; border-bottom: 1px solid var(--z-border, var(--od-border)); }
 .od-artifact-detail-tabs a { display: inline-flex; align-items: center; gap: .35rem; padding: .38rem .68rem; border-bottom: 2px solid transparent; color: var(--z-muted, var(--od-muted)); font-size: .68rem; font-weight: 700; text-decoration: none; transition: color .16s, border-color .16s, background .16s; }
