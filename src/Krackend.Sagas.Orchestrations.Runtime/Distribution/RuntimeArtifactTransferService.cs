@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.Abstractions.Distribution;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
@@ -16,7 +17,11 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Distribution;
 /// </summary>
 public sealed class RuntimeArtifactTransferService : IRuntimeArtifactTransferService
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = true,
+        NewLine = "\n"
+    };
     private readonly IRuntimeArtifactRepository _artifactRepository;
     private readonly IRuntimeArtifactDeploymentService _deploymentService;
 
@@ -129,8 +134,8 @@ public sealed class RuntimeArtifactTransferService : IRuntimeArtifactTransferSer
     {
         var payload = artifact.ArtifactPayload
             ?? throw new InvalidOperationException("The runtime artifact does not contain a payload.");
-        var definitionId = payload["orchestrationDefinitionId"]?.GetValue<string>()
-            ?? payload["OrchestrationDefinitionId"]?.GetValue<string>();
+        var definitionId = ReadPayloadString(payload["orchestrationDefinitionId"])
+            ?? ReadPayloadString(payload["OrchestrationDefinitionId"]);
         if (string.IsNullOrWhiteSpace(definitionId))
         {
             throw new InvalidOperationException(
@@ -138,6 +143,15 @@ public sealed class RuntimeArtifactTransferService : IRuntimeArtifactTransferSer
         }
 
         return definitionId;
+    }
+
+    private static string ReadPayloadString(JsonNode node)
+    {
+        if (node is JsonValue value && value.TryGetValue<string>(out var text))
+            return text;
+        if (node is JsonObject wrapper)
+            return ReadPayloadString(wrapper["value"] ?? wrapper["Value"]);
+        return null;
     }
 
     private static RuntimeArtifactTransferPackage DeserializeAndValidate(string packageJson)

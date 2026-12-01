@@ -131,7 +131,8 @@ internal sealed class RuntimeIngressConfigurationAccessor :
                 (configuration, artifact) => new { Configuration = configuration, Artifact = artifact })
             .Where(x => x.Configuration.RuntimeOrchestrationArtifactId == runtimeArtifactId &&
                 x.Artifact.IsActive && x.Artifact.Status == RuntimeOrchestrationArtifactStatus.Ready &&
-                x.Artifact.LifecycleStatus == RuntimeOrchestrationLifecycleStatus.Active &&
+                (x.Artifact.LifecycleStatus == RuntimeOrchestrationLifecycleStatus.Active ||
+                 x.Artifact.LifecycleStatus == RuntimeOrchestrationLifecycleStatus.Deprecated) &&
                 x.Artifact.IngressGeneration == ingressGeneration &&
                 ((x.Configuration.IngressKind == IngressKind.Trigger &&
                   x.Configuration.MessageDisposition == IngressMessageDisposition.Process && triggerKeys.Contains(x.Configuration.ConfigurationKey)) ||

@@ -93,7 +93,7 @@
             });
             standupEntry.append(standup); menu.append(standupEntry);
         }
-        if (kind !== 'groups' && item.isActive && item.status === 'Ready' && item.lifecycleStatus === 'Active' && item.totalTriggerCount > 0) {
+        if (kind !== 'groups' && item.isActive && item.status === 'Draining' && item.lifecycleStatus === 'Deprecated' && item.totalTriggerCount > 0) {
             const rollbackEntry = document.createElement('li');
             const rollback = make('button', 'dropdown-item', 'Rollback to this version'); rollback.type = 'button';
             rollback.addEventListener('click', () => {
