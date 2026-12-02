@@ -140,7 +140,8 @@ public sealed class ReleaseTargetRepository : IReleaseTargetRepository
             .Where(x => x.RuntimeNodeId == runtimeNodeId
                 && (x.Status == ReleaseTargetStatus.AvailableForPull
                     || x.Status == ReleaseTargetStatus.Pending
-                    || x.Status == ReleaseTargetStatus.PushScheduled))
+                    || x.Status == ReleaseTargetStatus.PushScheduled
+                    || x.Status == ReleaseTargetStatus.Failed))
             .OrderBy(x => x.AssignedAtUtc)
             .ToArrayAsync(cancellationToken);
 
@@ -203,7 +204,7 @@ public sealed class ReleaseTargetRepository : IReleaseTargetRepository
         var size = Math.Clamp(pageSize, 1, 100);
         var query = _dbContext.ReleaseTargets.AsNoTracking().Where(x => x.RuntimeNodeId == runtimeNodeId &&
             (x.Status == ReleaseTargetStatus.AvailableForPull || x.Status == ReleaseTargetStatus.Pending ||
-             (includeScheduled && x.Status == ReleaseTargetStatus.PushScheduled)));
+             (includeScheduled && (x.Status == ReleaseTargetStatus.PushScheduled || x.Status == ReleaseTargetStatus.Failed))));
         var total = await query.LongCountAsync(cancellationToken);
         var rows = await query.OrderBy(x => x.AssignedAtUtc).ThenBy(x => x.Id)
             .Skip((page - 1) * size).Take(size).ToArrayAsync(cancellationToken);

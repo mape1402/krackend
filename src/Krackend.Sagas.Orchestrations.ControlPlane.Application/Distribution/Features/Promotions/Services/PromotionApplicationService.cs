@@ -67,22 +67,8 @@ public sealed class ReleaseApplicationService : IReleaseApplicationService
                 throw new InvalidOperationException($"Runtime node '{node.Name}' is not enabled.");
             }
 
-            var existingTarget = await _assignmentRepository.GetByArtifactAndRuntimeNode(
-                artifactId,
-                nodeId,
-                cancellationToken);
-            if (existingTarget is not null)
-            {
-                throw new InvalidOperationException($"Selected artifact already has a release target for runtime node '{node.Name}'. Remove that node from the selection.");
-            }
-
             selectedNodes[nodeId] = node;
             nodesNeedingTargets.Add(nodeId);
-        }
-
-        if (nodesNeedingTargets.Count == 0)
-        {
-            throw new InvalidOperationException("Selected artifact already has a release target for the selected runtime node(s).");
         }
 
         var release = new Release
@@ -237,7 +223,8 @@ public sealed class ReleaseApplicationService : IReleaseApplicationService
         {
             PageNumber = result.PageNumber, PageSize = result.PageSize, TotalRows = (int)result.TotalRows,
             TotalPages = result.TotalPages,
-            Rows = result.Rows.Select(x => new ReleaseTargetDetailModel(x.RuntimeNodeId, x.Name, x.Code, x.Environment, x.Mode, x.Status, x.TargetId)).ToArray()
+            Rows = result.Rows.Select(x => new ReleaseTargetDetailModel(x.RuntimeNodeId, x.Name, x.Code, x.Environment,
+                x.Mode, x.Status, x.TargetId, x.ActivationStatus, x.FailureReason, x.FailedAtUtc)).ToArray()
         };
     }
 

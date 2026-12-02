@@ -14,6 +14,8 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
     private readonly IOrchestrationVersionRepository _versionRepository;
     private readonly IOrchestrationVersionReviewRepository _reviewRepository;
     private readonly IOrchestrationVersionTransitionPolicy _transitionPolicy;
+    private readonly IOrchestrationVersionArtifactSnapshotBuilder _snapshotBuilder;
+    private readonly IOrchestrationArtifactDslValidationService _dslValidationService;
     private readonly IControlPlaneUnitOfWork _unitOfWork;
 
     /// <summary>Initializes a new instance.</summary>
@@ -21,11 +23,15 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
         IOrchestrationVersionRepository versionRepository,
         IOrchestrationVersionReviewRepository reviewRepository,
         IOrchestrationVersionTransitionPolicy transitionPolicy,
+        IOrchestrationVersionArtifactSnapshotBuilder snapshotBuilder,
+        IOrchestrationArtifactDslValidationService dslValidationService,
         IControlPlaneUnitOfWork unitOfWork)
     {
         _versionRepository = versionRepository ?? throw new ArgumentNullException(nameof(versionRepository));
         _reviewRepository = reviewRepository ?? throw new ArgumentNullException(nameof(reviewRepository));
         _transitionPolicy = transitionPolicy ?? throw new ArgumentNullException(nameof(transitionPolicy));
+        _snapshotBuilder = snapshotBuilder ?? throw new ArgumentNullException(nameof(snapshotBuilder));
+        _dslValidationService = dslValidationService ?? throw new ArgumentNullException(nameof(dslValidationService));
         _unitOfWork = unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
     }
 
@@ -46,6 +52,12 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
         }
 
         _transitionPolicy.EnsureCanTransition(version.Status, transition.Pending);
+        if (request.Operation == OrchestrationVersionReviewOperation.Deploy)
+        {
+            var snapshot = await _snapshotBuilder.Build(version, cancellationToken);
+            _dslValidationService.Validate(snapshot);
+        }
+
         var review = new OrchestrationVersionReview
         {
             Id = Id.New(),

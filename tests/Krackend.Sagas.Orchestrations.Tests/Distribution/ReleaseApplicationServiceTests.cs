@@ -63,7 +63,7 @@ public sealed class ReleaseApplicationServiceTests
     }
 
     [Fact]
-    public async Task CreateRejectsPartiallyDuplicatedTargetsWithoutCreatingARelease()
+    public async Task CreateAllowsAReplacementReleaseWhenOneSelectedNodeHasArtifactHistory()
     {
         var artifact = Artifact("sales.sale.created");
         var existingNode = RuntimeNode(DistributionMode.DesignPublishesToRuntime);
@@ -78,17 +78,18 @@ public sealed class ReleaseApplicationServiceTests
         };
         var service = state.CreateService();
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.Create(new CreateReleaseInput(
+        var releaseId = await service.Create(new CreateReleaseInput(
             artifact.Id.ToString(),
             "tester",
-            "Direct",
+            "Rollout",
             [existingNode.Id.ToString(), missingNode.Id.ToString()],
-            "")));
+            "corrected strategy"));
 
-        Assert.Contains(existingNode.Name, error.Message);
-        Assert.Empty(state.CreatedReleases);
-        Assert.Empty(state.CreatedPlanTargets);
-        Assert.Empty(state.CreatedReleaseTargets);
+        var release = Assert.Single(state.CreatedReleases);
+        Assert.Equal(release.Id.ToString(), releaseId);
+        Assert.Equal("Rollout", release.Strategy);
+        Assert.Equal(2, state.CreatedPlanTargets.Count);
+        Assert.Equal(2, state.CreatedReleaseTargets.Count);
     }
 
     [Fact]
@@ -163,7 +164,7 @@ public sealed class ReleaseApplicationServiceTests
     }
 
     [Fact]
-    public async Task CreateRejectsWhenEverySelectedNodeAlreadyHasTarget()
+    public async Task CreateAllowsMultipleReleaseIntentsForTheSameArtifactAndNode()
     {
         var artifact = Artifact("sales.sale.created");
         var node = RuntimeNode(DistributionMode.HybridSync);
@@ -177,15 +178,17 @@ public sealed class ReleaseApplicationServiceTests
         };
         var service = state.CreateService();
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => service.Create(new CreateReleaseInput(
+        var releaseId = await service.Create(new CreateReleaseInput(
             artifact.Id.ToString(),
             "tester",
-            "Immediate",
+            "Rollout",
             [node.Id.ToString()],
-            "")));
+            "corrected rollout"));
 
-        Assert.Contains("already has a release target", exception.Message, StringComparison.Ordinal);
-        Assert.Empty(state.CreatedReleases);
+        var release = Assert.Single(state.CreatedReleases);
+        Assert.Equal(release.Id.ToString(), releaseId);
+        Assert.Equal("Rollout", release.Strategy);
+        Assert.Single(state.CreatedReleaseTargets);
     }
 
     [Fact]

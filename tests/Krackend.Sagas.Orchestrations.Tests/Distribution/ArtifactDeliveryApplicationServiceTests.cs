@@ -143,10 +143,11 @@ public sealed class ArtifactDeliveryApplicationServiceTests
         Assert.Equal(ActivationStatus.Activating, state.Target.ActivationStatus);
         Assert.Null(state.Target.ActivatedAtUtc);
         Assert.False(state.Artifact.IsPublished);
+        Assert.Equal(ReleaseStatus.Completed, state.ReleaseStatus);
     }
 
     [Fact]
-    public async Task PushFallsBackToPullForHybridNodesWhenRuntimeRejectsPackage()
+    public async Task PushFailsVisiblyButKeepsPullFallbackForHybridNodesWhenRuntimeRejectsPackage()
     {
         var state = CreateState(DistributionMode.HybridSync);
         var handler = new RecordingHttpMessageHandler(_ => RecordingHttpMessageHandler.Json("Runtime rejected", HttpStatusCode.BadRequest));
@@ -155,12 +156,17 @@ public sealed class ArtifactDeliveryApplicationServiceTests
         var result = await service.Push(state.Target.Id.ToString(), "tester");
 
         Assert.False(result.Succeeded);
-        Assert.Equal("AvailableForPull", result.Status);
-        Assert.Equal(ReleaseTargetStatus.AvailableForPull, state.Target.Status);
+        Assert.Equal("Failed", result.Status);
+        Assert.Equal(ReleaseTargetStatus.Failed, state.Target.Status);
         Assert.Equal(ActivationStatus.ActivationFailed, state.Target.ActivationStatus);
+        Assert.NotNull(state.Target.AvailableAtUtc);
+        Assert.Equal(ReleaseStatus.Failed, state.ReleaseStatus);
         Assert.Contains("Runtime rejected", state.Target.FailureReason, StringComparison.Ordinal);
         Assert.Single(state.Attempts);
         Assert.False(state.Attempts.Single().Succeeded);
+
+        var fallbackPackage = await service.GetForPull(state.Node.Id.ToString(), state.Target.Id.ToString());
+        Assert.Equal(state.Target.Id.ToString(), fallbackPackage.ReleaseTargetId);
     }
 
     [Fact]
@@ -321,10 +327,7 @@ public sealed class ArtifactDeliveryApplicationServiceTests
         Assert.Equal(expectedTarget, state.Target.Status);
         Assert.Equal(expectedActivation, state.Target.ActivationStatus);
         Assert.Equal(published, state.Artifact.IsPublished);
-        if (published)
-        {
-            Assert.Equal(ReleaseStatus.Completed, state.ReleaseStatus);
-        }
+        Assert.Equal(ReleaseStatus.Completed, state.ReleaseStatus);
     }
 
     [Theory]
@@ -453,7 +456,7 @@ public sealed class ArtifactDeliveryApplicationServiceTests
         Assert.True(InvokePrivateStatic<bool>("IsTargetAvailableForPull", hybridNode, target));
 
         target.Status = ReleaseTargetStatus.Failed;
-        Assert.False(InvokePrivateStatic<bool>("IsTargetAvailableForPull", hybridNode, target));
+        Assert.True(InvokePrivateStatic<bool>("IsTargetAvailableForPull", hybridNode, target));
     }
 
     [Fact]
@@ -705,12 +708,13 @@ public sealed class ArtifactDeliveryApplicationServiceTests
 
         public Task<IReadOnlyCollection<ReleaseTarget>> GetPendingForRuntimeNode(Id runtimeNodeId, CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyCollection<ReleaseTarget>>(
-                _state.Targets.Values.Where(x => x.RuntimeNodeId == runtimeNodeId && x.Status is ReleaseTargetStatus.Pending or ReleaseTargetStatus.PushScheduled or ReleaseTargetStatus.AvailableForPull).ToArray());
+                _state.Targets.Values.Where(x => x.RuntimeNodeId == runtimeNodeId && x.Status is ReleaseTargetStatus.Pending or ReleaseTargetStatus.PushScheduled or ReleaseTargetStatus.AvailableForPull or ReleaseTargetStatus.Failed).ToArray());
 
         public Task<PagedResult<ReleaseTarget>> SearchPendingForRuntimeNode(Id runtimeNodeId, bool includeScheduled, int pageNumber, int pageSize, CancellationToken cancellationToken = default)
         {
             var rows = _state.Targets.Values.Where(x => x.RuntimeNodeId == runtimeNodeId &&
-                (x.Status is ReleaseTargetStatus.Pending or ReleaseTargetStatus.AvailableForPull || includeScheduled && x.Status == ReleaseTargetStatus.PushScheduled)).ToArray();
+                (x.Status is ReleaseTargetStatus.Pending or ReleaseTargetStatus.AvailableForPull ||
+                    includeScheduled && x.Status is ReleaseTargetStatus.PushScheduled or ReleaseTargetStatus.Failed)).ToArray();
             return Task.FromResult(new PagedResult<ReleaseTarget>(pageNumber, Math.Max(1, (int)Math.Ceiling(rows.Length / (double)pageSize)), rows.Length, pageSize,
                 rows.Skip((pageNumber - 1) * pageSize).Take(pageSize).ToArray()));
         }

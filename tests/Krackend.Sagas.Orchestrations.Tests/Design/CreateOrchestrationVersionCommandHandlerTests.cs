@@ -84,6 +84,8 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
         Assert.NotEqual(source.StageDefinitions[1].Id, paymentStage.Id);
         Assert.Same(source.StageDefinitions[0].ExecutionCondition, inventoryStage.ExecutionCondition);
         Assert.True(inventoryStage.HasExecutionCondition);
+        Assert.False(inventoryStage.IsEnabled);
+        Assert.True(paymentStage.IsEnabled);
 
         var clonedGroup = fixture.CreatedParallelGroups.Single();
         Assert.Equal(inventoryStage.Id, clonedGroup.StageDefinitionId);
@@ -208,6 +210,7 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
                 Name = "Inventory",
                 Description = "Reserve inventory",
                 Order = 1,
+                IsEnabled = false,
                 HasExecutionCondition = true,
                 ExecutionCondition = condition,
                 ParallelGroups =

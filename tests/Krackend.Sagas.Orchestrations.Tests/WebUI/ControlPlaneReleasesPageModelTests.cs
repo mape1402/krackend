@@ -146,13 +146,16 @@ public sealed class ControlPlaneReleasesPageModelTests
             .Returns(new ApplicationPagedResult<ReleaseTargetDetailModel>
             {
                 PageNumber = 1, PageSize = 1, TotalPages = 2, TotalRows = 2,
-                Rows = [new("node", "Node", "node", "Dev", "HybridSync", "PushScheduled", "target")]
+                Rows = [new("node", "Node", "node", "Dev", "HybridSync", "Failed", "target",
+                    "ActivationFailed", "Runtime endpoint returned 404.", new DateTime(2026, 12, 1, 12, 30, 0, DateTimeKind.Utc))]
             });
         var result = Assert.IsType<JsonResult>(await fixture.CreatePage().OnGetReleaseDetailsAsync(id, "sales", 0, 1));
         var json = System.Text.Json.JsonSerializer.Serialize(result.Value);
         Assert.Contains("\"canPush\":true", json);
         Assert.Contains("\"canPull\":true", json);
         Assert.Contains("\"hasMore\":true", json);
+        Assert.Contains("\"failureReason\":\"Runtime endpoint returned 404.\"", json);
+        Assert.Contains("\"activationStatus\":\"ActivationFailed\"", json);
         await fixture.ReleaseService.Received(1).SearchTargetDetails(id,
             Arg.Is<ApplicationPagedSettings>(x => x.PageNumber == 1 && x.PageSize == 1), Arg.Any<CancellationToken>());
         await fixture.ReleaseTargetService.DidNotReceive().GetByRelease(Arg.Any<string>(), Arg.Any<CancellationToken>());

@@ -90,6 +90,26 @@ public sealed class ControlPlaneEntityFrameworkDistributionRepositoryTests
         Assert.Equal(ReleaseStatus.Completed, (await releaseRepository.GetById(singleTargetRelease.Id)).Status);
         Assert.Equal(2, (await releaseRepository.GetAll(new PagedSettings(1, 10, [], []))).TotalRows);
 
+        var legacyReleaseWithoutProjectedTargets = new Release
+        {
+            Id = Id.New(),
+            ArtifactId = latestArtifact.Id,
+            OrchestrationDefinitionId = orchestrationDefinitionId,
+            RequestedBy = "legacy-import",
+            Strategy = "pull",
+            Status = ReleaseStatus.InProgress,
+            CreatedAtUtc = DateTime.UtcNow.AddMinutes(2)
+        };
+        await releaseRepository.Create(legacyReleaseWithoutProjectedTargets, []);
+        await releaseRepository.ApplyTargetStatus(
+            legacyReleaseWithoutProjectedTargets.Id, runtimeNodeId, ReleaseStatus.Completed);
+
+        var repairedLegacyRelease = await releaseRepository.GetById(legacyReleaseWithoutProjectedTargets.Id);
+        var repairedLegacyTargets = await releaseRepository.GetTargets(legacyReleaseWithoutProjectedTargets.Id);
+        Assert.Equal(ReleaseStatus.Completed, repairedLegacyRelease.Status);
+        Assert.Single(repairedLegacyTargets, target =>
+            target.RuntimeNodeId == runtimeNodeId && target.Status == ReleaseStatus.Completed);
+
         var releaseTarget = new ReleaseTarget
         {
             Id = Id.New(),

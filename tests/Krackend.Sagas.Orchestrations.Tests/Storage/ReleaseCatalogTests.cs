@@ -113,9 +113,17 @@ public sealed class ReleaseCatalogTests
         catalog = await service.SearchCatalog(new ApplicationPagedSettings { PageNumber = 1, PageSize = 10 }, "sales", "", "created", true);
         Assert.Equal("Completed", catalog.Rows.Single(x => x.Id == releaseWithTarget.ToString()).Status);
         storedTarget.Status = ReleaseTargetStatus.Failed;
+        storedTarget.ActivationStatus = ActivationStatus.ActivationFailed;
+        storedTarget.FailureReason = "Runtime endpoint returned 404.";
+        storedTarget.FailedAtUtc = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
         await context.SaveChangesAsync();
         catalog = await service.SearchCatalog(new ApplicationPagedSettings { PageNumber = 1, PageSize = 10 }, "sales", "", "created", true);
         Assert.Equal("Failed", catalog.Rows.Single(x => x.Id == releaseWithTarget.ToString()).Status);
+        details = await service.SearchTargetDetails(releaseWithTarget.ToString(), new ApplicationPagedSettings { PageNumber = 1, PageSize = 1 });
+        detail = Assert.Single(details.Rows);
+        Assert.Equal("ActivationFailed", detail.ActivationStatus);
+        Assert.Equal("Runtime endpoint returned 404.", detail.FailureReason);
+        Assert.Equal(storedTarget.FailedAtUtc, detail.FailedAtUtc);
         Assert.Empty(await repository.GetEffectiveStatuses([]));
         var targetService = new ReleaseTargetApplicationService(targetRepository);
         for (var i = 0; i < 3; i++)

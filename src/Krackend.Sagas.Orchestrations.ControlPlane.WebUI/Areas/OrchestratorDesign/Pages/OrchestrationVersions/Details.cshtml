@@ -96,7 +96,7 @@
                         @if (Model.CanEdit)
                         {
                             <div class="od-task-toggle-row">
-                                <span class="od-task-toggle-label">Enabled</span>
+                                <span class="od-task-toggle-label">@(trigger.IsEnabled ? "Enabled" : "Disabled")</span>
                                 <div class="form-check form-switch od-task-toggle">
                                     <input class="form-check-input js-trigger-enabled-toggle" type="checkbox" role="switch" data-trigger-id="@trigger.Id" @(trigger.IsEnabled ? "checked" : null) aria-label="Toggle trigger enabled" />
                                 </div>
@@ -190,7 +190,7 @@
                         @if (Model.CanEdit)
                         {
                             <div class="od-task-toggle-row">
-                                <span class="od-task-toggle-label">Enabled</span>
+                                <span class="od-task-toggle-label">@(stage.IsEnabled ? "Enabled" : "Disabled")</span>
                                 <div class="form-check form-switch od-task-toggle">
                                     <input class="form-check-input js-stage-enabled-toggle" type="checkbox" role="switch" data-stage-id="@stage.Id" @(stage.IsEnabled ? "checked" : null) aria-label="Toggle stage enabled" />
                                 </div>
@@ -544,6 +544,10 @@ function setVersionModalReadOnly(modalElement, readOnly, submitButton) {
             const card = input.closest('.od-pipeline-item');
             if (card) {
                 card.classList.toggle('od-task-disabled', !nextValue);
+                const label = card.querySelector('.od-task-toggle-label');
+                if (label) {
+                    label.textContent = nextValue ? 'Enabled' : 'Disabled';
+                }
             }
         });
     });
@@ -1066,6 +1070,10 @@ window.addEventListener('message', event => {
             const card = input.closest('.od-trigger-item');
             if (card) {
                 card.classList.toggle('od-task-disabled', !nextValue);
+                const label = card.querySelector('.od-task-toggle-label');
+                if (label) {
+                    label.textContent = nextValue ? 'Enabled' : 'Disabled';
+                }
             }
         });
     });

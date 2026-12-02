@@ -2057,7 +2057,7 @@ main.container {
     margin-top: .75rem;
 }
 
-.od-review-detail { max-width: 62rem; }
+.od-review-detail { max-width: 100%; }
 .od-roadmap-toolbar { display:flex; justify-content:flex-end; margin-bottom:.75rem; }
 .od-roadmap-toolbar:has(> div:empty) { display:none; }
 .od-review-summary { display:flex; justify-content:space-between; align-items:center; gap:1rem; padding:.25rem 0 1.25rem; border-bottom:1px solid var(--z-border); }
@@ -2071,8 +2071,19 @@ main.container {
 .od-review-states strong { font-size:.8125rem; }
 .od-review-metadata { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 13rem),1fr)); gap:1.25rem 2rem; margin:0; padding:1.25rem 0; }
 .od-review-metadata dd { margin:.35rem 0 0; color:var(--z-text); font-size:.8125rem; overflow-wrap:anywhere; }
-.od-review-actions { max-width:62rem; padding-top:1rem; border-top:1px solid var(--z-border); }
+.od-review-actions { max-width:100%; padding-top:1rem; border-top:1px solid var(--z-border); }
+.od-review-roadmap { margin:1rem 0; border:1px solid var(--z-border); border-radius:var(--z-radius-lg); background:var(--z-surface); overflow:hidden; }
+.od-review-roadmap-head { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:.75rem 1rem; border-bottom:1px solid var(--z-border); }
+.od-review-roadmap-head h2 { margin:0; color:var(--z-text); font-size:.95rem; }
+.od-review-roadmap-head p { margin:.2rem 0 0; color:var(--z-muted); font-size:.75rem; }
+.od-review-roadmap-counts { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.35rem; }
+.od-review-roadmap-counts span { padding:.25rem .5rem; border-radius:999px; background:var(--z-surface-subtle); color:var(--z-muted); font-size:.7rem; font-weight:700; }
+.od-review-roadmap-canvas { height:23rem; min-height:20rem; }
+.od-review-roadmap-canvas .z-diagram { height:100%; min-height:100%; border:0; border-radius:0; }
+.od-release-target-failure { color:var(--z-danger); }
+.od-release-target-failure strong { overflow-wrap:anywhere; }
 @media (max-width:600px) { .od-review-summary { align-items:flex-start; flex-direction:column; } }
+@media (max-width:600px) { .od-review-roadmap-head { align-items:flex-start; flex-direction:column; } .od-review-roadmap-counts { justify-content:flex-start; } }
 .od-review-dialog-identity { display:flex; flex-wrap:wrap; align-items:center; gap:.55rem; padding-bottom:1rem; border-bottom:1px solid var(--z-border); }
 .od-review-dialog-identity strong { font-size:1rem; color:var(--z-text); }
 .od-review-dialog-identity > span:last-child { color:var(--z-muted); font-size:.8rem; }

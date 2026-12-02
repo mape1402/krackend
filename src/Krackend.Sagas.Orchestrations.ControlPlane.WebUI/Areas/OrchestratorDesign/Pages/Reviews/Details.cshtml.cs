@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
+using Zoorce.Web.UI.Diagrams;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Reviews;
 
@@ -14,15 +16,27 @@ public sealed class DetailsModel : PageModel
     private readonly IOrchestrationVersionReviewApplicationService _reviewService;
     private readonly IOrchestrationVersionApplicationService _versionService;
     private readonly IOrchestrationApplicationService _orchestrationService;
+    private readonly IStageApplicationService _stageService;
+    private readonly ITaskApplicationService _taskService;
+    private readonly ITriggerBindingApplicationService _triggerService;
+    private readonly ReviewRoadmapBuilder _roadmapBuilder;
 
     public DetailsModel(
         IOrchestrationVersionReviewApplicationService reviewService,
         IOrchestrationVersionApplicationService versionService,
-        IOrchestrationApplicationService orchestrationService)
+        IOrchestrationApplicationService orchestrationService,
+        IStageApplicationService stageService,
+        ITaskApplicationService taskService,
+        ITriggerBindingApplicationService triggerService,
+        ReviewRoadmapBuilder roadmapBuilder)
     {
         _reviewService = reviewService ?? throw new ArgumentNullException(nameof(reviewService));
         _versionService = versionService ?? throw new ArgumentNullException(nameof(versionService));
         _orchestrationService = orchestrationService ?? throw new ArgumentNullException(nameof(orchestrationService));
+        _stageService = stageService ?? throw new ArgumentNullException(nameof(stageService));
+        _taskService = taskService ?? throw new ArgumentNullException(nameof(taskService));
+        _triggerService = triggerService ?? throw new ArgumentNullException(nameof(triggerService));
+        _roadmapBuilder = roadmapBuilder ?? throw new ArgumentNullException(nameof(roadmapBuilder));
     }
 
     [BindProperty(SupportsGet = true)]
@@ -33,6 +47,10 @@ public sealed class DetailsModel : PageModel
     public OrchestrationVersionModel Version { get; private set; }
 
     public OrchestrationDefinitionModel Orchestration { get; private set; }
+
+    public ReviewRoadmap Roadmap { get; private set; }
+
+    public ZoorceDiagramOptions Diagram { get; private set; }
 
     public string OrchestrationId { get; private set; } = string.Empty;
 
@@ -159,6 +177,28 @@ public sealed class DetailsModel : PageModel
                     new GetOrchestrationDefinitionByIdQuery(OrchestrationId),
                     cancellationToken);
             }
+
+            if (Version is not null)
+            {
+                var stages = (await _stageService.GetAll(new GetStageDefinitionsQuery(Version.Id), cancellationToken))
+                    .OrderBy(stage => stage.Order)
+                    .ToArray();
+                // The page services share the request-scoped EF DbContext. Load each stage's
+                // tasks in sequence so the read model never starts concurrent operations on
+                // that context (the runtime execution pipeline is not involved here).
+                var tasksByStage = new Dictionary<string, IReadOnlyCollection<TaskDefinitionModel>>(StringComparer.Ordinal);
+                foreach (var stage in stages)
+                {
+                    tasksByStage[stage.Id] = (await _taskService.GetAll(
+                        new GetTaskDefinitionsQuery(stage.Id), cancellationToken))
+                        .OrderBy(task => task.Order)
+                        .ToArray();
+                }
+                var triggers = (await _triggerService.GetAll(new GetTriggerBindingsQuery(Version.Id), cancellationToken)).ToArray();
+                Roadmap = _roadmapBuilder.Build(Version.Version, Orchestration?.Name ?? "Lifecycle review",
+                    triggers, stages, tasksByStage);
+                Diagram = CreateDiagram(Roadmap);
+            }
         }
         catch (Exception exception)
         {
@@ -167,6 +207,41 @@ public sealed class DetailsModel : PageModel
                 : "The lifecycle review could not be loaded.";
         }
     }
+
+    private static ZoorceDiagramOptions CreateDiagram(ReviewRoadmap roadmap)
+        => new()
+        {
+            Id = "control-plane-review-roadmap",
+            Title = "Version roadmap",
+            Summary = "Read-only roadmap for the exact version under review.",
+            Profile = ZoorceDiagramProfile.Flowchart,
+            Mode = ZoorceDiagramMode.Viewer,
+            Layout = ZoorceDiagramLayout.Manual,
+            Document = roadmap.Document,
+            ShowPalette = false,
+            ShowInspector = false,
+            ShowMinimap = false,
+            NodeDetailsEnabled = false,
+            PanMode = ZoorceDiagramPanMode.Background,
+            SnapToGrid = false,
+            MinimumZoom = .25m,
+            MaximumZoom = 2.5m,
+            InitialZoom = .75m,
+            Capabilities = new ZoorceDiagramCapabilities
+            {
+                CanAddNodes = false,
+                CanMoveNodes = false,
+                CanEditConnections = false,
+                CanEditContent = false,
+                CanEditAppearance = false,
+                CanRemoveElements = false,
+                CanEditMetadata = false,
+                CanExport = false,
+                CanImport = false,
+                CanInvokeNodeActions = false
+            },
+            Export = new ZoorceDiagramExportOptions { Enabled = false }
+        };
 
     public sealed class DeploymentInput
     {

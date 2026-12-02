@@ -429,16 +429,23 @@ else
                 const normalized = (target.status || '').toLowerCase();
                 const badgeClass = ['delivered', 'acknowledged', 'activated'].includes(normalized) ? 'success' :
                     ['failed', 'cancelled'].includes(normalized) ? 'danger' : ['pending', 'availableforpull'].includes(normalized) ? 'warning' : 'info';
-                const label = ({ inprogress: 'Queued', pushscheduled: 'Ready to push', pending: 'Pending', availableforpull: 'Ready for runtime', delivered: 'Delivered', acknowledged: 'Acknowledged', activated: 'Activated' })[normalized] || target.status;
+                const label = ({ inprogress: 'Queued', pushscheduled: 'Ready to push', pending: 'Pending', availableforpull: 'Ready for runtime', delivered: 'Delivered', acknowledged: 'Acknowledged', activated: 'Activated', failed: 'Delivery failed' })[normalized] || target.status;
                 head.append(identity, element('span', `od-stage-badge od-stage-badge-${badgeClass}`, label));
                 const body = element('div', 'od-stage-card-body');
                 const mode = element('div', 'od-stage-kv');
                 const modeLabel = ({ DesignPublishesToRuntime: 'Design publishes releases', RuntimeFetchesFromDesign: 'Runtime imports releases', HybridSync: 'Both directions' })[target.mode] || target.mode || 'Unknown mode';
                 mode.append(element('span', '', 'Mode'), element('strong', '', modeLabel));
                 body.append(mode);
+                if (target.failureReason) {
+                    const failure = element('div', 'od-stage-kv od-release-target-failure');
+                    failure.append(element('span', '', 'Last failure'), element('strong', '', target.failureReason));
+                    body.append(failure);
+                }
+                if (normalized === 'failed' && target.canPull)
+                    body.append(element('p', 'od-stage-note', 'Push failed; this runtime can still import the artifact.'));
                 const foot = element('div', 'od-stage-card-foot');
                 if (target.canPush) {
-                    const button = element('button', 'z-button z-button-primary', normalized === 'delivered' || normalized === 'acknowledged' ? 'Retry delivery' : 'Push to runtime');
+                    const button = element('button', 'z-button z-button-primary', ['delivered', 'acknowledged', 'failed'].includes(normalized) ? 'Retry delivery' : 'Push to runtime');
                     button.type = 'button';
                     button.addEventListener('click', () => {
                         releasePushForm.elements.releaseTargetId.value = target.targetId;

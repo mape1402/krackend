@@ -56,9 +56,22 @@ public sealed class ReleaseRepository : IReleaseRepository
         ReleaseStatus status,
         CancellationToken cancellationToken = default)
     {
-        var target = await _dbContext.ReleasePlanTargets.FirstAsync(
+        var target = await _dbContext.ReleasePlanTargets.FirstOrDefaultAsync(
             x => x.ReleaseId == releaseId && x.RuntimeNodeId == runtimeNodeId,
             cancellationToken);
+        if (target is null)
+        {
+            target = new ReleasePlanTargetEntity
+            {
+                Id = Id.New(),
+                ReleaseId = releaseId,
+                RuntimeNodeId = runtimeNodeId,
+                CreatedAtUtc = DateTime.UtcNow,
+                Notes = string.Empty
+            };
+            _dbContext.ReleasePlanTargets.Add(target);
+        }
+
         target.Status = status;
         target.CompletedAtUtc = status is ReleaseStatus.Completed or ReleaseStatus.Failed or ReleaseStatus.Cancelled
             ? DateTime.UtcNow
@@ -69,8 +82,10 @@ public sealed class ReleaseRepository : IReleaseRepository
             .Where(x => x.ReleaseId == releaseId)
             .Select(x => new { x.RuntimeNodeId, x.Status })
             .ToArrayAsync(cancellationToken);
+        var targetWasProjected = targetStatuses.Any(x => x.RuntimeNodeId == runtimeNodeId);
         var effectiveStatuses = targetStatuses
             .Select(x => x.RuntimeNodeId == runtimeNodeId ? status : x.Status)
+            .Concat(targetWasProjected ? [] : [status])
             .ToArray();
 
         if (effectiveStatuses.Length > 0 && effectiveStatuses.All(x => x == ReleaseStatus.Completed))
@@ -194,49 +209,37 @@ public sealed class ReleaseRepository : IReleaseRepository
         var size = Math.Clamp(settings?.PageSize ?? 25, 1, 100);
         var query = _dbContext.ReleasePlanTargets.AsNoTracking().Where(x => x.ReleaseId == releaseId);
         var total = await query.LongCountAsync(cancellationToken);
-        try
+        var targets = await query.OrderBy(x => x.CreatedAtUtc).ThenBy(x => x.Id)
+            .Skip((page - 1) * size).Take(size)
+            .Select(x => new { x.RuntimeNodeId, x.Status })
+            .ToArrayAsync(cancellationToken);
+        var nodeIds = targets.Select(x => x.RuntimeNodeId).Distinct().ToArray();
+        var nodes = await _dbContext.RuntimeNodes.AsNoTracking().Where(x => nodeIds.Contains(x.Id))
+            .Select(x => new { x.Id, x.Name, x.Code, x.EnvironmentId, x.DistributionMode })
+            .ToArrayAsync(cancellationToken);
+        var environmentIds = nodes.Select(x => x.EnvironmentId).Distinct().ToArray();
+        var environments = await _dbContext.DistributionEnvironments.AsNoTracking().Where(x => environmentIds.Contains(x.Id))
+            .Select(x => new { x.Id, x.Name })
+            .ToArrayAsync(cancellationToken);
+        var assignments = await _dbContext.ReleaseTargets.AsNoTracking()
+            .Where(x => x.ReleaseId == releaseId && nodeIds.Contains(x.RuntimeNodeId))
+            .OrderByDescending(x => x.AssignedAtUtc).ThenByDescending(x => x.Id)
+            .Select(x => new { x.Id, x.RuntimeNodeId, x.Status, x.ActivationStatus, x.FailureReason, x.FailedAtUtc })
+            .ToArrayAsync(cancellationToken);
+        var latestAssignments = assignments.GroupBy(x => x.RuntimeNodeId)
+            .ToDictionary(group => group.Key, group => group.First());
+        var details = targets.Select(target =>
         {
-            var rows = await query.OrderBy(x => x.CreatedAtUtc).ThenBy(x => x.Id)
-                .Skip((page - 1) * size).Take(size)
-                .Select(x => new
-                {
-                    x.RuntimeNodeId, x.Status,
-                    Name = x.RuntimeNode.Name, Code = x.RuntimeNode.Code,
-                    Environment = x.RuntimeNode.Environment.Name, Mode = x.RuntimeNode.DistributionMode,
-                    Assignment = _dbContext.ReleaseTargets.Where(a => a.ReleaseId == releaseId && a.RuntimeNodeId == x.RuntimeNodeId)
-                        .OrderByDescending(a => a.AssignedAtUtc).ThenByDescending(a => a.Id)
-                        .Select(a => new { a.Id, a.Status }).FirstOrDefault()
-                }).ToArrayAsync(cancellationToken);
-            return new PagedResult<ReleaseTargetDetail>(page, total == 0 ? 1 : (int)Math.Ceiling(total / (double)size), total, size,
-                rows.Select(x => new ReleaseTargetDetail(x.RuntimeNodeId.ToString(), x.Name ?? x.RuntimeNodeId.ToString(),
-                    x.Code ?? "Unknown code", x.Environment ?? "Unknown environment", x.Mode.ToString(),
-                    x.Assignment?.Status.ToString() ?? x.Status.ToString(), x.Assignment?.Id.ToString() ?? string.Empty)).ToArray());
-        }
-        catch (InvalidOperationException exception) when (exception.Message.Contains("could not be translated", StringComparison.OrdinalIgnoreCase))
-        {
-            var targets = await query.OrderBy(x => x.CreatedAtUtc).ThenBy(x => x.Id)
-                .Skip((page - 1) * size).Take(size).Select(x => new { x.RuntimeNodeId, x.Status }).ToArrayAsync(cancellationToken);
-            var nodeIds = targets.Select(x => x.RuntimeNodeId).Distinct().ToArray();
-            var nodes = await _dbContext.RuntimeNodes.AsNoTracking().Where(x => nodeIds.Contains(x.Id))
-                .Select(x => new { x.Id, x.Name, x.Code, x.EnvironmentId, x.DistributionMode }).ToArrayAsync(cancellationToken);
-            var environmentIds = nodes.Select(x => x.EnvironmentId).Distinct().ToArray();
-            var environments = await _dbContext.DistributionEnvironments.AsNoTracking().Where(x => environmentIds.Contains(x.Id))
-                .Select(x => new { x.Id, x.Name }).ToArrayAsync(cancellationToken);
-            var details = new List<ReleaseTargetDetail>(targets.Length);
-            foreach (var target in targets)
-            {
-                var node = nodes.FirstOrDefault(x => x.Id == target.RuntimeNodeId);
-                var environment = node is null ? null : environments.FirstOrDefault(x => x.Id == node.EnvironmentId);
-                var assignment = await _dbContext.ReleaseTargets.AsNoTracking()
-                    .Where(x => x.ReleaseId == releaseId && x.RuntimeNodeId == target.RuntimeNodeId)
-                    .OrderByDescending(x => x.AssignedAtUtc).ThenByDescending(x => x.Id)
-                    .Select(x => new { x.Id, x.Status }).FirstOrDefaultAsync(cancellationToken);
-                details.Add(new ReleaseTargetDetail(target.RuntimeNodeId.ToString(), node?.Name ?? target.RuntimeNodeId.ToString(),
-                    node?.Code ?? "Unknown code", environment?.Name ?? "Unknown environment", node?.DistributionMode.ToString() ?? string.Empty,
-                    assignment?.Status.ToString() ?? target.Status.ToString(), assignment?.Id.ToString() ?? string.Empty));
-            }
-            return new PagedResult<ReleaseTargetDetail>(page, total == 0 ? 1 : (int)Math.Ceiling(total / (double)size), total, size, details);
-        }
+            var node = nodes.FirstOrDefault(x => x.Id == target.RuntimeNodeId);
+            var environment = node is null ? null : environments.FirstOrDefault(x => x.Id == node.EnvironmentId);
+            latestAssignments.TryGetValue(target.RuntimeNodeId, out var assignment);
+            return new ReleaseTargetDetail(target.RuntimeNodeId.ToString(), node?.Name ?? target.RuntimeNodeId.ToString(),
+                node?.Code ?? "Unknown code", environment?.Name ?? "Unknown environment", node?.DistributionMode.ToString() ?? string.Empty,
+                assignment?.Status.ToString() ?? target.Status.ToString(), assignment?.Id.ToString() ?? string.Empty,
+                assignment?.ActivationStatus.ToString() ?? string.Empty, assignment?.FailureReason ?? string.Empty,
+                assignment?.FailedAtUtc);
+        }).ToArray();
+        return new PagedResult<ReleaseTargetDetail>(page, total == 0 ? 1 : (int)Math.Ceiling(total / (double)size), total, size, details);
     }
 
     public async Task<IReadOnlyCollection<ReleaseEffectiveStatus>> GetEffectiveStatuses(IReadOnlyCollection<Id> releaseIds, CancellationToken cancellationToken = default)
