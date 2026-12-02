@@ -1,6 +1,7 @@
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using NSubstitute;
@@ -26,6 +27,56 @@ public sealed class ControlPlaneReviewDetailsPageModelTests
         Assert.True(context.Page.CanApprove);
         Assert.False(context.Page.CanApply);
         Assert.True(context.Page.CanAbort);
+        Assert.NotNull(context.Page.Diagram);
+        Assert.Equal(0, context.Page.Roadmap.TriggerCount);
+    }
+
+    [Fact]
+    public async Task OnGetLoadsStageTasksSequentiallyForRequestScopedPersistence()
+    {
+        var context = CreateContext();
+        context.StageService.GetAll(Arg.Any<GetStageDefinitionsQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IEnumerable<StageDefinitionModel>>(
+            [
+                new() { Id = "stage-1", Key = "first", Name = "First", Order = 1, IsEnabled = true },
+                new() { Id = "stage-2", Key = "second", Name = "Second", Order = 2, IsEnabled = true }
+            ]));
+        var activeLoads = 0;
+        var maximumConcurrentLoads = 0;
+        var concurrencyLock = new object();
+        context.TaskService.GetAll(Arg.Any<GetTaskDefinitionsQuery>(), Arg.Any<CancellationToken>())
+            .Returns((NSubstitute.Core.CallInfo _) => LoadTasksAsync());
+
+        async Task<IEnumerable<TaskDefinitionModel>> LoadTasksAsync()
+        {
+            lock (concurrencyLock)
+            {
+                activeLoads++;
+                maximumConcurrentLoads = Math.Max(maximumConcurrentLoads, activeLoads);
+            }
+
+            await Task.Delay(10);
+
+            lock (concurrencyLock)
+            {
+                activeLoads--;
+            }
+
+            return
+            [
+                new TaskDefinitionModel { Id = "task-2", Key = "second", Name = "Second", Order = 2, IsEnabled = true },
+                new TaskDefinitionModel { Id = "task-1", Key = "first", Name = "First", Order = 1, IsEnabled = true }
+            ];
+        }
+
+        var result = await context.Page.OnGetAsync("review-1");
+
+        Assert.IsType<PageResult>(result);
+        Assert.Equal(2, context.Page.Roadmap.StageCount);
+        Assert.Equal(4, context.Page.Roadmap.TaskCount);
+        Assert.Equal(1, maximumConcurrentLoads);
+        await context.TaskService.Received(2).GetAll(
+            Arg.Any<GetTaskDefinitionsQuery>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -250,10 +301,18 @@ public sealed class ControlPlaneReviewDetailsPageModelTests
         var reviews = Substitute.For<IOrchestrationVersionReviewApplicationService>();
         var versions = Substitute.For<IOrchestrationVersionApplicationService>();
         var orchestrations = Substitute.For<IOrchestrationApplicationService>();
+        var stages = Substitute.For<IStageApplicationService>();
+        var tasks = Substitute.For<ITaskApplicationService>();
+        var triggers = Substitute.For<ITriggerBindingApplicationService>();
+        var roadmap = new ReviewRoadmapBuilder();
 
-        Assert.Equal("reviewService", Assert.Throws<ArgumentNullException>(() => new ReviewDetailsModel(null!, versions, orchestrations)).ParamName);
-        Assert.Equal("versionService", Assert.Throws<ArgumentNullException>(() => new ReviewDetailsModel(reviews, null!, orchestrations)).ParamName);
-        Assert.Equal("orchestrationService", Assert.Throws<ArgumentNullException>(() => new ReviewDetailsModel(reviews, versions, null!)).ParamName);
+        Assert.Equal("reviewService", Assert.Throws<ArgumentNullException>(() => new ReviewDetailsModel(null!, versions, orchestrations, stages, tasks, triggers, roadmap)).ParamName);
+        Assert.Equal("versionService", Assert.Throws<ArgumentNullException>(() => new ReviewDetailsModel(reviews, null!, orchestrations, stages, tasks, triggers, roadmap)).ParamName);
+        Assert.Equal("orchestrationService", Assert.Throws<ArgumentNullException>(() => new ReviewDetailsModel(reviews, versions, null!, stages, tasks, triggers, roadmap)).ParamName);
+        Assert.Equal("stageService", Assert.Throws<ArgumentNullException>(() => new ReviewDetailsModel(reviews, versions, orchestrations, null!, tasks, triggers, roadmap)).ParamName);
+        Assert.Equal("taskService", Assert.Throws<ArgumentNullException>(() => new ReviewDetailsModel(reviews, versions, orchestrations, stages, null!, triggers, roadmap)).ParamName);
+        Assert.Equal("triggerService", Assert.Throws<ArgumentNullException>(() => new ReviewDetailsModel(reviews, versions, orchestrations, stages, tasks, null!, roadmap)).ParamName);
+        Assert.Equal("roadmapBuilder", Assert.Throws<ArgumentNullException>(() => new ReviewDetailsModel(reviews, versions, orchestrations, stages, tasks, triggers, null!)).ParamName);
     }
 
     private static TestContext CreateContext(OrchestrationVersionReviewOperation operation = OrchestrationVersionReviewOperation.Deploy)
@@ -261,6 +320,9 @@ public sealed class ControlPlaneReviewDetailsPageModelTests
         var reviewService = Substitute.For<IOrchestrationVersionReviewApplicationService>();
         var versionService = Substitute.For<IOrchestrationVersionApplicationService>();
         var orchestrationService = Substitute.For<IOrchestrationApplicationService>();
+        var stageService = Substitute.For<IStageApplicationService>();
+        var taskService = Substitute.For<ITaskApplicationService>();
+        var triggerService = Substitute.For<ITriggerBindingApplicationService>();
         var review = new OrchestrationVersionReviewModel
         {
             Id = "review-1",
@@ -299,13 +361,23 @@ public sealed class ControlPlaneReviewDetailsPageModelTests
                 Key = "sales_sale_created",
                 Name = "Sales sale created",
             }));
+        stageService.GetAll(Arg.Any<GetStageDefinitionsQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IEnumerable<StageDefinitionModel>>([]));
+        taskService.GetAll(Arg.Any<GetTaskDefinitionsQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IEnumerable<TaskDefinitionModel>>([]));
+        triggerService.GetAll(Arg.Any<GetTriggerBindingsQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IEnumerable<TriggerBindingModel>>([]));
 
-        return new TestContext(new ReviewDetailsModel(reviewService, versionService, orchestrationService), reviewService, versionService, review);
+        return new TestContext(new ReviewDetailsModel(reviewService, versionService, orchestrationService,
+            stageService, taskService, triggerService, new ReviewRoadmapBuilder()), reviewService, versionService,
+            stageService, taskService, review);
     }
 
     private sealed record TestContext(
         ReviewDetailsModel Page,
         IOrchestrationVersionReviewApplicationService ReviewService,
         IOrchestrationVersionApplicationService VersionService,
+        IStageApplicationService StageService,
+        ITaskApplicationService TaskService,
         OrchestrationVersionReviewModel Review);
 }

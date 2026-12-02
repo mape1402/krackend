@@ -2,6 +2,7 @@
 @model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Reviews.DetailsModel
 @using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core
 @using Zoorce.Web.UI.Foundation.Components
+@using Zoorce.Web.UI.Diagrams
 @using Microsoft.AspNetCore.Html
 @{
     var isDeployment = Model.Review?.Operation == OrchestrationVersionReviewOperation.Deploy;
@@ -25,12 +26,13 @@
             <h1>@(string.IsNullOrWhiteSpace(Model.Version?.Version) ? "Draft roadmap" : $"Version {Model.Version.Version}")</h1>
             <p>@Model.Orchestration?.Key</p>
         </div>
-        <a asp-area="OrchestratorDesign" asp-page="/OrchestrationVersions/Details" asp-route-orchestrationId="@Model.OrchestrationId" asp-route-versionId="@Model.Review?.OrchestrationVersionId" class="z-button z-button-secondary">Open roadmap</a>
+        <a asp-area="OrchestratorDesign" asp-page="/OrchestrationVersions/Details" asp-route-orchestrationId="@Model.OrchestrationId" asp-route-versionId="@Model.Review?.OrchestrationVersionId" class="z-button z-button-secondary">Open editor</a>
     </div>
     <div class="od-review-states">
         <div><span>Approval</span><strong class="z-status z-status-@approvalTone">@Model.Review?.ApprovalStatus</strong></div>
         <div><span>Application</span><strong class="z-status z-status-@applicationTone">@Model.Review?.ApplicationStatus</strong></div>
         <div><span>Version state</span><strong>@Model.Version?.Status</strong></div>
+        <div><span>Preflight</span><strong class="z-status z-status-success">@(isDeployment ? "Passed before review" : "Immutable artifact")</strong></div>
     </div>
     <dl class="od-review-metadata">
         <div><dt>Requested by</dt><dd>@Model.Review?.RequestedBy</dd></div>
@@ -49,6 +51,26 @@
         }
     </dl>
 </section>
+
+@if (Model.Diagram is not null)
+{
+    <section class="od-review-roadmap" aria-label="Version roadmap">
+        <header class="od-review-roadmap-head">
+            <div>
+                <h2>Version roadmap</h2>
+                <p>This is the exact trigger, stage and task structure under review.</p>
+            </div>
+            <div class="od-review-roadmap-counts" aria-label="Roadmap counts">
+                <span>@Model.Roadmap.TriggerCount triggers</span>
+                <span>@Model.Roadmap.StageCount stages</span>
+                <span>@Model.Roadmap.TaskCount tasks</span>
+            </div>
+        </header>
+        <div class="od-review-roadmap-canvas">
+            @await Component.InvokeAsync("ZoorceDiagram", Model.Diagram)
+        </div>
+    </section>
+}
 
 @if (Model.CanApprove || Model.CanAbort || Model.CanApply)
 {
@@ -119,6 +141,7 @@
 }
 
 @section Scripts {
+<script src="~/_content/Zoorce.Web.UI.Diagrams/js/zoorce-diagrams.js" asp-append-version="true"></script>
 <script>
 document.addEventListener('click', event => {
     const button = event.target.closest('[data-review-dialog]');

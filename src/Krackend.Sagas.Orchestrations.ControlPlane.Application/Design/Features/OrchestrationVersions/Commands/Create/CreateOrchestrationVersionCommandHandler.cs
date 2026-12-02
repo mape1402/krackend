@@ -171,6 +171,7 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
                 Name = stage.Name,
                 Description = stage.Description,
                 Order = stage.Order,
+                IsEnabled = stage.IsEnabled,
                 ExecutionCondition = stage.ExecutionCondition,
                 HasExecutionCondition = stage.HasExecutionCondition,
             }, cancellationToken);

@@ -142,6 +142,9 @@ public sealed class IndexModel : PageModel
                 {
                     target.Name, target.Code, target.Environment, mode,
                     status, targetId = target.TargetId, activated,
+                    activationStatus = target.ActivationStatus,
+                    failureReason = target.FailureReason,
+                    failedAtUtc = target.FailedAtUtc?.ToString("O"),
                     canPush = !activated && !string.IsNullOrEmpty(target.TargetId) && (mode == "DesignPublishesToRuntime" || mode == "HybridSync" || mode == "Push" || mode == "Hybrid"),
                     canPull = mode == "RuntimeFetchesFromDesign" || mode == "HybridSync" || mode == "Pull" || mode == "Hybrid"
                 };
@@ -342,7 +345,7 @@ public sealed class IndexModel : PageModel
         public static ReleaseOrchestrationSummary Empty { get; } = new(0, null);
     }
 
-    private static string? NormalizeReleaseStrategy(string value)
+    private static string NormalizeReleaseStrategy(string value)
     {
         return Enum.TryParse<ReleaseStrategy>(value, ignoreCase: true, out var strategy) &&
                (strategy == ReleaseStrategy.Direct || strategy == ReleaseStrategy.Rollout)

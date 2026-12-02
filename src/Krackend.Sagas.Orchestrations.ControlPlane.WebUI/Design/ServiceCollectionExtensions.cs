@@ -46,6 +46,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IOrchestrationButterMorphDesignerContextParser, OrchestrationButterMorphDesignerContextParser>();
         services.TryAddScoped<IOrchestrationButterMorphSchemaImporter, OrchestrationButterMorphSchemaImporter>();
         services.TryAddScoped<IOrchestrationButterMorphSourceMetadataFactory, OrchestrationButterMorphSourceMetadataFactory>();
+        services.TryAddScoped<ReviewRoadmapBuilder>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IButterMorphPayloadSchemaDesignerHost, MetadataDescriptorButterMorphSchemaDesignerHost>());
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IButterMorphDesignerHost, OrchestrationButterMorphDesignerHost>());
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IButterMorphValidationDesignerHost, OrchestrationButterMorphValidationDesignerHost>());

@@ -58,6 +58,13 @@ public sealed class PendingReleasePagingIntegrationTests
                 Status = ReleaseTargetStatus.Pending, ActivationStatus = ActivationStatus.NotActivated,
                 AssignedAtUtc = new DateTime(2026, 1, 1).AddMinutes(i), CorrelationId = $"correlation-{i}"
             });
+        await targets.Create(new ReleaseTarget
+        {
+            Id = Id.New(), RuntimeNodeId = nodeId, ArtifactId = artifactId,
+            Status = ReleaseTargetStatus.Failed, ActivationStatus = ActivationStatus.ActivationFailed,
+            AssignedAtUtc = new DateTime(2026, 1, 1).AddMinutes(31), CorrelationId = "correlation-31",
+            FailureReason = "Push endpoint was unavailable.", FailedAtUtc = DateTime.UtcNow
+        });
 
         var service = new ArtifactDeliveryApplicationService(new HttpClient(), targets, new ReleaseRepository(context, sieve),
             artifacts, nodes, Substitute.For<IRuntimeAccessTokenProvider>());
@@ -81,12 +88,14 @@ public sealed class PendingReleasePagingIntegrationTests
             Substitute.For<IControlPlaneAccessTokenProvider>(), Substitute.For<IRuntimeArtifactDeploymentService>());
         var first = await client.GetPendingPageAsync("control", 1, 25);
         var second = await client.GetPendingPageAsync("control", 2, 25);
-        Assert.Equal(31, first.TotalRows);
+        Assert.Equal(32, first.TotalRows);
         Assert.Equal(25, first.Items.Count);
-        Assert.Equal(6, second.Items.Count);
+        Assert.Equal(7, second.Items.Count);
         Assert.Equal("correlation-0", first.Items.First().CorrelationId);
-        Assert.Equal("correlation-30", second.Items.Last().CorrelationId);
-        Assert.All(await context.ReleaseTargets.ToArrayAsync(), x => Assert.Equal(ReleaseTargetStatus.Pending, x.Status));
+        Assert.Equal("correlation-31", second.Items.Last().CorrelationId);
+        var storedTargets = await context.ReleaseTargets.ToArrayAsync();
+        Assert.Equal(31, storedTargets.Count(x => x.Status == ReleaseTargetStatus.Pending));
+        Assert.Single(storedTargets, x => x.Status == ReleaseTargetStatus.Failed);
         await authenticator.Received(2).AuthenticateRuntimeNodeAsync(Arg.Any<HttpRequest>(), nodeId.ToString(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 }

@@ -20,5 +20,6 @@ public interface IReleaseApplicationService
 
 public sealed record ReleaseCatalogSummaryModel(string OrchestrationId, int Count, DateTime LatestCreatedAtUtc);
 public sealed record ReleaseTargetDetailModel(string RuntimeNodeId, string Name, string Code, string Environment,
-    string Mode, string Status, string TargetId);
+    string Mode, string Status, string TargetId, string ActivationStatus = "", string FailureReason = "",
+    DateTime? FailedAtUtc = null);
 

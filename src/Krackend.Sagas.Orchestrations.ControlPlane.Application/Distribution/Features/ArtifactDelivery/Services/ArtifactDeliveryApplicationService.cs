@@ -103,6 +103,7 @@ public sealed class ArtifactDeliveryApplicationService : IArtifactDeliveryApplic
             target.AcknowledgedAtUtc = target.DeliveredAtUtc;
             target.RuntimeVersionApplied = body.RuntimeArtifactId;
             target.FailureReason = string.Empty;
+            target.FailedAtUtc = null;
             await AddAttempt(target.Id, "Push", initiatedBy, startedAtUtc, true, body.RuntimeArtifactId, null, cancellationToken);
 
             if (IsRuntimeReady(body.Status, artifact.ArtifactType))
@@ -120,23 +121,19 @@ public sealed class ArtifactDeliveryApplicationService : IArtifactDeliveryApplic
             target.ActivationStatus = ActivationStatus.Activating;
             target.ActivatedAtUtc = null;
             await _releaseTargetRepository.Update(target, cancellationToken);
+            await MarkDeliveryCompleted(target, cancellationToken);
 
             return CreateResult(target, true, "Delivered", "Runtime artifact pushed and accepted for activation.", body.RuntimeArtifactId);
         }
         catch (Exception ex)
         {
-            target.Status = node.DistributionMode == DistributionMode.HybridSync
-                ? ReleaseTargetStatus.AvailableForPull
-                : ReleaseTargetStatus.Failed;
+            target.Status = ReleaseTargetStatus.Failed;
             target.ActivationStatus = ActivationStatus.ActivationFailed;
             target.AvailableAtUtc = node.DistributionMode == DistributionMode.HybridSync ? DateTime.UtcNow : target.AvailableAtUtc;
             target.FailedAtUtc = DateTime.UtcNow;
             target.FailureReason = ex.Message;
             await _releaseTargetRepository.Update(target, cancellationToken);
-            if (target.Status == ReleaseTargetStatus.Failed)
-            {
-                await MarkReleaseTargetFailed(target, cancellationToken);
-            }
+            await MarkReleaseTargetFailed(target, cancellationToken);
 
             await AddAttempt(target.Id, "Push", initiatedBy, startedAtUtc, false, null, ex.Message, cancellationToken);
 
@@ -249,10 +246,15 @@ public sealed class ArtifactDeliveryApplicationService : IArtifactDeliveryApplic
         target.ActivatedAtUtc = ready ? target.AcknowledgedAtUtc : null;
         target.RuntimeVersionApplied = runtimeArtifactId;
         target.FailureReason = string.Empty;
+        target.FailedAtUtc = null;
         await _releaseTargetRepository.Update(target, cancellationToken);
         if (ready)
         {
             await MarkPublished(target, cancellationToken);
+        }
+        else
+        {
+            await MarkDeliveryCompleted(target, cancellationToken);
         }
 
         await AddAttempt(target.Id, "Pull", "runtime", DateTime.UtcNow, true, runtimeArtifactId, null, cancellationToken);
@@ -337,6 +339,12 @@ public sealed class ArtifactDeliveryApplicationService : IArtifactDeliveryApplic
     {
         await _artifactRepository.SetPublished(target.ArtifactId, true, cancellationToken);
 
+        await MarkDeliveryCompleted(target, cancellationToken);
+    }
+
+    private async Task MarkDeliveryCompleted(ReleaseTarget target, CancellationToken cancellationToken)
+    {
+
         if (target.ReleaseId.HasValue)
         {
             await _releaseRepository.ApplyTargetStatus(
@@ -387,7 +395,7 @@ public sealed class ArtifactDeliveryApplicationService : IArtifactDeliveryApplic
     private static bool IsTargetAvailableForPull(RuntimeNode node, ReleaseTarget target)
         => target.Status is ReleaseTargetStatus.AvailableForPull or ReleaseTargetStatus.Pending
             || (node.DistributionMode == DistributionMode.HybridSync
-                && target.Status == ReleaseTargetStatus.PushScheduled);
+                && target.Status is ReleaseTargetStatus.PushScheduled or ReleaseTargetStatus.Failed);
 
     private static void EnsureRuntimeNodeCanPull(RuntimeNode node)
     {

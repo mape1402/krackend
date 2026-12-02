@@ -34,6 +34,44 @@ public sealed class OrchestrationVersionReviewCommandHandlerTests
         Assert.Equal(OrchestrationVersionStatus.Deployed, review.TargetStatus);
         Assert.Equal(OrchestrationVersionStatus.PendingDeployment, fixture.Version.Status);
         Assert.Equal($"open:{fixture.Version.OrchestrationDefinitionId}", fixture.Version.DraftSlot);
+        await fixture.SnapshotBuilder.Received(1).Build(fixture.Version, Arg.Any<CancellationToken>());
+        fixture.DslValidationService.Received(1).Validate(fixture.Version);
+    }
+
+    [Fact]
+    public async Task RequestDeploymentRejectsInvalidSnapshotBeforeCreatingReviewOrFreezingDraft()
+    {
+        var fixture = new Fixture(OrchestrationVersionStatus.Draft);
+        fixture.SnapshotBuilder.Build(fixture.Version, Arg.Any<CancellationToken>())
+            .Returns<Task<OrchestrationVersion>>(_ => throw new InvalidOperationException("Stage 'empty' does not have enabled tasks."));
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Request.Handle(
+            new RequestOrchestrationVersionReviewCommand(
+                fixture.Version.Id.ToString(),
+                OrchestrationVersionReviewOperation.Deploy,
+                "designer"),
+            CancellationToken.None));
+
+        Assert.Contains("enabled tasks", exception.Message, StringComparison.Ordinal);
+        Assert.Equal(OrchestrationVersionStatus.Draft, fixture.Version.Status);
+        Assert.Empty(fixture.CreatedReviews);
+        await fixture.VersionRepository.DidNotReceive().Update(Arg.Any<OrchestrationVersion>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task RequestLifecycleReviewDoesNotRevalidateImmutableDeployedArtifact()
+    {
+        var fixture = new Fixture(OrchestrationVersionStatus.Deployed);
+
+        await fixture.Request.Handle(
+            new RequestOrchestrationVersionReviewCommand(
+                fixture.Version.Id.ToString(),
+                OrchestrationVersionReviewOperation.Deprecate,
+                "designer"),
+            CancellationToken.None);
+
+        await fixture.SnapshotBuilder.DidNotReceiveWithAnyArgs().Build(default!, default);
+        fixture.DslValidationService.DidNotReceiveWithAnyArgs().Validate(default!);
     }
 
     [Fact]
@@ -439,7 +477,13 @@ public sealed class OrchestrationVersionReviewCommandHandlerTests
             UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
                 .Returns(call => call.ArgAt<Func<CancellationToken, Task>>(0)(call.ArgAt<CancellationToken>(1)));
 
-            Request = new RequestOrchestrationVersionReviewCommandHandler(VersionRepository, ReviewRepository, Policy, UnitOfWork);
+            Request = new RequestOrchestrationVersionReviewCommandHandler(
+                VersionRepository,
+                ReviewRepository,
+                Policy,
+                SnapshotBuilder,
+                DslValidationService,
+                UnitOfWork);
             Approve = new ApproveOrchestrationVersionReviewCommandHandler(ReviewRepository);
             Reject = new RejectOrchestrationVersionReviewCommandHandler(ReviewRepository, VersionRepository, UnitOfWork);
             Abort = new AbortOrchestrationVersionReviewCommandHandler(ReviewRepository, VersionRepository, UnitOfWork);

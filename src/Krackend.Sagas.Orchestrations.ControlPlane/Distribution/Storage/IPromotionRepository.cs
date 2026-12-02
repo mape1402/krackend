@@ -26,7 +26,8 @@ public interface IReleaseRepository
 
 public sealed record ReleaseCatalogSummary(string OrchestrationId, int Count, DateTime LatestCreatedAtUtc);
 public sealed record ReleaseTargetDetail(string RuntimeNodeId, string Name, string Code, string Environment,
-    string Mode, string Status, string TargetId);
+    string Mode, string Status, string TargetId, string ActivationStatus = "", string FailureReason = "",
+    DateTime? FailedAtUtc = null);
 public sealed record ReleaseEffectiveStatus(Id ReleaseId, bool AllActivated, bool AnyFailed);
 
 
