@@ -1,10 +1,11 @@
 #nullable enable
 
+using System.Text.Json;
 using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Zoorce.Web.UI.Diagrams;
 
-namespace Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Artifacts;
+namespace Krackend.Sagas.Orchestrations.WebUI.Roadmaps;
 
 /// <summary>Builds a transport-neutral, read-only execution map from an immutable artifact.</summary>
 public sealed class ArtifactRoadmapBuilder
@@ -14,8 +15,21 @@ public sealed class ArtifactRoadmapBuilder
     private const decimal ColumnGap = 286;
     private const decimal CenterY = 132;
     private const decimal LaneGap = 138;
+    private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
 
-    public ArtifactRoadmap Build(OrchestrationArtifact artifact)
+    /// <summary>Deserializes an immutable artifact payload and builds its roadmap.</summary>
+    public OrchestrationRoadmap Build(string artifactJson)
+    {
+        if (string.IsNullOrWhiteSpace(artifactJson)) throw new InvalidOperationException("The artifact payload is empty.");
+        var artifact = JsonSerializer.Deserialize<OrchestrationArtifact>(artifactJson, SerializerOptions)
+            ?? throw new InvalidOperationException("The artifact payload is not an orchestration artifact.");
+        if (artifact.TriggerBindings is null || artifact.StageDefinitions is null)
+            throw new InvalidOperationException("The artifact payload is not an orchestration artifact.");
+        return Build(artifact);
+    }
+
+    /// <summary>Builds a roadmap from an immutable orchestration artifact.</summary>
+    public OrchestrationRoadmap Build(OrchestrationArtifact artifact)
     {
         ArgumentNullException.ThrowIfNull(artifact);
         var nodeCount = artifact.TriggerBindings.Count + artifact.StageDefinitions.Count +
@@ -57,9 +71,8 @@ public sealed class ArtifactRoadmapBuilder
 
         var stages = artifact.StageDefinitions.OrderBy(x => x.Order).ThenBy(x => x.Key, StringComparer.Ordinal).ToArray();
         var nextX = triggers.Length > 0 ? FirstColumnX + ColumnGap : FirstColumnX;
-        for (var stageIndex = 0; stageIndex < stages.Length; stageIndex++)
+        foreach (var stage in stages)
         {
-            var stage = stages[stageIndex];
             var stageNode = $"stage-{stage.Id}";
             nodes.Add(Node(stageNode, ZoorceDiagramNodeKinds.Subprocess, stage.Name, nextX, CenterY,
                 stage.IsEnabled ? ZoorceDiagramTone.Info : ZoorceDiagramTone.Neutral,
@@ -106,8 +119,7 @@ public sealed class ArtifactRoadmapBuilder
                     nextX += ColumnGap;
                     nodes.Add(Node(join, ZoorceDiagramNodeKinds.Connector, "Continue", nextX, CenterY, ZoorceDiagramTone.Warning,
                         new Dictionary<string, string?> { ["Element"] = "Parallel join", ["Join policy"] = group?.JoinPolicy.ToString() ?? "Default" }));
-                    foreach (var parallelTask in groupTasks)
-                        AddEdge(edges, edgePairs, $"task-{parallelTask.Id}", join);
+                    foreach (var parallelTask in groupTasks) AddEdge(edges, edgePairs, $"task-{parallelTask.Id}", join);
                     frontier = [join];
                     nextX += ColumnGap;
                     continue;
@@ -133,7 +145,7 @@ public sealed class ArtifactRoadmapBuilder
 
         var document = new ZoorceDiagramDocument(1, nodes, edges, artifact.Version.ToString(),
             $"{artifact.Name} {artifact.Version}", "Read-only orchestration execution roadmap");
-        return new ArtifactRoadmap(document, triggers.Length, stages.Length,
+        return new OrchestrationRoadmap(document, triggers.Length, stages.Length,
             stages.Sum(stage => stage.TaskDefinitions.Count),
             stages.Sum(stage => stage.ParallelGroups.Count),
             stages.Sum(stage => stage.BranchRules.Count));
@@ -189,11 +201,3 @@ public sealed class ArtifactRoadmapBuilder
 
     private static string YesNo(bool value) => value ? "Yes" : "No";
 }
-
-public sealed record ArtifactRoadmap(
-    ZoorceDiagramDocument Document,
-    int TriggerCount,
-    int StageCount,
-    int TaskCount,
-    int ParallelGroupCount,
-    int BranchCount);

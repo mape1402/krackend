@@ -1,6 +1,6 @@
 @page
-@using Zoorce.Web.UI.Diagrams
 @using Zoorce.Web.UI.Layout.Components
+@using Krackend.Sagas.Orchestrations.WebUI.Roadmaps
 @model Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Artifacts.DetailModel
 @{
     ViewData["Title"] = "Artifact details";
@@ -72,37 +72,20 @@
             <div><strong>The artifact could not be visualized.</strong><p>@ViewData.ModelState.Values.SelectMany(x => x.Errors).FirstOrDefault()?.ErrorMessage</p></div>
         </section>
     }
-    else if (Model.View == "roadmap" && Model.Diagram is not null && Model.Roadmap is not null)
+    else if (Model.View == "roadmap" && Model.Roadmap is not null)
     {
-        <section class="od-artifact-roadmap" aria-label="Orchestration roadmap">
-            <header>
-                <div class="od-roadmap-heading">
-                    <h2>Execution path</h2>
-                    <div class="od-roadmap-legend" aria-label="Roadmap legend">
-                        <span class="is-trigger">Trigger</span><span class="is-stage">Stage</span><span class="is-task">Task</span><span class="is-parallel">Parallel</span><span class="is-disabled">Disabled</span>
-                    </div>
-                </div>
-                <div class="od-roadmap-counts" aria-label="Roadmap totals">
-                    <span><strong>@Model.Roadmap.TriggerCount</strong> triggers</span>
-                    <span><strong>@Model.Roadmap.StageCount</strong> stages</span>
-                    <span><strong>@Model.Roadmap.TaskCount</strong> tasks</span>
-                    @if (Model.Roadmap.ParallelGroupCount > 0) { <span><strong>@Model.Roadmap.ParallelGroupCount</strong> parallel groups</span> }
-                    @if (Model.Roadmap.BranchCount > 0) { <span><strong>@Model.Roadmap.BranchCount</strong> branches</span> }
-                </div>
-            </header>
-            <div class="od-roadmap-surface">
-                @await Component.InvokeAsync("ZoorceDiagram", Model.Diagram)
-            </div>
-        </section>
-
-        <div class="od-artifact-drawer-backdrop" data-artifact-drawer-backdrop hidden></div>
-        <aside class="od-artifact-node-drawer" data-artifact-node-drawer hidden aria-labelledby="artifact-node-title">
-            <header>
-                <div><p data-artifact-node-kind>Roadmap node</p><h2 id="artifact-node-title" data-artifact-node-title>Details</h2></div>
-                <button type="button" class="od-icon-button" data-artifact-drawer-close aria-label="Close node details" title="Close"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
-            </header>
-            <dl data-artifact-node-fields></dl>
-        </aside>
+        @await Component.InvokeAsync("OrchestrationRoadmap", new OrchestrationRoadmapOptions
+        {
+            Id = "runtime-artifact-roadmap",
+            Heading = "Execution path",
+            Description = "Immutable path deployed with this artifact version.",
+            DiagramTitle = $"{artifact.OrchestrationDefinitionKey} v{artifact.Version}",
+            DiagramSummary = "Read-only execution roadmap. Select a node to inspect its configuration.",
+            AriaLabel = "Orchestration roadmap",
+            Size = OrchestrationRoadmapSize.Fill,
+            InitialZoom = .8m,
+            Roadmap = Model.Roadmap
+        })
     }
     else if (Model.View == "ingresses")
     {
@@ -128,6 +111,5 @@
 }
 
 @section Scripts {
-    <script src="~/_content/Zoorce.Web.UI.Diagrams/js/zoorce-diagrams.js" asp-append-version="true"></script>
     <script src="~/_content/Krackend.Sagas.Orchestrations.Runtime.WebUI/js/orchestrator-runtime-artifact-detail.js" asp-append-version="true"></script>
 }

@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
-using Zoorce.Web.UI.Diagrams;
+using Krackend.Sagas.Orchestrations.WebUI.Roadmaps;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Reviews;
 
@@ -49,9 +49,7 @@ public sealed class DetailsModel : PageModel
 
     public OrchestrationDefinitionModel Orchestration { get; private set; }
 
-    public ReviewRoadmap Roadmap { get; private set; }
-
-    public ZoorceDiagramOptions Diagram { get; private set; }
+    public OrchestrationRoadmap Roadmap { get; private set; }
 
     public string OrchestrationId { get; private set; } = string.Empty;
 
@@ -198,7 +196,6 @@ public sealed class DetailsModel : PageModel
                 var triggers = (await _triggerService.GetAll(new GetTriggerBindingsQuery(Version.Id), cancellationToken)).ToArray();
                 Roadmap = _roadmapBuilder.Build(Version.Version, Orchestration?.Name ?? "Lifecycle review",
                     triggers, stages, tasksByStage);
-                Diagram = CreateDiagram(Roadmap);
             }
         }
         catch (Exception exception)
@@ -208,41 +205,6 @@ public sealed class DetailsModel : PageModel
                 : "The lifecycle review could not be loaded.";
         }
     }
-
-    private static ZoorceDiagramOptions CreateDiagram(ReviewRoadmap roadmap)
-        => new()
-        {
-            Id = "control-plane-review-roadmap",
-            Title = "Version roadmap",
-            Summary = "Read-only roadmap for the exact version under review.",
-            Profile = ZoorceDiagramProfile.Flowchart,
-            Mode = ZoorceDiagramMode.Viewer,
-            Layout = ZoorceDiagramLayout.Manual,
-            Document = roadmap.Document,
-            ShowPalette = false,
-            ShowInspector = false,
-            ShowMinimap = false,
-            NodeDetailsEnabled = false,
-            PanMode = ZoorceDiagramPanMode.Background,
-            SnapToGrid = false,
-            MinimumZoom = .25m,
-            MaximumZoom = 2.5m,
-            InitialZoom = .75m,
-            Capabilities = new ZoorceDiagramCapabilities
-            {
-                CanAddNodes = false,
-                CanMoveNodes = false,
-                CanEditConnections = false,
-                CanEditContent = false,
-                CanEditAppearance = false,
-                CanRemoveElements = false,
-                CanEditMetadata = false,
-                CanExport = false,
-                CanImport = false,
-                CanInvokeNodeActions = false
-            },
-            Export = new ZoorceDiagramExportOptions { Enabled = false }
-        };
 
     public sealed class DeploymentInput
     {

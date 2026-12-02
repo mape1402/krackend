@@ -5,12 +5,12 @@ using Krackend.Sagas.Orchestrations.Abstractions.Runtime;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime.Storage;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Artifacts;
 using Krackend.Sagas.Orchestrations.Runtime.Ingress;
+using Krackend.Sagas.Orchestrations.WebUI.Roadmaps;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Http;
 using System.Security.Cryptography;
 using System.Text;
-using Zoorce.Web.UI.Diagrams;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Artifacts;
 
@@ -39,8 +39,7 @@ public sealed class DetailModel : PageModel
 
     public RuntimeOrchestrationArtifact Artifact { get; private set; } = null!;
     public string View { get; private set; } = "roadmap";
-    public ArtifactRoadmap? Roadmap { get; private set; }
-    public ZoorceDiagramOptions? Diagram { get; private set; }
+    public OrchestrationRoadmap? Roadmap { get; private set; }
     public IReadOnlyCollection<ArtifactVersionChoice> Versions { get; private set; } = [];
     public string RuntimeState { get; private set; } = string.Empty;
     public string LifecycleState { get; private set; } = string.Empty;
@@ -99,7 +98,6 @@ public sealed class DetailModel : PageModel
 
                 var definition = _serializer.Deserialize(Artifact.ArtifactPayload.ToJsonString());
                 Roadmap = _roadmapBuilder.Build(definition);
-                Diagram = CreateDiagram(Roadmap, Artifact);
             }
             return Page();
         }
@@ -170,41 +168,6 @@ public sealed class DetailModel : PageModel
             hasMore = (long)result.PageNumber * result.PageSize < result.TotalCount
         });
     }
-
-    private static ZoorceDiagramOptions CreateDiagram(ArtifactRoadmap roadmap, RuntimeOrchestrationArtifact artifact)
-        => new()
-        {
-            Id = "runtime-artifact-roadmap",
-            Title = $"{artifact.OrchestrationDefinitionKey} v{artifact.Version}",
-            Summary = "Read-only execution roadmap. Select a node to inspect its configuration.",
-            Profile = ZoorceDiagramProfile.Flowchart,
-            Mode = ZoorceDiagramMode.Viewer,
-            Layout = ZoorceDiagramLayout.Manual,
-            Document = roadmap.Document,
-            ShowPalette = false,
-            ShowInspector = false,
-            ShowMinimap = false,
-            NodeDetailsEnabled = false,
-            PanMode = ZoorceDiagramPanMode.Background,
-            SnapToGrid = false,
-            MinimumZoom = .25m,
-            MaximumZoom = 2.5m,
-            InitialZoom = .8m,
-            Capabilities = new ZoorceDiagramCapabilities
-            {
-                CanAddNodes = false,
-                CanMoveNodes = false,
-                CanEditConnections = false,
-                CanEditContent = false,
-                CanEditAppearance = false,
-                CanRemoveElements = false,
-                CanEditMetadata = false,
-                CanExport = false,
-                CanImport = false,
-                CanInvokeNodeActions = false
-            },
-            Export = new ZoorceDiagramExportOptions { Enabled = false }
-        };
 
     private static bool TryParseId(string? value, out Id id)
     {

@@ -5,9 +5,11 @@ using Krackend.Sagas.Orchestrations.Abstractions.Runtime.Storage;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Artifacts;
 using Krackend.Sagas.Orchestrations.Runtime.Ingress;
 using Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Artifacts;
+using Krackend.Sagas.Orchestrations.WebUI.Roadmaps;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.Mvc.ViewComponents;
 using NSubstitute;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -102,13 +104,21 @@ public sealed class RuntimeArtifactVisualizationTests
         var result = await page.OnGetAsync(runtimeArtifact.Id.ToString(), "roadmap");
 
         Assert.IsType<PageResult>(result);
-        Assert.Equal(ZoorceDiagramMode.Viewer, page.Diagram!.Mode);
-        Assert.False(page.Diagram.Capabilities!.CanModifyDocument);
-        Assert.False(page.Diagram.Capabilities.CanAddNodes);
-        Assert.False(page.Diagram.Capabilities.CanMoveNodes);
-        Assert.False(page.Diagram.Capabilities.CanEditConnections);
-        Assert.False(page.Diagram.Capabilities.CanInvokeNodeActions);
-        Assert.False(page.Diagram.Export!.Enabled);
+        Assert.NotNull(page.Roadmap);
+        var component = new OrchestrationRoadmapViewComponent();
+        var componentResult = Assert.IsType<ViewViewComponentResult>(component.Invoke(new OrchestrationRoadmapOptions
+        {
+            Id = "test-roadmap",
+            Roadmap = page.Roadmap!
+        }));
+        var view = Assert.IsType<OrchestrationRoadmapViewModel>(componentResult.ViewData!.Model);
+        Assert.Equal(ZoorceDiagramMode.Viewer, view.Diagram.Mode);
+        Assert.False(view.Diagram.Capabilities!.CanModifyDocument);
+        Assert.False(view.Diagram.Capabilities.CanAddNodes);
+        Assert.False(view.Diagram.Capabilities.CanMoveNodes);
+        Assert.False(view.Diagram.Capabilities.CanEditConnections);
+        Assert.False(view.Diagram.Capabilities.CanInvokeNodeActions);
+        Assert.False(view.Diagram.Export!.Enabled);
         Assert.Single(page.Versions);
     }
 

@@ -4122,42 +4122,9 @@ body:has([data-artifact-detail]) .z-main { min-height: 0; overflow: hidden; }
 .od-artifact-detail-tabs a { display: inline-flex; align-items: center; gap: .35rem; padding: .38rem .68rem; border-bottom: 2px solid transparent; color: var(--z-muted, var(--od-muted)); font-size: .68rem; font-weight: 700; text-decoration: none; transition: color .16s, border-color .16s, background .16s; }
 .od-artifact-detail-tabs a:hover { color: var(--z-primary, var(--od-primary)); background: var(--z-primary-soft, var(--od-subtle)); }
 .od-artifact-detail-tabs a[aria-current="page"] { color: var(--z-primary, var(--od-primary)); border-bottom-color: var(--z-primary, var(--od-primary)); }
-.od-artifact-roadmap, .od-artifact-ingresses { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--z-border, var(--od-border)); border-radius: .68rem; padding: .55rem; background: var(--z-surface, var(--od-surface)); }
-.od-artifact-roadmap > header, .od-artifact-ingresses > header { display: flex; justify-content: space-between; align-items: center; gap: .8rem; flex: 0 0 auto; margin-bottom: .42rem; }
-.od-artifact-roadmap h2, .od-artifact-ingresses h2 { margin: 0; font-size: .82rem; font-weight: 760; }
-.od-roadmap-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .7rem; }
-.od-roadmap-counts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem; }
-.od-roadmap-counts span { padding: .18rem .38rem; border-radius: 999px; color: var(--z-muted, var(--od-muted)); background: var(--z-subtle, var(--od-subtle)); font-size: .59rem; }
-.od-roadmap-counts strong { color: var(--z-text, var(--od-text)); }
-.od-roadmap-legend { display: flex; flex-wrap: wrap; gap: .65rem; margin: 0; color: var(--z-muted, var(--od-muted)); font-size: .59rem; }
-.od-roadmap-legend span { display: inline-flex; align-items: center; gap: .35rem; }
-.od-roadmap-legend span::before { content: ""; width: .5rem; height: .5rem; border-radius: .14rem; background: var(--z-primary, var(--od-primary)); }
-.od-roadmap-legend .is-trigger::before { border-radius: 50%; background: var(--z-success, #087f5b); }
-.od-roadmap-legend .is-stage::before { background: var(--z-info, #1971c2); }
-.od-roadmap-legend .is-parallel::before { transform: rotate(45deg); background: var(--z-warning, #e67700); }
-.od-roadmap-legend .is-disabled::before { background: var(--z-border, var(--od-border)); }
-.od-roadmap-surface { flex: 1 1 0; min-height: 0; overflow: hidden; border: 1px solid var(--z-border, var(--od-border)); border-radius: .52rem; background: var(--z-canvas, var(--od-background)); }
-.od-roadmap-surface [data-z-diagram] {
-    height: 100%;
-    min-height: 0;
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
-}
-.od-roadmap-surface .z-diagram-workbench {
-    height: 100%;
-    min-height: 0;
-}
-.od-roadmap-surface [data-z-diagram-canvas] {
-    height: 100%;
-    min-height: 0;
-}
-.od-artifact-drawer-backdrop { position: fixed; inset: 0; z-index: 1090; background: #0005; }
-.od-artifact-node-drawer { position: fixed; z-index: 1100; top: 0; right: 0; bottom: 0; width: min(27rem, 94vw); overflow: auto; border-left: 1px solid var(--z-border, var(--od-border)); padding: 1rem; color: var(--z-text, var(--od-text)); background: var(--z-surface, var(--od-surface)); box-shadow: -12px 0 40px #0003; }
-.od-artifact-node-drawer > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding-bottom: .8rem; border-bottom: 1px solid var(--z-border, var(--od-border)); }
-.od-artifact-node-drawer header p { margin: 0; color: var(--z-primary, var(--od-primary)); font-size: .67rem; font-weight: 750; text-transform: uppercase; letter-spacing: .055em; }
-.od-artifact-node-drawer h2 { margin: .18rem 0 0; font-size: 1.05rem; }
-.od-artifact-node-drawer dl { display: grid; grid-template-columns: minmax(7rem, .7fr) minmax(0, 1.3fr); margin: .75rem 0 0; }
-.od-artifact-node-drawer dt, .od-artifact-node-drawer dd { margin: 0; padding: .55rem .2rem; border-bottom: 1px solid var(--z-border, var(--od-border)); font-size: .72rem; overflow-wrap: anywhere; }
-.od-artifact-node-drawer dt { color: var(--z-muted, var(--od-muted)); }
+.od-artifact-ingresses { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--z-border, var(--od-border)); border-radius: .68rem; padding: .55rem; background: var(--z-surface, var(--od-surface)); }
+.od-artifact-ingresses > header { display: flex; justify-content: space-between; align-items: center; gap: .8rem; flex: 0 0 auto; margin-bottom: .42rem; }
+.od-artifact-ingresses h2 { margin: 0; font-size: .82rem; font-weight: 760; }
 .od-artifact-view-error { display: flex; gap: .7rem; padding: 1rem; border: 1px solid var(--z-danger, #c92a2a); border-radius: .75rem; background: var(--z-danger-soft, #fff0f0); }
 .od-artifact-view-error p { margin: .2rem 0 0; }
 .od-artifact-ingresses h2 span { margin-left: .35rem; color: var(--z-primary, var(--od-primary)); font-size: .62rem; font-weight: 700; }
@@ -4200,7 +4167,5 @@ body:has([data-artifact-detail]) .z-main { min-height: 0; overflow: hidden; }
     .od-artifact-summary, .od-artifact-roadmap > header, .od-artifact-ingresses > header { align-items: stretch; flex-direction: column; }
     .od-artifact-version-picker { grid-template-columns: 1fr; }
     .od-ingress-filters { grid-template-columns: 1fr; }
-    .od-roadmap-counts { justify-content: flex-start; }
-    .od-roadmap-surface { min-height: 30rem; }
     .od-ingress-card-grid { max-height: none; overflow: visible; }
 }

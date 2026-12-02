@@ -78,9 +78,8 @@
             const toggle = button('bi-three-dots-vertical', `Actions for ${item.displayName} version ${item.version}`);
             toggle.dataset.bsToggle = 'dropdown'; toggle.setAttribute('aria-expanded', 'false');
             const menu = document.createElement('ul'); menu.className = 'dropdown-menu dropdown-menu-end';
-            const details = document.createElement('button');
-            details.type = 'button'; details.className = 'dropdown-item js-open-artifact-details'; details.textContent = 'View details';
-            details.dataset.id = item.id;
+            const details = document.createElement('a');
+            details.href = item.detailsUrl; details.className = 'dropdown-item'; details.textContent = 'View details';
             const release = document.createElement('a');
             release.href = item.releaseUrl;
             release.className = 'dropdown-item'; release.textContent = 'Create release';

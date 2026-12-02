@@ -4,6 +4,7 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.RetryStrategies;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TriggerChannels;
+using Krackend.Sagas.Orchestrations.WebUI.Roadmaps;
 using Zoorce.Web.UI.Diagrams;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
@@ -17,7 +18,7 @@ public sealed class ReviewRoadmapBuilder
     private static decimal CenterY => 128;
     private static decimal LaneGap => 132;
 
-    public ReviewRoadmap Build(
+    public OrchestrationRoadmap Build(
         string version,
         string title,
         IReadOnlyCollection<TriggerBindingModel> triggers,
@@ -139,11 +140,11 @@ public sealed class ReviewRoadmapBuilder
             }
         }
 
-        return new ReviewRoadmap(
+        return new OrchestrationRoadmap(
             new ZoorceDiagramDocument(1, nodes, edges, version ?? string.Empty,
                 string.IsNullOrWhiteSpace(title) ? "Lifecycle review" : title,
                 "Read-only orchestration roadmap used by this review"),
-            triggers.Count, stages.Count, taskCount, groupCount);
+            triggers.Count, stages.Count, taskCount, groupCount, 0);
     }
 
     private static string AddTask(List<ZoorceDiagramNode> nodes, TaskDefinitionModel task, decimal x, decimal y)
@@ -261,10 +262,3 @@ public sealed class ReviewRoadmapBuilder
 
     private static string YesNo(bool value) => value ? "Yes" : "No";
 }
-
-public sealed record ReviewRoadmap(
-    ZoorceDiagramDocument Document,
-    int TriggerCount,
-    int StageCount,
-    int TaskCount,
-    int ParallelGroupCount);

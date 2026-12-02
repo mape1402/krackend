@@ -1,12 +1,10 @@
 @page
 
 @using Krackend.Sagas.Orchestrations.WebUI.Shell.Grids
-@using Zoorce.Web.UI.Foundation.Components
-@using Microsoft.AspNetCore.Html
 @model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Distribution.Areas.OrchestratorDistribution.Pages.Artifacts.IndexModel
 @{ ViewData["Title"] = "Artifacts"; }
 
-<section class="od-catalog" data-catalog="artifacts" data-label="artifacts" data-source="@Url.Page(null, "List", new { orchestrationId = Model.OrchestrationId })" data-detail-source="@Url.Page(null, "Details")">
+<section class="od-catalog" data-catalog="artifacts" data-label="artifacts" data-source="@Url.Page(null, "List", new { orchestrationId = Model.OrchestrationId })">
     <div class="od-catalog-controls" role="group" aria-label="View mode">
         <button type="button" class="z-button z-button-ghost od-catalog-view-button" data-catalog-view="grid" aria-label="Grid view" title="Grid view" aria-pressed="true"><i class="bi bi-list-ul" aria-hidden="true"></i></button>
         <button type="button" class="z-button z-button-ghost od-catalog-view-button" data-catalog-view="cards" aria-label="Card view" title="Card view" aria-pressed="false"><i class="bi bi-grid-3x2-gap" aria-hidden="true"></i></button>
@@ -34,77 +32,8 @@
     </div>
 </section>
 
-@await Component.InvokeAsync("ZoorceDialog", new ZoorceDialogOptions
-{
-    CloseOnBackdrop = false,
-    Id = "artifactDetailsModal", Title = "Artifact details", Eyebrow = null, Size = "wide",
-    Body = await Html.PartialAsync("_ArtifactDetails"),
-    Footer = new HtmlString("<button type=\"button\" class=\"z-button z-button-ghost\" data-z-dialog-close>Close</button>")
-})
-
 @section Scripts {
 <script src="/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestrator-catalog.js" asp-append-version="true"></script>
-<script>
-(() => {
-    const modalElement = document.getElementById('artifactDetailsModal');
-    if (!modalElement) return;
-    let currentRequest = 0;
-
-    const fields = {
-        displayName: document.getElementById('artifactDetailDisplayName'),
-        artifactType: document.getElementById('artifactDetailType'),
-        versionId: document.getElementById('artifactDetailVersionId'),
-        versionNumber: document.getElementById('artifactDetailVersionNumber'),
-        versionLabel: document.getElementById('artifactDetailVersionLabel'),
-        createdAt: document.getElementById('artifactDetailCreatedAt'),
-        checksum: document.getElementById('artifactDetailChecksum'),
-        payload: document.getElementById('artifactDetailPayload')
-    };
-
-    const setValue = (element, value) => {
-        if (!element) return;
-        element.value = value ?? '';
-    };
-
-    const setPrettyJson = (element, rawValue) => {
-        if (!element) return;
-        const value = rawValue ?? '';
-        if (!value.trim()) {
-            element.textContent = '{}';
-            return;
-        }
-
-        try {
-            const parsed = JSON.parse(value);
-            element.textContent = JSON.stringify(parsed, null, 2);
-        } catch {
-            element.textContent = value;
-        }
-    };
-
-    document.addEventListener('click', async event => {
-        const button = event.target.closest('.js-open-artifact-details');
-        if (!button) return;
-        const request = ++currentRequest;
-        Object.values(fields).forEach(element => { if (element !== fields.payload) setValue(element, ''); });
-        fields.payload.textContent = 'Loading artifact...';
-        modalElement.open?.(button);
-        try {
-            const url = new URL(document.querySelector('[data-catalog="artifacts"]').dataset.detailSource, location.href);
-            url.searchParams.set('artifactId', button.dataset.id);
-            const response = await fetch(url);
-            if (!response.ok) throw new Error('Artifact details are unavailable.');
-            const item = await response.json();
-            if (request !== currentRequest) return;
-            for (const key of ['displayName', 'artifactType', 'versionId', 'versionNumber', 'versionLabel', 'createdAt', 'checksum'])
-                setValue(fields[key], item[key]);
-            setPrettyJson(fields.payload, item.payload);
-        } catch {
-            if (request === currentRequest) fields.payload.textContent = 'Artifact details could not be loaded. Please try again.';
-        }
-    });
-})();
-</script>
 <style>
 .od-json-block {
     margin: 0;

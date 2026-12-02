@@ -2,7 +2,7 @@
 @model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Reviews.DetailsModel
 @using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core
 @using Zoorce.Web.UI.Foundation.Components
-@using Zoorce.Web.UI.Diagrams
+@using Krackend.Sagas.Orchestrations.WebUI.Roadmaps
 @using Microsoft.AspNetCore.Html
 @{
     var isDeployment = Model.Review?.Operation == OrchestrationVersionReviewOperation.Deploy;
@@ -35,24 +35,19 @@
     </header>
 
     <div class="od-review-layout">
-        @if (Model.Diagram is not null)
+        @if (Model.Roadmap is not null)
         {
-            <section class="od-review-roadmap" aria-label="Version roadmap">
-                <header class="od-review-roadmap-head">
-                    <div>
-                        <h2>Version roadmap</h2>
-                        <p>Exact structure submitted for this decision.</p>
-                    </div>
-                    <div class="od-review-roadmap-counts" aria-label="Roadmap counts">
-                        <span><strong>@Model.Roadmap.TriggerCount</strong> triggers</span>
-                        <span><strong>@Model.Roadmap.StageCount</strong> stages</span>
-                        <span><strong>@Model.Roadmap.TaskCount</strong> tasks</span>
-                    </div>
-                </header>
-                <div class="od-review-roadmap-canvas">
-                    @await Component.InvokeAsync("ZoorceDiagram", Model.Diagram)
-                </div>
-            </section>
+            @await Component.InvokeAsync("OrchestrationRoadmap", new OrchestrationRoadmapOptions
+            {
+                Id = "control-plane-review-roadmap",
+                Heading = "Version roadmap",
+                Description = "Exact structure submitted for this decision.",
+                DiagramTitle = Model.Orchestration?.Name ?? "Lifecycle review",
+                DiagramSummary = "Read-only roadmap for the exact version under review.",
+                AriaLabel = "Version roadmap",
+                Size = OrchestrationRoadmapSize.Standard,
+                Roadmap = Model.Roadmap
+            })
         }
 
         <aside class="od-review-decision" aria-label="Review decision">
@@ -148,17 +143,6 @@
         </aside>
     </div>
 
-    <div class="od-review-drawer-backdrop" data-review-drawer-backdrop hidden></div>
-    <aside class="od-review-node-drawer" data-review-node-drawer hidden role="dialog" aria-modal="true" aria-labelledby="review-node-title">
-        <header>
-            <div>
-                <p data-review-node-kind>Roadmap node</p>
-                <h2 id="review-node-title" data-review-node-title>Details</h2>
-            </div>
-            <button type="button" class="od-review-drawer-close" data-review-drawer-close aria-label="Close node details" title="Close"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
-        </header>
-        <dl data-review-node-fields></dl>
-    </aside>
 </section>
 
 @if (Model.CanApprove)
@@ -193,8 +177,6 @@
 }
 
 @section Scripts {
-<script src="~/_content/Zoorce.Web.UI.Diagrams/js/zoorce-diagrams.js" asp-append-version="true"></script>
-<script src="/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestrator-review-detail.js" asp-append-version="true"></script>
 <script>
 document.addEventListener('click', async event => {
     const copyButton = event.target.closest('[data-copy-review-link]');

@@ -40,6 +40,7 @@ public static class ServiceCollectionExtensions
             options.Conventions.AddAreaPageRoute("OrchestratorDistribution", "/Environments/Index", $"{prefix}/environments");
             options.Conventions.AddAreaPageRoute("OrchestratorDistribution", "/RuntimeNodes/Index", $"{prefix}/runtime-nodes");
             options.Conventions.AddAreaPageRoute("OrchestratorDistribution", "/ArtifactReleases/Index", $"{prefix}/artifacts");
+            options.Conventions.AddAreaPageRoute("OrchestratorDistribution", "/ArtifactReleases/Details", $"{prefix}/artifacts/{{artifactId}}");
             options.Conventions.AddAreaPageRoute("OrchestratorDistribution", "/Promotions/Index", $"{prefix}/releases");
             options.Conventions.AddAreaPageRoute("OrchestratorDistribution", "/Assignments/Index", $"{prefix}/assignments");
         }

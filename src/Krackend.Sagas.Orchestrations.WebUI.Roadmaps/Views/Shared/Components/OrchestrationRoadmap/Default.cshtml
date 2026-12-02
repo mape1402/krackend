@@ -1,0 +1,44 @@
+@model OrchestrationRoadmapViewModel
+@{
+    var options = Model.Options;
+    var roadmap = options.Roadmap;
+    var sizeClass = options.Size == OrchestrationRoadmapSize.Fill ? "ko-roadmap--fill" : "ko-roadmap--standard";
+    var drawerTitleId = $"{options.Id}-node-title";
+}
+<link rel="stylesheet" href="~/_content/Krackend.Sagas.Orchestrations.WebUI.Roadmaps/css/orchestration-roadmap.css" asp-append-version="true" />
+<section class="ko-roadmap @sizeClass @options.CssClass" data-orchestration-roadmap aria-label="@options.AriaLabel">
+    <header class="ko-roadmap-header">
+        <div class="ko-roadmap-heading">
+            <div>
+                <h2>@options.Heading</h2>
+                @if (!string.IsNullOrWhiteSpace(options.Description)) { <p>@options.Description</p> }
+            </div>
+            @if (options.ShowLegend)
+            {
+                <div class="ko-roadmap-legend" aria-label="Roadmap legend">
+                    <span class="is-trigger">Trigger</span><span class="is-stage">Stage</span><span class="is-task">Task</span><span class="is-parallel">Parallel</span><span class="is-disabled">Disabled</span>
+                </div>
+            }
+        </div>
+        <div class="ko-roadmap-counts" aria-label="Roadmap totals">
+            <span><strong>@roadmap.TriggerCount</strong> triggers</span>
+            <span><strong>@roadmap.StageCount</strong> stages</span>
+            <span><strong>@roadmap.TaskCount</strong> tasks</span>
+            @if (roadmap.ParallelGroupCount > 0) { <span><strong>@roadmap.ParallelGroupCount</strong> parallel groups</span> }
+            @if (roadmap.BranchCount > 0) { <span><strong>@roadmap.BranchCount</strong> branches</span> }
+        </div>
+    </header>
+    <div class="ko-roadmap-surface">
+        @await Component.InvokeAsync("ZoorceDiagram", Model.Diagram)
+    </div>
+    <div class="ko-roadmap-drawer-backdrop" data-roadmap-drawer-backdrop hidden></div>
+    <aside class="ko-roadmap-node-drawer" data-roadmap-node-drawer hidden role="dialog" aria-modal="true" aria-labelledby="@drawerTitleId">
+        <header>
+            <div><p data-roadmap-node-kind>Roadmap node</p><h2 id="@drawerTitleId" data-roadmap-node-title>Details</h2></div>
+            <button type="button" class="ko-roadmap-drawer-close" data-roadmap-drawer-close aria-label="Close node details" title="Close"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+        </header>
+        <dl data-roadmap-node-fields></dl>
+    </aside>
+</section>
+<script src="~/_content/Zoorce.Web.UI.Diagrams/js/zoorce-diagrams.js" asp-append-version="true"></script>
+<script src="~/_content/Krackend.Sagas.Orchestrations.WebUI.Roadmaps/js/orchestration-roadmap.js" asp-append-version="true"></script>

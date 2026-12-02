@@ -1,0 +1,55 @@
+@page
+@using Krackend.Sagas.Orchestrations.WebUI.Roadmaps
+@using Zoorce.Web.UI.Layout.Components
+@model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Distribution.Areas.OrchestratorDistribution.Pages.Artifacts.DetailsModel
+@{
+    ViewData["Title"] = $"Artifact · {Model.Artifact.OrchestrationDisplayName}";
+    ViewData["ZoorceTopBarBack"] = new ZoorceTopBarBackOptions
+    {
+        Visible = true,
+        Label = "Back to artifacts",
+        Url = Url.Page("./Index", new { orchestrationId = Model.Artifact.OrchestrationDefinitionId })
+    };
+}
+
+<section class="od-control-plane-artifact" aria-label="Artifact preview">
+    <header class="od-control-plane-artifact-summary">
+        <div>
+            <span>@Model.Artifact.ArtifactType</span>
+            <h1>@Model.Artifact.OrchestrationDisplayName</h1>
+            <p>Version @Model.Artifact.VersionNumber · @Model.Artifact.VersionLabel</p>
+        </div>
+        <dl>
+            <div><dt>Created</dt><dd>@Model.Artifact.CreatedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</dd></div>
+            <div><dt>Checksum</dt><dd title="@Model.Artifact.Checksum">@Model.Artifact.Checksum</dd></div>
+        </dl>
+    </header>
+
+    @if (Model.Roadmap is not null)
+    {
+        @await Component.InvokeAsync("OrchestrationRoadmap", new OrchestrationRoadmapOptions
+        {
+            Id = "control-plane-artifact-roadmap",
+            Heading = "Artifact preview",
+            Description = "Immutable execution path contained in this artifact.",
+            DiagramTitle = $"{Model.Artifact.OrchestrationDisplayName} v{Model.Artifact.VersionNumber}",
+            DiagramSummary = "Read-only artifact preview. Select a node to inspect its configuration.",
+            AriaLabel = "Artifact roadmap preview",
+            Size = OrchestrationRoadmapSize.Standard,
+            InitialZoom = .8m,
+            Roadmap = Model.Roadmap
+        })
+    }
+    else
+    {
+        <div class="od-artifact-preview-unavailable" role="status">
+            <i class="bi bi-info-circle" aria-hidden="true"></i>
+            <div><strong>Roadmap unavailable</strong><p>@Model.PreviewMessage</p></div>
+        </div>
+    }
+
+    <details class="od-artifact-payload">
+        <summary>Raw artifact payload</summary>
+        <pre aria-label="Artifact payload">@Model.PrettyPayload</pre>
+    </details>
+</section>
