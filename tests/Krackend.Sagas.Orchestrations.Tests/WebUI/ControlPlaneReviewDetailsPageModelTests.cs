@@ -27,7 +27,7 @@ public sealed class ControlPlaneReviewDetailsPageModelTests
         Assert.True(context.Page.CanApprove);
         Assert.False(context.Page.CanApply);
         Assert.True(context.Page.CanAbort);
-        Assert.NotNull(context.Page.Diagram);
+        Assert.NotNull(context.Page.Roadmap.Document);
         Assert.Equal(0, context.Page.Roadmap.TriggerCount);
     }
 

@@ -54,6 +54,7 @@
     <ProjectReference Include="..\..\src\Krackend.Sagas.Orchestrations.SchemaRegistry.Abstractions\Krackend.Sagas.Orchestrations.SchemaRegistry.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Krackend.Sagas.Orchestrations.SchemaRegistry.KnOwl\Krackend.Sagas.Orchestrations.SchemaRegistry.KnOwl.csproj" />
     <ProjectReference Include="..\..\src\Krackend.Sagas.Orchestrations.WebUI.Shell\Krackend.Sagas.Orchestrations.WebUI.Shell.csproj" />
+    <ProjectReference Include="..\..\src\Krackend.Sagas.Orchestrations.WebUI.Roadmaps\Krackend.Sagas.Orchestrations.WebUI.Roadmaps.csproj" />
     <ProjectReference Include="..\..\src\Krackend.Sagas.Orchestrations.ControlPlane.Api\Krackend.Sagas.Orchestrations.ControlPlane.Api.csproj" />
     <ProjectReference Include="..\..\src\Krackend.Sagas.Orchestrations.Runtime.Api\Krackend.Sagas.Orchestrations.Runtime.Api.csproj" />
     <ProjectReference Include="..\..\src\Krackend.Sagas.Orchestrations.WolfAuth\Krackend.Sagas.Orchestrations.WolfAuth.csproj" />

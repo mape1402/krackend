@@ -1,6 +1,12 @@
+using System.Text.Json;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
+using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Distribution;
+using Krackend.Sagas.Orchestrations.WebUI.Roadmaps;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 using ArtifactsIndexModel = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Distribution.Areas.OrchestratorDistribution.Pages.Artifacts.IndexModel;
+using ArtifactsDetailsModel = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Distribution.Areas.OrchestratorDistribution.Pages.Artifacts.DetailsModel;
 using NSubstitute;
 
 namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
@@ -68,6 +74,43 @@ public sealed class ControlPlaneArtifactsPageModelTests
         Assert.IsType<BadRequestObjectResult>(await page.OnGetDetailsAsync("invalid"));
     }
 
+    [Fact]
+    public async Task DetailsPageBuildsTheSharedRoadmapFromTheImmutableArtifact()
+    {
+        var fixture = new Fixture();
+        var id = Ulid.NewUlid().ToString();
+        var version = new SemanticVersion(1, 0, 0);
+        var definition = new OrchestrationArtifact(Id.New(), Id.New(), "sales.order", "Sales order", "sales", version,
+            new Checksum("shared-roadmap"),
+            [new TriggerBindingArtifact(Id.New(), TriggerType.Event, new EventTriggerChannelArtifact(null!, "orders.created", version), true, "Orders created")],
+            [], []);
+        fixture.Artifacts.GetById(id, Arg.Any<CancellationToken>()).Returns(fixture.CreateArtifact(id, JsonSerializer.Serialize(definition)));
+        var page = fixture.CreateDetailsPage();
+
+        var result = await page.OnGetAsync(id);
+
+        Assert.IsType<PageResult>(result);
+        Assert.NotNull(page.Roadmap);
+        Assert.Equal(1, page.Roadmap.TriggerCount);
+        Assert.Contains(Environment.NewLine, page.PrettyPayload);
+    }
+
+    [Fact]
+    public async Task DetailsPageKeepsLifecycleArtifactsReadableWithoutPretendingTheyHaveARoadmap()
+    {
+        var fixture = new Fixture();
+        var id = Ulid.NewUlid().ToString();
+        fixture.Artifacts.GetById(id, Arg.Any<CancellationToken>()).Returns(fixture.CreateArtifact(id, "{\"operation\":\"Deprecated\"}"));
+        var page = fixture.CreateDetailsPage();
+
+        var result = await page.OnGetAsync(id);
+
+        Assert.IsType<PageResult>(result);
+        Assert.Null(page.Roadmap);
+        Assert.NotEmpty(page.PreviewMessage);
+        Assert.IsType<NotFoundResult>(await page.OnGetAsync("invalid"));
+    }
+
     private static ApplicationPagedResult<T> Page<T>(params T[] rows)
         => new()
         {
@@ -107,6 +150,28 @@ public sealed class ControlPlaneArtifactsPageModelTests
 
         public ArtifactsIndexModel CreatePage()
             => new(_artifactService, _policyService);
+
+        public ArtifactsDetailsModel CreateDetailsPage()
+            => new(_artifactService, new ArtifactRoadmapBuilder());
+
+        public ArtifactModel CreateArtifact(string id, string payload)
+            => new()
+            {
+                Id = id,
+                OrchestrationDefinitionId = "sales.order",
+                OrchestrationVersionId = Ulid.NewUlid().ToString(),
+                OrchestrationDisplayName = "Sales order",
+                VersionLabel = "1.0.0",
+                VersionNumber = "1.0.0",
+                ArtifactType = "orchestration-version.new",
+                SchemaVersion = "1.0",
+                Payload = payload,
+                Metadata = "{}",
+                SourceEvent = "tests",
+                SourceVersion = "1.0.0",
+                Checksum = "checksum",
+                CreatedAtUtc = DateTime.UtcNow
+            };
 
         private static ArtifactModel Artifact(string id, string orchestrationDefinitionId, DateTime createdAtUtc)
             => new()

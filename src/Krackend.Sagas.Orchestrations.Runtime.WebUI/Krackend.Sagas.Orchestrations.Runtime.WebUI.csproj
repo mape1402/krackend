@@ -17,6 +17,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Krackend.Sagas.Orchestrations.Abstractions\Krackend.Sagas.Orchestrations.Abstractions.csproj" />
     <ProjectReference Include="..\Krackend.Sagas.Orchestrations.Runtime\Krackend.Sagas.Orchestrations.Runtime.csproj" />
+    <ProjectReference Include="..\Krackend.Sagas.Orchestrations.WebUI.Roadmaps\Krackend.Sagas.Orchestrations.WebUI.Roadmaps.csproj" />
     <ProjectReference Include="..\Krackend.Sagas.Orchestrations.WebUI.Shell\Krackend.Sagas.Orchestrations.WebUI.Shell.csproj" />
   </ItemGroup>
 </Project>

@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application;
 using Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework;
 using Krackend.Sagas.Orchestrations.WebUI.Shell;
+using Krackend.Sagas.Orchestrations.WebUI.Roadmaps;
 using DesignWebUIServices = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.ServiceCollectionExtensions;
 using DistributionWebUIServices = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Distribution.ServiceCollectionExtensions;
 using SecurityWebUIServices = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Security.ServiceCollectionExtensions;
@@ -79,6 +80,7 @@ public static class ServiceCollectionExtensions
         configureOptions(options);
 
         services.AddOrchestratorWebUIShell(theme => theme.ApplyFrom(options.Theme));
+        services.AddOrchestrationRoadmaps();
         DesignWebUIServices.AddOrchestratorDesignWebUI(services, ui =>
         {
             ui.RoutePrefix = NormalizePrefix(options.DesignRoutePrefix, "admin/design");

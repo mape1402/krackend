@@ -47,6 +47,7 @@ public sealed class IndexModel : PageModel
                     version = x.VersionNumber, artifactType = x.ArtifactType, typeLabel = GetArtifactTypePresentation(x.ArtifactType).Label,
                     typeTone = GetArtifactTypePresentation(x.ArtifactType).Tone, created = x.CreatedAtUtc.ToString("yyyy-MM-dd HH:mm:ss"),
                     description = x.VersionLabel, checksum = x.Checksum,
+                    detailsUrl = Url.Page("/ArtifactReleases/Details", new { area = "OrchestratorDistribution", artifactId = x.Id }),
                     releaseUrl = Url.Page("/Promotions/Index", new { area = "OrchestratorDistribution", artifactId = x.Id }) }),
                 totalCount = result.TotalRows, hasMore = (long)result.PageNumber * result.PageSize < result.TotalRows,
                 search = search?.Trim() ?? string.Empty, sort = sort ?? string.Empty, descending

@@ -103,6 +103,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Krackend.Sagas.Orchestratio
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Krackend.Sagas.Orchestrations.Runtime.HotState.Redis", "src\Krackend.Sagas.Orchestrations.Runtime.HotState.Redis\Krackend.Sagas.Orchestrations.Runtime.HotState.Redis.csproj", "{B8F4F676-2263-405F-B378-E06ED1BEB88D}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Krackend.Sagas.Orchestrations.WebUI.Roadmaps", "src\Krackend.Sagas.Orchestrations.WebUI.Roadmaps\Krackend.Sagas.Orchestrations.WebUI.Roadmaps.csproj", "{C30BD256-F723-4180-9ECF-715C014D786D}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -605,6 +607,18 @@ Global
 		{B8F4F676-2263-405F-B378-E06ED1BEB88D}.Release|x64.Build.0 = Release|Any CPU
 		{B8F4F676-2263-405F-B378-E06ED1BEB88D}.Release|x86.ActiveCfg = Release|Any CPU
 		{B8F4F676-2263-405F-B378-E06ED1BEB88D}.Release|x86.Build.0 = Release|Any CPU
+		{C30BD256-F723-4180-9ECF-715C014D786D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C30BD256-F723-4180-9ECF-715C014D786D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C30BD256-F723-4180-9ECF-715C014D786D}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{C30BD256-F723-4180-9ECF-715C014D786D}.Debug|x64.Build.0 = Debug|Any CPU
+		{C30BD256-F723-4180-9ECF-715C014D786D}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{C30BD256-F723-4180-9ECF-715C014D786D}.Debug|x86.Build.0 = Debug|Any CPU
+		{C30BD256-F723-4180-9ECF-715C014D786D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C30BD256-F723-4180-9ECF-715C014D786D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C30BD256-F723-4180-9ECF-715C014D786D}.Release|x64.ActiveCfg = Release|Any CPU
+		{C30BD256-F723-4180-9ECF-715C014D786D}.Release|x64.Build.0 = Release|Any CPU
+		{C30BD256-F723-4180-9ECF-715C014D786D}.Release|x86.ActiveCfg = Release|Any CPU
+		{C30BD256-F723-4180-9ECF-715C014D786D}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -654,6 +668,7 @@ Global
 		{C96DD4EC-39B5-4B6B-9C60-E332BA69904D} = {6711B2C7-0746-4A45-8E61-BA235480C06A}
 		{A384D9AA-D960-4746-8F16-A699D4F1EBCC} = {6711B2C7-0746-4A45-8E61-BA235480C06A}
 		{B8F4F676-2263-405F-B378-E06ED1BEB88D} = {6711B2C7-0746-4A45-8E61-BA235480C06A}
+		{C30BD256-F723-4180-9ECF-715C014D786D} = {6711B2C7-0746-4A45-8E61-BA235480C06A}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {3F2B5274-3B0F-4F73-B211-9BD128E1AF56}
