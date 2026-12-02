@@ -11,7 +11,8 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.Orchestr
 /// <summary>Displays and applies an independent orchestration lifecycle review.</summary>
 public sealed class DetailsModel : PageModel
 {
-    [BindProperty] public string ReturnUrl { get; set; }
+    [BindProperty(SupportsGet = true)]
+    public string ReturnUrl { get; set; } = string.Empty;
     private const string Actor = "web-ui";
     private readonly IOrchestrationVersionReviewApplicationService _reviewService;
     private readonly IOrchestrationVersionApplicationService _versionService;

@@ -164,11 +164,13 @@ public sealed class ControlPlaneReviewDetailsPageModelTests
     public async Task ApprovePostsTheReviewDecisionAndRedirectsBackToTheReview()
     {
         var context = CreateContext();
+        context.Page.ReturnUrl = "/admin/design/orchestrations/orchestration-1";
 
         var result = await context.Page.OnPostApproveAsync("review-1");
 
         var redirect = Assert.IsType<RedirectToPageResult>(result);
         Assert.Equal("/Reviews/Details", redirect.PageName);
+        Assert.Equal(context.Page.ReturnUrl, redirect.RouteValues!["returnUrl"]);
         await context.ReviewService.Received(1).Approve(
             Arg.Is<ApproveOrchestrationVersionReviewCommand>(x => x.ReviewId == "review-1" && x.ApprovedBy == "web-ui"),
             Arg.Any<CancellationToken>());

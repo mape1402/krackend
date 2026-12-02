@@ -1,6 +1,9 @@
 #nullable enable
 
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.RetryStrategies;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TriggerChannels;
 using Zoorce.Web.UI.Diagrams;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
@@ -46,16 +49,20 @@ public sealed class ReviewRoadmapBuilder
             var trigger = orderedTriggers[index];
             var nodeId = $"trigger-{trigger.Id}";
             var y = CenterY + ((index - ((orderedTriggers.Length - 1) / 2m)) * LaneGap);
+            var triggerData = new Dictionary<string, string?>
+            {
+                ["Element"] = "Trigger",
+                ["Key"] = trigger.Key,
+                ["Type"] = trigger.TriggerType.ToString(),
+                ["Enabled"] = YesNo(trigger.IsEnabled),
+                ["Compensation"] = Compensation(trigger.CompensationDefinition),
+                ["Description"] = trigger.Description
+            };
+            AddTriggerChannel(triggerData, trigger.TriggerChannel);
             nodes.Add(Node(nodeId, ZoorceDiagramNodeKinds.InputOutput,
                 string.IsNullOrWhiteSpace(trigger.Key) ? trigger.TriggerType.ToString() : trigger.Key,
                 FirstColumnX, y, trigger.IsEnabled ? ZoorceDiagramTone.Success : ZoorceDiagramTone.Neutral,
-                new Dictionary<string, string?>
-                {
-                    ["Element"] = "Trigger",
-                    ["Type"] = trigger.TriggerType.ToString(),
-                    ["Enabled"] = YesNo(trigger.IsEnabled),
-                    ["Description"] = trigger.Description
-                }));
+                triggerData));
             frontier.Add(nodeId);
         }
 
@@ -64,6 +71,11 @@ public sealed class ReviewRoadmapBuilder
         {
             var stageId = $"stage-{stage.Id}";
             var stageTasks = tasksByStage.GetValueOrDefault(stage.Id) ?? Array.Empty<TaskDefinitionModel>();
+            var stageParallelGroups = stageTasks
+                .Where(task => !string.IsNullOrWhiteSpace(task.ParallelGroupId))
+                .Select(task => task.ParallelGroupId)
+                .Distinct(StringComparer.Ordinal)
+                .Count();
             nodes.Add(Node(stageId, ZoorceDiagramNodeKinds.Subprocess, stage.Name, x, CenterY,
                 stage.IsEnabled ? ZoorceDiagramTone.Info : ZoorceDiagramTone.Neutral,
                 new Dictionary<string, string?>
@@ -73,7 +85,8 @@ public sealed class ReviewRoadmapBuilder
                     ["Order"] = stage.Order.ToString(),
                     ["Enabled"] = YesNo(stage.IsEnabled),
                     ["Tasks"] = stageTasks.Count.ToString(),
-                    ["Condition"] = stage.HasExecutionCondition ? "Conditional" : "Always",
+                    ["Parallel groups"] = stageParallelGroups.ToString(),
+                    ["Condition"] = Condition(stage.HasExecutionCondition, stage.ExecutionCondition),
                     ["Description"] = stage.Description
                 }));
             foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, stageId);
@@ -90,7 +103,12 @@ public sealed class ReviewRoadmapBuilder
                     var groupTasks = orderedTasks.Where(item => string.Equals(item.ParallelGroupId, task.ParallelGroupId, StringComparison.Ordinal)).ToArray();
                     var splitId = $"parallel-split-{task.ParallelGroupId}";
                     nodes.Add(Node(splitId, ZoorceDiagramNodeKinds.Connector, "Parallel", x, CenterY,
-                        ZoorceDiagramTone.Warning, new Dictionary<string, string?> { ["Element"] = "Parallel split" }));
+                        ZoorceDiagramTone.Warning, new Dictionary<string, string?>
+                        {
+                            ["Element"] = "Parallel split",
+                            ["Group"] = task.ParallelGroupId,
+                            ["Tasks"] = groupTasks.Length.ToString()
+                        }));
                     foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, splitId);
                     x += ColumnGap;
                     for (var index = 0; index < groupTasks.Length; index++)
@@ -102,7 +120,12 @@ public sealed class ReviewRoadmapBuilder
                     x += ColumnGap;
                     var joinId = $"parallel-join-{task.ParallelGroupId}";
                     nodes.Add(Node(joinId, ZoorceDiagramNodeKinds.Connector, "Continue", x, CenterY,
-                        ZoorceDiagramTone.Warning, new Dictionary<string, string?> { ["Element"] = "Parallel join" }));
+                        ZoorceDiagramTone.Warning, new Dictionary<string, string?>
+                        {
+                            ["Element"] = "Parallel join",
+                            ["Group"] = task.ParallelGroupId,
+                            ["Tasks"] = groupTasks.Length.ToString()
+                        }));
                     foreach (var groupTask in groupTasks) AddEdge(edges, edgePairs, $"task-{groupTask.Id}", joinId);
                     frontier = [joinId];
                     x += ColumnGap;
@@ -126,22 +149,103 @@ public sealed class ReviewRoadmapBuilder
     private static string AddTask(List<ZoorceDiagramNode> nodes, TaskDefinitionModel task, decimal x, decimal y)
     {
         var id = $"task-{task.Id}";
+        var data = new Dictionary<string, string?>
+        {
+            ["Element"] = "Task",
+            ["Key"] = task.Key,
+            ["Order"] = task.Order.ToString(),
+            ["Enabled"] = YesNo(task.IsEnabled),
+            ["Kind"] = task.Kind.ToString(),
+            ["Execution"] = task.ExecutionMode.ToString(),
+            ["Dispatch"] = task.DispatchType.ToString(),
+            ["Condition"] = Condition(task.HasExecutionCondition, task.ExecutionCondition),
+            ["Parallel group"] = string.IsNullOrWhiteSpace(task.ParallelGroupId) ? "None" : task.ParallelGroupId,
+            ["Transformation"] = task.HasTransformation && task.Transformation is not null
+                ? task.Transformation.Engine.ToString()
+                : "None",
+            ["Retries"] = task.RetryPolicy?.MaxRetries.ToString() ?? "0",
+            ["Retry strategy"] = task.RetryPolicy?.StrategyType.ToString() ?? "None",
+            ["Retry delay"] = task.RetryPolicy?.Strategy is FixedRetryStrategy fixedRetry
+                ? fixedRetry.Delay.ToString()
+                : null,
+            ["Retryable errors"] = task.RetryPolicy?.RetryableErrorCodes?.Count > 0
+                ? string.Join(", ", task.RetryPolicy.RetryableErrorCodes)
+                : "Any",
+            ["Stop on non-retryable"] = YesNo(task.RetryPolicy?.StopOnNonRetryableError == true),
+            ["Timeout"] = task.TimeoutPolicy?.Timeout.ToString() ?? "Runtime default",
+            ["Timeout behavior"] = task.TimeoutPolicy?.TimeoutBehavior.ToString() ?? "Runtime default",
+            ["On error"] = task.OnErrorPolicy.ToString(),
+            ["Compensation"] = Compensation(task.CompensationDefinition),
+            ["Notes"] = task.Notes
+        };
+        AddTaskConfiguration(data, task.Configuration);
         nodes.Add(Node(id, ZoorceDiagramNodeKinds.Process, task.Name, x, y,
             task.IsEnabled ? ZoorceDiagramTone.Primary : ZoorceDiagramTone.Neutral,
-            new Dictionary<string, string?>
-            {
-                ["Element"] = "Task",
-                ["Key"] = task.Key,
-                ["Order"] = task.Order.ToString(),
-                ["Enabled"] = YesNo(task.IsEnabled),
-                ["Kind"] = task.Kind.ToString(),
-                ["Execution"] = task.ExecutionMode.ToString(),
-                ["Dispatch"] = task.DispatchType.ToString(),
-                ["Condition"] = task.HasExecutionCondition ? "Conditional" : "Always",
-                ["Notes"] = task.Notes
-            }));
+            data));
         return id;
     }
+
+    private static void AddTriggerChannel(IDictionary<string, string?> data, ITriggerChannel? channel)
+    {
+        if (channel is null) return;
+        data["Channel"] = channel.GetType().Name.Replace("TriggerChannel", string.Empty, StringComparison.Ordinal);
+        data["Schema"] = Schema(channel.SchemaBinding);
+        if (channel is not EventTriggerChannel eventChannel) return;
+        data["Origin"] = eventChannel.Topic;
+        data["Event version"] = eventChannel.Version.ToString();
+        data["Schema validation"] = YesNo(eventChannel.HasSchemaValidation);
+        data["Payload validation"] = YesNo(eventChannel.HasValidation);
+    }
+
+    private static void AddTaskConfiguration(IDictionary<string, string?> data, ITaskConfiguration? configuration)
+    {
+        switch (configuration)
+        {
+            case MessagingTaskConfiguration messaging:
+                data["Origin"] = messaging.Topic;
+                data["Message version"] = messaging.Version.ToString();
+                data["Schema"] = Schema(messaging.SchemaBinding);
+                data["Request schema"] = Schema(messaging.RequestSchemaBinding);
+                data["Response schema"] = Schema(messaging.ResponseSchemaBinding);
+                data["Schema validation"] = YesNo(messaging.HasSchemaValidation);
+                data["Request validation"] = YesNo(messaging.HasRequestValidation);
+                data["Response validation"] = YesNo(messaging.HasResponseValidation);
+                break;
+            case HttpTaskConfiguration http:
+                data["Endpoint"] = $"{http.Method} {http.RelativePath}".Trim();
+                data["Base URL reference"] = http.BaseUrlVariableRef;
+                data["Expected statuses"] = http.ExpectedStatusCodes.Count > 0
+                    ? string.Join(", ", http.ExpectedStatusCodes)
+                    : "Any success status";
+                data["Synchronous response"] = YesNo(http.AllowSyncResponse);
+                data["Schema"] = Schema(http.SchemaBinding);
+                data["Schema validation"] = YesNo(http.HasSchemaValidation);
+                break;
+            case PluginTaskConfiguration plugin:
+                data["Plugin"] = plugin.PluginId == default ? "Not assigned" : plugin.PluginId.ToString();
+                break;
+            case HumanApprovalTaskConfiguration:
+                data["Configuration"] = "Human approval";
+                break;
+            case not null:
+                data["Configuration"] = configuration.GetType().Name.Replace("TaskConfiguration", string.Empty, StringComparison.Ordinal);
+                break;
+        }
+    }
+
+    private static string Schema(SchemaBinding? binding)
+    {
+        if (binding is null || string.IsNullOrWhiteSpace(binding.ContractKey)) return "None";
+        var result = $"{binding.ContractKey} {binding.ContractVersion}";
+        if (!string.IsNullOrWhiteSpace(binding.RegistryProviderKey)) result += $" · {binding.RegistryProviderKey}";
+        return result;
+    }
+
+    private static string Condition(bool enabled, ExecutionCondition? condition)
+        => enabled && condition is not null ? condition.Engine.ToString() : "Always";
+
+    private static string Compensation(CompensationDefinition? compensation)
+        => compensation is null ? "None" : compensation.CompensationTaskKind.ToString();
 
     private static ZoorceDiagramNode Node(string id, string kind, string title, decimal x, decimal y,
         ZoorceDiagramTone tone, IReadOnlyDictionary<string, string?> data)

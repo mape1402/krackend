@@ -2,6 +2,7 @@
 <form id="deployReviewForm" method="post" asp-page-handler="Apply" data-orchestrator-validate="true" data-orchestrator-busy="true" data-busy-title="Deploying approved version" data-busy-message="Design is creating the deployed artifact.">
     <p class="small">This is the only step that assigns the immutable version and creates the deployed artifact.</p>
     <input type="hidden" name="reviewId" value="@Model.ReviewId" />
+    <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
     <div class="row g-3">
         <div class="col-md-4 z-form-field"><label asp-for="ApplyInput.Version" class="z-form-label">Version</label><input asp-for="ApplyInput.Version" class="z-form-input" placeholder="1.0.0" required pattern="\d+\.\d+\.\d+" data-val-required="A version is required to deploy a draft." data-orchestrator-version="true" /></div>
         <div class="col-md-8 z-form-field"><label asp-for="ApplyInput.VersionLabel" class="z-form-label">Label</label><input asp-for="ApplyInput.VersionLabel" class="z-form-input" /></div>
