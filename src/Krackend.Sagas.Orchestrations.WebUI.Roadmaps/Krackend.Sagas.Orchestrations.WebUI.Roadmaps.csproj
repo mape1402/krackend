@@ -15,7 +15,4 @@
   <ItemGroup>
     <ProjectReference Include="..\Krackend.Sagas.Orchestrations.Abstractions\Krackend.Sagas.Orchestrations.Abstractions.csproj" />
   </ItemGroup>
-  <ItemGroup>
-    <PackageReference Include="Zoorce.Web.UI" Version="1.4.0" />
-  </ItemGroup>
 </Project>

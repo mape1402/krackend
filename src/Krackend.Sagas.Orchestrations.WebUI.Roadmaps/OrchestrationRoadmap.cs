@@ -1,10 +1,51 @@
-using Zoorce.Web.UI.Diagrams;
-
 namespace Krackend.Sagas.Orchestrations.WebUI.Roadmaps;
+
+/// <summary>Semantic node kinds understood by the shared roadmap renderer.</summary>
+public enum OrchestrationRoadmapNodeKind
+{
+    Trigger,
+    Stage,
+    Task,
+    Condition,
+    ParallelSplit,
+    ParallelJoin
+}
+
+/// <summary>A point in the roadmap's transport-neutral logical coordinate space.</summary>
+public sealed record OrchestrationRoadmapPoint(decimal X, decimal Y);
+
+/// <summary>One immutable orchestration element in a roadmap document.</summary>
+public sealed record OrchestrationRoadmapNode(
+    string Id,
+    OrchestrationRoadmapNodeKind Kind,
+    string Title,
+    OrchestrationRoadmapPoint Position,
+    bool IsEnabled,
+    string? Description,
+    IReadOnlyDictionary<string, string?> Data,
+    string? Key = null,
+    string? ParentNodeId = null);
+
+/// <summary>One directed connection between orchestration elements.</summary>
+public sealed record OrchestrationRoadmapEdge(
+    string Id,
+    string FromNodeId,
+    string ToNodeId,
+    string? Label = null,
+    bool IsBranch = false);
+
+/// <summary>Transport-neutral roadmap document shared by every host and renderer.</summary>
+public sealed record OrchestrationRoadmapDocument(
+    int SchemaVersion,
+    IReadOnlyList<OrchestrationRoadmapNode> Nodes,
+    IReadOnlyList<OrchestrationRoadmapEdge> Edges,
+    string Version,
+    string Title,
+    string Summary);
 
 /// <summary>Immutable presentation model consumed by every orchestration roadmap view.</summary>
 public sealed record OrchestrationRoadmap(
-    ZoorceDiagramDocument Document,
+    OrchestrationRoadmapDocument Document,
     int TriggerCount,
     int StageCount,
     int TaskCount,
@@ -14,9 +55,7 @@ public sealed record OrchestrationRoadmap(
 /// <summary>Controls how the shared roadmap consumes the available page space.</summary>
 public enum OrchestrationRoadmapSize
 {
-    /// <summary>Uses a responsive fixed-height canvas suitable for side-by-side layouts.</summary>
     Standard,
-    /// <summary>Fills the height supplied by the containing page.</summary>
     Fill
 }
 
@@ -30,13 +69,45 @@ public sealed class OrchestrationRoadmapOptions
     public string DiagramSummary { get; set; } = "Select a node to inspect its configuration.";
     public string AriaLabel { get; set; } = "Orchestration roadmap";
     public string CssClass { get; set; } = string.Empty;
-    public decimal InitialZoom { get; set; } = .75m;
+    public decimal InitialZoom { get; set; } = .78m;
     public bool ShowLegend { get; set; } = true;
     public OrchestrationRoadmapSize Size { get; set; } = OrchestrationRoadmapSize.Standard;
     public required OrchestrationRoadmap Roadmap { get; set; }
 }
 
+/// <summary>One node normalized for the custom renderer.</summary>
+public sealed record OrchestrationRoadmapRenderNode(
+    OrchestrationRoadmapNode Node,
+    decimal X,
+    decimal Y,
+    decimal Width,
+    decimal Height,
+    string CssKind,
+    string Eyebrow,
+    string? Meta);
+
+/// <summary>One SVG path normalized for the custom renderer.</summary>
+public sealed record OrchestrationRoadmapRenderEdge(
+    OrchestrationRoadmapEdge Edge,
+    string Path,
+    string ArrowPath,
+    decimal LabelX,
+    decimal LabelY);
+
+/// <summary>A stage boundary normalized for the custom renderer.</summary>
+public sealed record OrchestrationRoadmapRenderGroup(
+    string StageNodeId,
+    string Label,
+    decimal X,
+    decimal Y,
+    decimal Width,
+    decimal Height);
+
 /// <summary>Normalized model rendered by the shared roadmap component.</summary>
 public sealed record OrchestrationRoadmapViewModel(
     OrchestrationRoadmapOptions Options,
-    ZoorceDiagramOptions Diagram);
+    IReadOnlyList<OrchestrationRoadmapRenderGroup> Groups,
+    IReadOnlyList<OrchestrationRoadmapRenderNode> Nodes,
+    IReadOnlyList<OrchestrationRoadmapRenderEdge> Edges,
+    decimal CanvasWidth,
+    decimal CanvasHeight);

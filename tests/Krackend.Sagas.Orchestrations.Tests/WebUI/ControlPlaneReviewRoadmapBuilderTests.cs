@@ -4,8 +4,8 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.RetryStrategies;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TriggerChannels;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
+using Krackend.Sagas.Orchestrations.WebUI.Roadmaps;
 using Microsoft.Extensions.DependencyInjection;
-using Zoorce.Web.UI.Diagrams;
 
 namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
@@ -84,36 +84,47 @@ public sealed class ControlPlaneReviewRoadmapBuilderTests
         };
 
         var roadmap = new ReviewRoadmapBuilder().Build("1.4.0", "Orders", triggers, stages, tasks);
-        var normalized = new ZoorceDiagramOptions
-        {
-            Id = "review-test",
-            Profile = ZoorceDiagramProfile.Flowchart,
-            Mode = ZoorceDiagramMode.Viewer,
-            Layout = ZoorceDiagramLayout.Manual,
-            Document = roadmap.Document
-        }.Normalize();
-
         Assert.Equal(2, roadmap.TriggerCount);
         Assert.Equal(2, roadmap.StageCount);
         Assert.Equal(3, roadmap.TaskCount);
         Assert.Equal(1, roadmap.ParallelGroupCount);
-        Assert.Contains(normalized.Document.NodeList, node => node.Id == "stage-stage-2" && node.Data!["Enabled"] == "No");
-        Assert.Contains(normalized.Document.NodeList, node => node.Id == "task-task-3" && node.Data!["Enabled"] == "No");
-        Assert.Contains(normalized.Document.NodeList, node => node.Id == "parallel-split-group-1");
-        Assert.Contains(normalized.Document.NodeList, node => node.Id == "parallel-join-group-1");
-        Assert.Contains(normalized.Document.EdgeList, edge => edge.FromNodeId == "task-task-1" && edge.ToNodeId == "parallel-split-group-1");
-        var triggerNode = Assert.Single(normalized.Document.NodeList, node => node.Id == "trigger-trigger-1");
-        Assert.Equal("events.orders.created", triggerNode.Data!["Origin"]);
+        Assert.Contains(roadmap.Document.Nodes, node => node.Id == "stage-stage-2" && !node.IsEnabled && node.Data["Enabled"] == "No");
+        Assert.Contains(roadmap.Document.Nodes, node => node.Id == "task-task-3" && !node.IsEnabled && node.Data["Enabled"] == "No");
+        Assert.Contains(roadmap.Document.Nodes, node => node.Id == "parallel-split-group-1" && node.Kind == OrchestrationRoadmapNodeKind.ParallelSplit);
+        Assert.Contains(roadmap.Document.Nodes, node => node.Id == "parallel-join-group-1" && node.Kind == OrchestrationRoadmapNodeKind.ParallelJoin);
+        Assert.All(roadmap.Document.Nodes.Where(node => node.Kind is OrchestrationRoadmapNodeKind.Task or OrchestrationRoadmapNodeKind.ParallelSplit or OrchestrationRoadmapNodeKind.ParallelJoin),
+            node => Assert.StartsWith("stage-", node.ParentNodeId, StringComparison.Ordinal));
+        Assert.Contains(roadmap.Document.Edges, edge => edge.FromNodeId == "task-task-1" && edge.ToNodeId == "parallel-split-group-1");
+        var triggerNode = Assert.Single(roadmap.Document.Nodes, node => node.Id == "trigger-trigger-1");
+        Assert.Equal("events.orders.created", triggerNode.Data["Origin"]);
         Assert.Equal("1.4.0", triggerNode.Data["Event version"]);
         Assert.Equal("Yes", triggerNode.Data["Schema validation"]);
-        var taskNode = Assert.Single(normalized.Document.NodeList, node => node.Id == "task-task-1");
-        Assert.Equal("commands.orders.validate", taskNode.Data!["Origin"]);
+        var taskNode = Assert.Single(roadmap.Document.Nodes, node => node.Id == "task-task-1");
+        Assert.Equal("commands.orders.validate", taskNode.Data["Destination"]);
+        Assert.False(taskNode.Data.ContainsKey("Origin"));
         Assert.Equal("3", taskNode.Data["Retries"]);
         Assert.Equal("00:00:02", taskNode.Data["Retry delay"]);
         Assert.Equal("00:00:15", taskNode.Data["Timeout"]);
         Assert.Equal("Reconcile", taskNode.Data["Timeout behavior"]);
         Assert.Equal("StopAndCompensate", taskNode.Data["On error"]);
         Assert.Equal("Messaging", taskNode.Data["Compensation"]);
+
+        var componentResult = Assert.IsType<Microsoft.AspNetCore.Mvc.ViewComponents.ViewViewComponentResult>(
+            new OrchestrationRoadmapViewComponent().Invoke(new OrchestrationRoadmapOptions
+            {
+                Id = "review-roadmap",
+                Roadmap = roadmap
+            }));
+        var view = Assert.IsType<OrchestrationRoadmapViewModel>(componentResult.ViewData!.Model);
+        Assert.Equal(2, view.Groups.Count);
+        Assert.Equal(["Stage 1", "Stage 2"], view.Groups.Select(group => group.Label));
+        Assert.True(view.Groups[1].Y > view.Groups[0].Y + view.Groups[0].Height);
+        Assert.All(view.Edges, edge => Assert.Contains(" C ", edge.Path, StringComparison.Ordinal));
+        Assert.All(view.Edges, edge => Assert.EndsWith(" Z", edge.ArrowPath, StringComparison.Ordinal));
+        var reserveNode = Assert.Single(view.Nodes, node => node.Node.Id == "task-task-2");
+        var chargeNode = Assert.Single(view.Nodes, node => node.Node.Id == "task-task-3");
+        Assert.Equal(reserveNode.X, chargeNode.X);
+        Assert.NotEqual(reserveNode.Y, chargeNode.Y);
     }
 
     [Fact]

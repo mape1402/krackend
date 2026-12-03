@@ -2,10 +2,10 @@
 
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ConditionConfigurations;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.RetryStrategies;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TriggerChannels;
 using Krackend.Sagas.Orchestrations.WebUI.Roadmaps;
-using Zoorce.Web.UI.Diagrams;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
 
@@ -35,12 +35,14 @@ public sealed class ReviewRoadmapBuilder
             .Select(task => task.ParallelGroupId)
             .Distinct(StringComparer.Ordinal)
             .Count();
-        var nodeCount = triggers.Count + stages.Count + taskCount + (groupCount * 2);
+        var conditionCount = stages.Count(stage => stage.HasExecutionCondition && stage.ExecutionCondition is not null) +
+            tasksByStage.Values.Sum(tasks => tasks.Count(task => task.HasExecutionCondition && task.ExecutionCondition is not null));
+        var nodeCount = triggers.Count + stages.Count + taskCount + (groupCount * 2) + conditionCount;
         if (nodeCount > MaximumNodes)
             throw new InvalidOperationException($"The review contains {nodeCount} roadmap nodes; the viewer supports at most {MaximumNodes}.");
 
-        var nodes = new List<ZoorceDiagramNode>(nodeCount);
-        var edges = new List<ZoorceDiagramEdge>(nodeCount * 2);
+        var nodes = new List<OrchestrationRoadmapNode>(nodeCount);
+        var edges = new List<OrchestrationRoadmapEdge>(nodeCount * 2);
         var edgePairs = new HashSet<string>(StringComparer.Ordinal);
         var frontier = new List<string>();
         var orderedTriggers = triggers.OrderBy(trigger => trigger.Key, StringComparer.Ordinal).ToArray();
@@ -60,9 +62,9 @@ public sealed class ReviewRoadmapBuilder
                 ["Description"] = trigger.Description
             };
             AddTriggerChannel(triggerData, trigger.TriggerChannel);
-            nodes.Add(Node(nodeId, ZoorceDiagramNodeKinds.InputOutput,
+            nodes.Add(Node(nodeId, OrchestrationRoadmapNodeKind.Trigger,
                 string.IsNullOrWhiteSpace(trigger.Key) ? trigger.TriggerType.ToString() : trigger.Key,
-                FirstColumnX, y, trigger.IsEnabled ? ZoorceDiagramTone.Success : ZoorceDiagramTone.Neutral,
+                FirstColumnX, y, trigger.IsEnabled,
                 triggerData));
             frontier.Add(nodeId);
         }
@@ -77,8 +79,8 @@ public sealed class ReviewRoadmapBuilder
                 .Select(task => task.ParallelGroupId)
                 .Distinct(StringComparer.Ordinal)
                 .Count();
-            nodes.Add(Node(stageId, ZoorceDiagramNodeKinds.Subprocess, stage.Name, x, CenterY,
-                stage.IsEnabled ? ZoorceDiagramTone.Info : ZoorceDiagramTone.Neutral,
+            nodes.Add(Node(stageId, OrchestrationRoadmapNodeKind.Stage, stage.Name, x, CenterY,
+                stage.IsEnabled,
                 new Dictionary<string, string?>
                 {
                     ["Element"] = "Stage",
@@ -90,7 +92,10 @@ public sealed class ReviewRoadmapBuilder
                     ["Condition"] = Condition(stage.HasExecutionCondition, stage.ExecutionCondition),
                     ["Description"] = stage.Description
                 }));
-            foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, stageId);
+            var stageEntry = AddExecutionCondition(nodes, edges, edgePairs,
+                $"condition-stage-{stage.Id}", stage.HasExecutionCondition, stage.ExecutionCondition,
+                stageId, stageId, "Stage");
+            foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, stageEntry);
             frontier = [stageId];
             x += ColumnGap;
 
@@ -103,51 +108,53 @@ public sealed class ReviewRoadmapBuilder
                     if (!consumedGroups.Add(task.ParallelGroupId)) continue;
                     var groupTasks = orderedTasks.Where(item => string.Equals(item.ParallelGroupId, task.ParallelGroupId, StringComparison.Ordinal)).ToArray();
                     var splitId = $"parallel-split-{task.ParallelGroupId}";
-                    nodes.Add(Node(splitId, ZoorceDiagramNodeKinds.Connector, "Parallel", x, CenterY,
-                        ZoorceDiagramTone.Warning, new Dictionary<string, string?>
+                    nodes.Add(Node(splitId, OrchestrationRoadmapNodeKind.ParallelSplit, "Parallel", x, CenterY,
+                        true, new Dictionary<string, string?>
                         {
                             ["Element"] = "Parallel split",
                             ["Group"] = task.ParallelGroupId,
                             ["Tasks"] = groupTasks.Length.ToString()
-                        }));
+                        }, stageId));
                     foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, splitId);
                     x += ColumnGap;
                     for (var index = 0; index < groupTasks.Length; index++)
                     {
                         var taskY = CenterY + ((index - ((groupTasks.Length - 1) / 2m)) * LaneGap);
-                        var taskNode = AddTask(nodes, groupTasks[index], x, taskY);
-                        AddEdge(edges, edgePairs, splitId, taskNode);
+                        var taskNode = AddTask(nodes, edges, edgePairs, groupTasks[index], x, taskY, stageId);
+                        AddEdge(edges, edgePairs, splitId, taskNode.EntryNodeId);
                     }
                     x += ColumnGap;
                     var joinId = $"parallel-join-{task.ParallelGroupId}";
-                    nodes.Add(Node(joinId, ZoorceDiagramNodeKinds.Connector, "Continue", x, CenterY,
-                        ZoorceDiagramTone.Warning, new Dictionary<string, string?>
+                    nodes.Add(Node(joinId, OrchestrationRoadmapNodeKind.ParallelJoin, "Continue", x, CenterY,
+                        true, new Dictionary<string, string?>
                         {
                             ["Element"] = "Parallel join",
                             ["Group"] = task.ParallelGroupId,
                             ["Tasks"] = groupTasks.Length.ToString()
-                        }));
+                        }, stageId));
                     foreach (var groupTask in groupTasks) AddEdge(edges, edgePairs, $"task-{groupTask.Id}", joinId);
                     frontier = [joinId];
                     x += ColumnGap;
                     continue;
                 }
 
-                var taskId = AddTask(nodes, task, x, CenterY);
-                foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, taskId);
-                frontier = [taskId];
+                var taskId = AddTask(nodes, edges, edgePairs, task, x, CenterY, stageId);
+                foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, taskId.EntryNodeId);
+                frontier = [taskId.TaskNodeId];
                 x += ColumnGap;
             }
         }
 
         return new OrchestrationRoadmap(
-            new ZoorceDiagramDocument(1, nodes, edges, version ?? string.Empty,
+            new OrchestrationRoadmapDocument(1, nodes, edges, version ?? string.Empty,
                 string.IsNullOrWhiteSpace(title) ? "Lifecycle review" : title,
                 "Read-only orchestration roadmap used by this review"),
             triggers.Count, stages.Count, taskCount, groupCount, 0);
     }
 
-    private static string AddTask(List<ZoorceDiagramNode> nodes, TaskDefinitionModel task, decimal x, decimal y)
+    private static TaskNodes AddTask(List<OrchestrationRoadmapNode> nodes,
+        List<OrchestrationRoadmapEdge> edges, HashSet<string> edgePairs,
+        TaskDefinitionModel task, decimal x, decimal y, string parentNodeId)
     {
         var id = $"task-{task.Id}";
         var data = new Dictionary<string, string?>
@@ -180,9 +187,31 @@ public sealed class ReviewRoadmapBuilder
             ["Notes"] = task.Notes
         };
         AddTaskConfiguration(data, task.Configuration);
-        nodes.Add(Node(id, ZoorceDiagramNodeKinds.Process, task.Name, x, y,
-            task.IsEnabled ? ZoorceDiagramTone.Primary : ZoorceDiagramTone.Neutral,
-            data));
+        nodes.Add(Node(id, OrchestrationRoadmapNodeKind.Task, task.Name, x, y,
+            task.IsEnabled,
+            data, parentNodeId));
+        var entry = AddExecutionCondition(nodes, edges, edgePairs,
+            $"condition-task-{task.Id}", task.HasExecutionCondition, task.ExecutionCondition,
+            id, parentNodeId, "Task");
+        return new TaskNodes(entry, id);
+    }
+
+    private static string AddExecutionCondition(List<OrchestrationRoadmapNode> nodes,
+        List<OrchestrationRoadmapEdge> edges, HashSet<string> edgePairs, string id,
+        bool enabled, ExecutionCondition? condition, string targetNodeId, string parentNodeId, string scope)
+    {
+        if (!enabled || condition is null) return targetNodeId;
+        nodes.Add(Node(id, OrchestrationRoadmapNodeKind.Condition, $"Run {scope.ToLowerInvariant()} when", 0m, 0m, true,
+            new Dictionary<string, string?>
+            {
+                ["Element"] = "Condition",
+                ["Condition kind"] = "Execution guard",
+                ["Applies to"] = scope,
+                ["Engine"] = condition.Engine.ToString(),
+                ["Expression"] = (condition.Configuration as DslConditionConfiguration)?.Expression.ToString(),
+                ["Target node"] = targetNodeId
+            }, parentNodeId));
+        AddEdge(edges, edgePairs, id, targetNodeId, "Pass");
         return id;
     }
 
@@ -203,7 +232,7 @@ public sealed class ReviewRoadmapBuilder
         switch (configuration)
         {
             case MessagingTaskConfiguration messaging:
-                data["Origin"] = messaging.Topic;
+                data["Destination"] = messaging.Topic;
                 data["Message version"] = messaging.Version.ToString();
                 data["Schema"] = Schema(messaging.SchemaBinding);
                 data["Request schema"] = Schema(messaging.RequestSchemaBinding);
@@ -248,17 +277,19 @@ public sealed class ReviewRoadmapBuilder
     private static string Compensation(CompensationDefinition? compensation)
         => compensation is null ? "None" : compensation.CompensationTaskKind.ToString();
 
-    private static ZoorceDiagramNode Node(string id, string kind, string title, decimal x, decimal y,
-        ZoorceDiagramTone tone, IReadOnlyDictionary<string, string?> data)
-        => new(id, kind, string.IsNullOrWhiteSpace(title) ? id : title, new ZoorceDiagramPoint(x, y),
-            data.GetValueOrDefault("Description"), tone, false, null, data, null, data.GetValueOrDefault("Key"));
+    private static OrchestrationRoadmapNode Node(string id, OrchestrationRoadmapNodeKind kind, string title,
+        decimal x, decimal y, bool isEnabled, IReadOnlyDictionary<string, string?> data, string? parentNodeId = null)
+        => new(id, kind, string.IsNullOrWhiteSpace(title) ? id : title, new OrchestrationRoadmapPoint(x, y),
+            isEnabled, data.GetValueOrDefault("Description"), data, data.GetValueOrDefault("Key"), parentNodeId);
 
-    private static void AddEdge(List<ZoorceDiagramEdge> edges, HashSet<string> pairs, string from, string to)
+    private static void AddEdge(List<OrchestrationRoadmapEdge> edges, HashSet<string> pairs, string from, string to,
+        string? label = null, bool isBranch = false)
     {
         if (!pairs.Add($"{from}\u001f{to}")) return;
-        edges.Add(new ZoorceDiagramEdge($"edge-{edges.Count + 1}", from, to, null,
-            ZoorceDiagramTone.Neutral, null, null, ZoorceDiagramPortSide.Auto, ZoorceDiagramPortSide.Auto));
+        edges.Add(new OrchestrationRoadmapEdge($"edge-{edges.Count + 1}", from, to, label, isBranch));
     }
 
     private static string YesNo(bool value) => value ? "Yes" : "No";
+
+    private sealed record TaskNodes(string EntryNodeId, string TaskNodeId);
 }

@@ -15,7 +15,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Security.Cryptography;
 using System.Text;
-using Zoorce.Web.UI.Diagrams;
+using System.Globalization;
 
 namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
@@ -25,34 +25,73 @@ public sealed class RuntimeArtifactVisualizationTests
     public void RoadmapBuildsOneValidReadOnlyFlowForMultipleTriggersParallelTasksAndBranches()
     {
         var groupId = Id.New();
-        var firstTask = Task("reserve", 1, groupId, true);
+        var taskCondition = Condition("trigger.reserveAllowed == true");
+        var firstTask = Task("reserve", 1, groupId, true, taskCondition);
         var secondTask = Task("charge", 2, groupId, false);
+        var firstStageId = Id.New();
         var finalStageId = Id.New();
-        var firstStage = new StageArtifact(Id.New(), "prepare", "Prepare", 1, true, null!,
+        var branchId = Id.New();
+        var branchCondition = Condition("outputs.reserve.accepted == true");
+        var stageCondition = Condition("trigger.finishAllowed == true");
+        var firstStage = new StageArtifact(firstStageId, "prepare", "Prepare", 1, true, null!,
             [firstTask, secondTask], [new ParallelGroupArtifact(groupId, ParallelJoinPolicy.WaitAll, 4)],
-            [new BranchRuleArtifact(Id.New(), ElementType.Task, firstTask.Id, null!, ElementType.Stage, finalStageId)]);
-        var finalStage = new StageArtifact(finalStageId, "finish", "Finish", 2, true, null!, [], [], []);
+            [new BranchRuleArtifact(branchId, ElementType.Stage, firstStageId, branchCondition, ElementType.Stage, finalStageId)]);
+        var finalStage = new StageArtifact(finalStageId, "finish", "Finish", 2, true, stageCondition, [], [], []);
         var artifact = Artifact([firstStage, finalStage]);
 
         var roadmap = new ArtifactRoadmapBuilder().Build(artifact);
-        var normalized = new ZoorceDiagramOptions
-        {
-            Id = "test-roadmap",
-            Profile = ZoorceDiagramProfile.Flowchart,
-            Mode = ZoorceDiagramMode.Viewer,
-            Layout = ZoorceDiagramLayout.Flow,
-            Document = roadmap.Document
-        }.Normalize();
-
         Assert.Equal(2, roadmap.TriggerCount);
         Assert.Equal(2, roadmap.StageCount);
         Assert.Equal(2, roadmap.TaskCount);
         Assert.Equal(1, roadmap.ParallelGroupCount);
-        Assert.DoesNotContain(normalized.Document.NodeList, node => node.Kind is ZoorceDiagramNodeKinds.Start or ZoorceDiagramNodeKinds.End);
-        Assert.Contains(normalized.Document.NodeList, node => node.Id == $"parallel-split-{groupId}");
-        Assert.Contains(normalized.Document.NodeList, node => node.Id == $"parallel-join-{groupId}");
-        Assert.Contains(normalized.Document.NodeList, node => node.Id == $"task-{secondTask.Id}" && node.Data!["Enabled"] == "No" && node.Position.X > 0);
-        Assert.Contains(normalized.Document.EdgeList, edge => edge.Kind == "branch" && edge.ToNodeId == $"stage-{finalStageId}");
+        Assert.Contains(roadmap.Document.Nodes, node => node.Id == $"parallel-split-{groupId}" && node.Kind == OrchestrationRoadmapNodeKind.ParallelSplit);
+        Assert.Contains(roadmap.Document.Nodes, node => node.Id == $"parallel-join-{groupId}" && node.Kind == OrchestrationRoadmapNodeKind.ParallelJoin);
+        Assert.Contains(roadmap.Document.Nodes, node => node.Id == $"task-{secondTask.Id}" && !node.IsEnabled && node.Data["Enabled"] == "No" && node.Position.X > 0);
+        var runtimeTaskNode = Assert.Single(roadmap.Document.Nodes, node => node.Id == $"task-{firstTask.Id}");
+        Assert.Equal("commands.reserve", runtimeTaskNode.Data["Destination"]);
+        Assert.False(runtimeTaskNode.Data.ContainsKey("Origin"));
+        Assert.Contains(roadmap.Document.Nodes, node => node.Kind == OrchestrationRoadmapNodeKind.Condition &&
+            node.Data["Expression"] == "outputs.reserve.accepted == true");
+        Assert.Contains(roadmap.Document.Edges, edge => edge.IsBranch &&
+            edge.ToNodeId == $"condition-stage-{finalStageId}");
+        Assert.Contains(roadmap.Document.Edges, edge => edge.IsBranch &&
+            edge.FromNodeId == $"parallel-join-{groupId}" && edge.ToNodeId == $"condition-{branchId}");
+        Assert.Contains(roadmap.Document.Edges, edge => !edge.IsBranch &&
+            edge.FromNodeId == $"condition-stage-{finalStageId}" && edge.ToNodeId == $"stage-{finalStageId}");
+
+        var component = new OrchestrationRoadmapViewComponent();
+        var componentResult = Assert.IsType<ViewViewComponentResult>(component.Invoke(new OrchestrationRoadmapOptions
+        {
+            Id = "semantic-roadmap",
+            Roadmap = roadmap
+        }));
+        var view = Assert.IsType<OrchestrationRoadmapViewModel>(componentResult.ViewData!.Model);
+        Assert.Equal(2, view.Groups.Count);
+        Assert.Equal(["Stage 1", "Stage 2"], view.Groups.Select(group => group.Label));
+        Assert.True(view.Groups[1].Y > view.Groups[0].Y + view.Groups[0].Height);
+        Assert.All(view.Edges, edge => Assert.Contains(" C ", edge.Path, StringComparison.Ordinal));
+        Assert.All(view.Edges, edge => Assert.EndsWith(" Z", edge.ArrowPath, StringComparison.Ordinal));
+        Assert.Equal(2, view.Nodes.Where(node => node.Node.Kind == OrchestrationRoadmapNodeKind.Trigger).Select(node => node.X).Distinct().Count());
+        Assert.Single(view.Nodes.Where(node => node.Node.Kind == OrchestrationRoadmapNodeKind.Trigger).Select(node => node.Y).Distinct());
+        var firstTaskNode = Assert.Single(view.Nodes, node => node.Node.Id == $"task-{firstTask.Id}");
+        var secondTaskNode = Assert.Single(view.Nodes, node => node.Node.Id == $"task-{secondTask.Id}");
+        var taskConditionNode = Assert.Single(view.Nodes, node => node.Node.Id == $"condition-task-{firstTask.Id}");
+        var initialStageNode = Assert.Single(view.Nodes, node => node.Node.Id == $"stage-{firstStageId}");
+        var finalStageNode = Assert.Single(view.Nodes, node => node.Node.Id == $"stage-{finalStageId}");
+        var stageConditionNode = Assert.Single(view.Nodes, node => node.Node.Id == $"condition-stage-{finalStageId}");
+        Assert.Equal(firstTaskNode.X, secondTaskNode.X);
+        Assert.NotEqual(firstTaskNode.Y, secondTaskNode.Y);
+        Assert.True(taskConditionNode.X < firstTaskNode.X);
+        Assert.True(stageConditionNode.Y < finalStageNode.Y);
+        var finalGroup = Assert.Single(view.Groups, group => group.StageNodeId == $"stage-{finalStageId}");
+        Assert.Equal(finalGroup.X + (finalGroup.Width / 2m),
+            finalStageNode.X + (finalStageNode.Width / 2m));
+        Assert.Contains(view.Edges, edge => edge.Edge.IsBranch &&
+            edge.Edge.ToNodeId == $"condition-stage-{finalStageId}");
+        var triggerEdges = view.Edges.Where(edge => edge.Edge.FromNodeId.StartsWith("trigger-", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, triggerEdges.Length);
+        Assert.All(triggerEdges, edge => Assert.Equal(initialStageNode.Y,
+            decimal.Parse(edge.ArrowPath.Split(' ', StringSplitOptions.RemoveEmptyEntries)[2], CultureInfo.InvariantCulture)));
     }
 
     [Fact]
@@ -112,13 +151,9 @@ public sealed class RuntimeArtifactVisualizationTests
             Roadmap = page.Roadmap!
         }));
         var view = Assert.IsType<OrchestrationRoadmapViewModel>(componentResult.ViewData!.Model);
-        Assert.Equal(ZoorceDiagramMode.Viewer, view.Diagram.Mode);
-        Assert.False(view.Diagram.Capabilities!.CanModifyDocument);
-        Assert.False(view.Diagram.Capabilities.CanAddNodes);
-        Assert.False(view.Diagram.Capabilities.CanMoveNodes);
-        Assert.False(view.Diagram.Capabilities.CanEditConnections);
-        Assert.False(view.Diagram.Capabilities.CanInvokeNodeActions);
-        Assert.False(view.Diagram.Export!.Enabled);
+        Assert.NotEmpty(view.Nodes);
+        Assert.All(view.Nodes, node => Assert.True(node.Width > 0 && node.Height > 0));
+        Assert.Equal(page.Roadmap!.Document.Edges.Count, view.Edges.Count);
         Assert.Single(page.Versions);
     }
 
@@ -261,9 +296,17 @@ public sealed class RuntimeArtifactVisualizationTests
             ], [], stages);
     }
 
-    private static TaskArtifact Task(string key, int order, Id groupId, bool enabled)
+    private static TaskArtifact Task(string key, int order, Id groupId, bool enabled,
+        ExecutionConditionArtifact? condition = null)
         => new(Id.New(), key, key, order, string.Empty, TaskKind.Messaging, TaskExecutionMode.Parallel, groupId,
-            null!, null!, null!, null!, null!, OnErrorPolicy.Stop, null!, TaskDispatchType.FireAndWaitCallback, enabled);
+            condition!, null!, new MessagingTaskConfigurationArtifact($"commands.{key}", new SemanticVersion(1, 0, 0), null!),
+            null!, null!, OnErrorPolicy.Stop, null!, TaskDispatchType.FireAndWaitCallback, enabled);
+
+    private static ExecutionConditionArtifact Condition(string expression)
+        => new(EngineType.DSL, new DslConditionConfigurationArtifact(new Expression(expression)))
+        {
+            IsEnabled = true
+        };
 
     private static RuntimeIngressConfiguration Ingress(IngressTransport transport, string settings)
         => new()

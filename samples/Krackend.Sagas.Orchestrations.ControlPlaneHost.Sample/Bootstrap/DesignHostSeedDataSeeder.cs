@@ -23,6 +23,8 @@ internal sealed class DesignHostSeedDataSeeder : IDesignHostSeedDataSeeder
     private const string DomainName = "Sales";
     private const string OrchestrationKey = "sales.sale.created";
     private const string OrchestrationName = "Sale Created Happy Path";
+    private const string ComplexOrchestrationKey = "demo.roadmap.complex";
+    private const string ComplexOrchestrationName = "Complex Roadmap Showcase";
     private const string TriggerTopic = "events.sales.sale.created";
     private const string OwnerTeamKey = "sales-platform";
     private const string OwnerTeamName = "Sales Platform";
@@ -36,7 +38,7 @@ internal sealed class DesignHostSeedDataSeeder : IDesignHostSeedDataSeeder
     private const string RuntimeInboundSecret = "KrackendLocalRuntimeInboundSecret_ChangeMe";
     private const string DesignInboundScopes = "release:read artifact:read artifact:ack connection:validate";
     private const string DesignOutboundScopes = "artifact:push connection:validate";
-    private const string OrchestrationVersionSnapshotArtifactType = "orchestration-version-snapshot";
+    private const string NewOrchestrationVersionArtifactType = "orchestration-version.new";
     private const string SaleCompletionTransformationDsl =
         """
         target {
@@ -54,6 +56,31 @@ internal sealed class DesignHostSeedDataSeeder : IDesignHostSeedDataSeeder
     private static readonly Id EnvironmentId = StableId("01K00000000000000000000050");
     private static readonly Id RuntimeNodeId = StableId("01K00000000000000000000051");
     private static readonly Id RuntimeNodePolicyId = StableId("01K00000000000000000000052");
+    private static readonly Id ComplexDefinitionId = StableId("01K00000000000000000000060");
+    private static readonly Id ComplexVersionId = StableId("01K00000000000000000000061");
+    private static readonly Id ComplexRegistryProviderId = StableId("01K00000000000000000000062");
+    private static readonly Id ComplexCreatedTriggerId = StableId("01K00000000000000000000063");
+    private static readonly Id ComplexReplayedTriggerId = StableId("01K00000000000000000000064");
+    private static readonly Id ComplexRecoveryTriggerId = StableId("01K00000000000000000000065");
+    private static readonly Id ComplexIntakeStageId = StableId("01K00000000000000000000066");
+    private static readonly Id ComplexValidateTaskId = StableId("01K00000000000000000000067");
+    private static readonly Id ComplexEnrichTaskId = StableId("01K00000000000000000000068");
+    private static readonly Id ComplexNormalizeTaskId = StableId("01K00000000000000000000069");
+    private static readonly Id ComplexChecksStageId = StableId("01K00000000000000000000070");
+    private static readonly Id ComplexChecksGroupId = StableId("01K00000000000000000000071");
+    private static readonly Id ComplexLoadProfileTaskId = StableId("01K00000000000000000000072");
+    private static readonly Id ComplexFraudTaskId = StableId("01K00000000000000000000073");
+    private static readonly Id ComplexTaxTaskId = StableId("01K00000000000000000000074");
+    private static readonly Id ComplexShippingTaskId = StableId("01K00000000000000000000075");
+    private static readonly Id ComplexConsolidateTaskId = StableId("01K00000000000000000000076");
+    private static readonly Id ComplexManualStageId = StableId("01K00000000000000000000080");
+    private static readonly Id ComplexReviewTaskId = StableId("01K00000000000000000000081");
+    private static readonly Id ComplexEscalateTaskId = StableId("01K00000000000000000000082");
+    private static readonly Id ComplexFulfillmentStageId = StableId("01K00000000000000000000090");
+    private static readonly Id ComplexReserveTaskId = StableId("01K00000000000000000000091");
+    private static readonly Id ComplexCaptureTaskId = StableId("01K00000000000000000000092");
+    private static readonly Id ComplexDispatchTaskId = StableId("01K00000000000000000000093");
+    private static readonly Id ComplexManualBranchId = StableId("01K00000000000000000000094");
 
     private static readonly IReadOnlyList<DesignHostSeedDefinition> SeedDefinitions =
     [
@@ -213,6 +240,8 @@ internal sealed class DesignHostSeedDataSeeder : IDesignHostSeedDataSeeder
         {
             seededVersionIds.Add(await UpsertOrchestrationVersionAsync(definition.Id, seedDefinition, now, cancellationToken));
         }
+
+        seededVersionIds.Add(await UpsertComplexRoadmapAsync(domainId, ownerTeamId, now, cancellationToken));
 
         await UpsertDistributionAsync(definition.Id, now, cancellationToken);
         await _dbContext.SaveChangesAsync(cancellationToken);
@@ -539,6 +568,293 @@ internal sealed class DesignHostSeedDataSeeder : IDesignHostSeedDataSeeder
             seedDefinition.Version);
     }
 
+    private async Task<Id> UpsertComplexRoadmapAsync(
+        Id domainId,
+        Id ownerTeamId,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        var definition = await _dbContext.OrchestrationDefinitions.FirstOrDefaultAsync(
+            x => x.Key == ComplexOrchestrationKey,
+            cancellationToken);
+
+        if (definition is null)
+        {
+            definition = new OrchestrationDefinitionEntity
+            {
+                Id = ComplexDefinitionId,
+                Key = ComplexOrchestrationKey,
+                Name = ComplexOrchestrationName,
+                Domain = DomainKey,
+                DomainId = domainId,
+                OwnerTeam = OwnerTeamKey,
+                OwnerTeamId = ownerTeamId,
+                Description = "Visual roadmap sample with multiple triggers, sequential work, parallel lanes and execution guards.",
+                Tags = ["demo", "roadmap", "parallel", "conditions"],
+                IsActive = true,
+                CreatedOnUtc = now,
+                CreatedBy = CreatedBy
+            };
+            _dbContext.OrchestrationDefinitions.Add(definition);
+        }
+        else
+        {
+            definition.Name = ComplexOrchestrationName;
+            definition.Domain = DomainKey;
+            definition.DomainId = domainId;
+            definition.OwnerTeam = OwnerTeamKey;
+            definition.OwnerTeamId = ownerTeamId;
+            definition.Description = "Visual roadmap sample with multiple triggers, sequential work, parallel lanes and execution guards.";
+            definition.Tags = ["demo", "roadmap", "parallel", "conditions"];
+            definition.IsActive = true;
+            definition.UpdatedOnUtc = now;
+            definition.UpdatedBy = CreatedBy;
+        }
+
+        const string versionValue = "1.0.0";
+        var version = await _dbContext.OrchestrationVersions.FirstOrDefaultAsync(
+            x => x.OrchestrationDefinitionId == definition.Id && x.Version == versionValue,
+            cancellationToken);
+        if (version is null)
+        {
+            version = new OrchestrationVersionEntity
+            {
+                Id = ComplexVersionId,
+                OrchestrationDefinitionId = definition.Id,
+                Version = versionValue,
+                VersionLabel = versionValue,
+                DraftSlot = $"closed:{ComplexVersionId}",
+                Status = OrchestrationVersionStatus.Deployed,
+                Description = "Complex read-only roadmap used to validate every visual topology.",
+                Notes = "Idempotent sample containing three triggers, thirteen tasks, one parallel group and execution guards.",
+                Checksum = "seeded-demo-roadmap-complex-1-0-0-v2",
+                CreatedOnUtc = now,
+                CreatedBy = CreatedBy,
+                ApprovedOnUtc = now,
+                ApprovedBy = CreatedBy
+            };
+            _dbContext.OrchestrationVersions.Add(version);
+        }
+        else
+        {
+            version.VersionLabel = versionValue;
+            version.DraftSlot = $"closed:{version.Id}";
+            version.Status = OrchestrationVersionStatus.Deployed;
+            version.Description = "Complex read-only roadmap used to validate every visual topology.";
+            version.Notes = "Idempotent sample containing three triggers, thirteen tasks, one parallel group and execution guards.";
+            version.Checksum = "seeded-demo-roadmap-complex-1-0-0-v2";
+            version.ApprovedOnUtc ??= now;
+            version.ApprovedBy ??= CreatedBy;
+            version.UpdatedOnUtc = now;
+            version.UpdatedBy = CreatedBy;
+        }
+
+        var semanticVersion = new SemanticVersion(1, 0, 0);
+        await UpsertComplexTriggerAsync(definition.Id, version.Id, ComplexCreatedTriggerId,
+            "order-created", "events.orders.created", "Starts the normal order flow.", semanticVersion, cancellationToken);
+        await UpsertComplexTriggerAsync(definition.Id, version.Id, ComplexReplayedTriggerId,
+            "order-replayed", "events.orders.replayed", "Replays a previously accepted order.", semanticVersion, cancellationToken);
+        await UpsertComplexTriggerAsync(definition.Id, version.Id, ComplexRecoveryTriggerId,
+            "order-recovery-requested", "commands.orders.recover", "Starts operator-requested recovery.", semanticVersion, cancellationToken);
+
+        await UpsertComplexStageAsync(version.Id, ComplexIntakeStageId, "intake-validation", "Intake & validation", 1,
+            "Validates and normalizes every incoming order.", DisabledCondition(), cancellationToken);
+        await UpsertComplexTaskAsync(ComplexIntakeStageId, ComplexValidateTaskId, "validate-order", "Validate order", 1,
+            "commands.orders.validate", semanticVersion, null, TaskExecutionMode.Sequential, DisabledCondition(), cancellationToken);
+        await UpsertComplexTaskAsync(ComplexIntakeStageId, ComplexEnrichTaskId, "enrich-customer", "Enrich customer", 2,
+            "commands.customers.enrich", semanticVersion, null, TaskExecutionMode.Sequential, DisabledCondition(), cancellationToken);
+        await UpsertComplexTaskAsync(ComplexIntakeStageId, ComplexNormalizeTaskId, "normalize-payload", "Normalize payload", 3,
+            "commands.orders.normalize", semanticVersion, null, TaskExecutionMode.Sequential, DisabledCondition(), cancellationToken);
+
+        await UpsertComplexStageAsync(version.Id, ComplexChecksStageId, "automated-checks", "Automated checks", 2,
+            "Loads context, fans out independent checks and consolidates their results.", DisabledCondition(), cancellationToken);
+        await UpsertComplexParallelGroupAsync(cancellationToken);
+        await UpsertComplexTaskAsync(ComplexChecksStageId, ComplexLoadProfileTaskId, "load-customer-profile", "Load customer profile", 1,
+            "queries.customers.profile", semanticVersion, null, TaskExecutionMode.Sequential, DisabledCondition(), cancellationToken);
+        await UpsertComplexTaskAsync(ComplexChecksStageId, ComplexFraudTaskId, "fraud-screen", "Fraud screen", 2,
+            "commands.risk.fraud-screen", semanticVersion, ComplexChecksGroupId, TaskExecutionMode.Parallel, DisabledCondition(), cancellationToken);
+        await UpsertComplexTaskAsync(ComplexChecksStageId, ComplexTaxTaskId, "calculate-tax", "Calculate tax", 3,
+            "commands.billing.calculate-tax", semanticVersion, ComplexChecksGroupId, TaskExecutionMode.Parallel, DisabledCondition(), cancellationToken);
+        await UpsertComplexTaskAsync(ComplexChecksStageId, ComplexShippingTaskId, "quote-shipping", "Quote shipping", 4,
+            "commands.shipping.quote", semanticVersion, ComplexChecksGroupId, TaskExecutionMode.Parallel, DisabledCondition(), cancellationToken);
+        await UpsertComplexTaskAsync(ComplexChecksStageId, ComplexConsolidateTaskId, "consolidate-checks", "Consolidate checks", 5,
+            "commands.orders.consolidate-checks", semanticVersion, null, TaskExecutionMode.Sequential, DisabledCondition(), cancellationToken);
+
+        await UpsertComplexStageAsync(version.Id, ComplexManualStageId, "manual-review", "Manual review", 3,
+            "Only runs when the order is explicitly routed to an operator.",
+            EnabledCondition("trigger.requiresManualReview == true"), cancellationToken);
+        await UpsertComplexTaskAsync(ComplexManualStageId, ComplexReviewTaskId, "review-order", "Review order", 1,
+            "commands.orders.manual-review", semanticVersion, null, TaskExecutionMode.Sequential, DisabledCondition(), cancellationToken);
+        await UpsertComplexTaskAsync(ComplexManualStageId, ComplexEscalateTaskId, "escalate-order", "Escalate order", 2,
+            "commands.orders.escalate", semanticVersion, null, TaskExecutionMode.Sequential,
+            EnabledCondition("outputs.reviewOrder.approved == false"), cancellationToken);
+
+        await UpsertComplexStageAsync(version.Id, ComplexFulfillmentStageId, "fulfillment", "Fulfillment", 4,
+            "Reserves stock, captures payment and schedules dispatch.", DisabledCondition(), cancellationToken);
+        await UpsertComplexTaskAsync(ComplexFulfillmentStageId, ComplexReserveTaskId, "reserve-stock", "Reserve stock", 1,
+            "commands.inventory.reserve", semanticVersion, null, TaskExecutionMode.Sequential, DisabledCondition(), cancellationToken);
+        await UpsertComplexTaskAsync(ComplexFulfillmentStageId, ComplexCaptureTaskId, "capture-payment", "Capture payment", 2,
+            "commands.payments.capture", semanticVersion, null, TaskExecutionMode.Sequential,
+            EnabledCondition("outputs.reserveStock.reserved == true"), cancellationToken);
+        await UpsertComplexTaskAsync(ComplexFulfillmentStageId, ComplexDispatchTaskId, "schedule-dispatch", "Schedule dispatch", 3,
+            "commands.shipping.schedule", semanticVersion, null, TaskExecutionMode.Sequential, DisabledCondition(), cancellationToken);
+
+        await RemoveInvalidComplexBranchAsync(cancellationToken);
+        return version.Id;
+    }
+
+    private async Task UpsertComplexTriggerAsync(
+        Id definitionId,
+        Id versionId,
+        Id triggerId,
+        string key,
+        string topic,
+        string description,
+        SemanticVersion version,
+        CancellationToken cancellationToken)
+    {
+        var trigger = await _dbContext.TriggerBindings.FirstOrDefaultAsync(
+            x => x.OrchestrationVersionId == versionId && x.Key == key,
+            cancellationToken);
+        var channel = new TriggerChannelEnvelopeJsonModel
+        {
+            Type = "event",
+            Event = new EventTriggerChannelJsonModel
+            {
+                Topic = topic,
+                Version = version.ToString(),
+                SchemaBinding = CreateSchemaBinding(triggerId, ElementType.Orchestration, definitionId,
+                    ComplexRegistryProviderId, topic, version)
+            }
+        };
+        if (trigger is null)
+        {
+            _dbContext.TriggerBindings.Add(new TriggerBindingEntity
+            {
+                Id = triggerId,
+                OrchestrationVersionId = versionId,
+                Key = key,
+                TriggerType = TriggerType.Event,
+                IsEnabled = true,
+                Description = description,
+                TriggerChannel = channel
+            });
+            return;
+        }
+
+        trigger.TriggerType = TriggerType.Event;
+        trigger.IsEnabled = true;
+        trigger.Description = description;
+        trigger.TriggerChannel = channel;
+    }
+
+    private async Task UpsertComplexStageAsync(
+        Id versionId,
+        Id stageId,
+        string key,
+        string name,
+        int order,
+        string description,
+        ExecutionConditionJsonModel condition,
+        CancellationToken cancellationToken)
+    {
+        var stage = await _dbContext.StageDefinitions.FirstOrDefaultAsync(
+            x => x.OrchestrationVersionId == versionId && x.Key == key,
+            cancellationToken);
+        if (stage is null)
+        {
+            _dbContext.StageDefinitions.Add(new StageDefinitionEntity
+            {
+                Id = stageId,
+                OrchestrationVersionId = versionId,
+                Key = key,
+                Name = name,
+                Order = order,
+                Description = description,
+                IsEnabled = true,
+                ExecutionCondition = condition
+            });
+            return;
+        }
+
+        stage.Name = name;
+        stage.Order = order;
+        stage.Description = description;
+        stage.IsEnabled = true;
+        stage.ExecutionCondition = condition;
+    }
+
+    private async Task UpsertComplexTaskAsync(
+        Id stageId,
+        Id taskId,
+        string key,
+        string name,
+        int order,
+        string topic,
+        SemanticVersion version,
+        Id? parallelGroupId,
+        TaskExecutionMode executionMode,
+        ExecutionConditionJsonModel condition,
+        CancellationToken cancellationToken)
+    {
+        var task = await _dbContext.TaskDefinitions.FirstOrDefaultAsync(
+            x => x.StageDefinitionId == stageId && x.Key == key,
+            cancellationToken);
+        var configuration = CreateMessagingConfiguration(taskId, ElementType.Task, stageId,
+            ComplexRegistryProviderId, topic, version);
+        if (task is null)
+        {
+            task = new TaskDefinitionEntity
+            {
+                Id = taskId,
+                StageDefinitionId = stageId,
+                Key = key
+            };
+            _dbContext.TaskDefinitions.Add(task);
+        }
+
+        task.Name = name;
+        task.Order = order;
+        task.Kind = TaskKind.Messaging;
+        task.ExecutionMode = executionMode;
+        task.ParallelGroupId = parallelGroupId;
+        task.OnErrorPolicy = OnErrorPolicy.Stop;
+        task.DispatchType = TaskDispatchType.FireAndWaitCallback;
+        task.IsEnabled = true;
+        task.Notes = parallelGroupId.HasValue ? "Independent parallel check." : "Sequential demo task.";
+        task.ExecutionCondition = condition;
+        task.Transformation = DisabledTransformation();
+        task.Configuration = configuration;
+        task.RetryPolicy = DefaultRetryPolicy();
+        task.TimeoutPolicy = DefaultTimeoutPolicy();
+        task.CompensationDefinition = DefaultCompensation(taskId, stageId, ComplexRegistryProviderId, topic, version);
+    }
+
+    private async Task UpsertComplexParallelGroupAsync(CancellationToken cancellationToken)
+    {
+        var group = await _dbContext.ParallelGroupDefinitions.FirstOrDefaultAsync(
+            x => x.Id == ComplexChecksGroupId,
+            cancellationToken);
+        if (group is null)
+        {
+            group = new ParallelGroupDefinitionEntity { Id = ComplexChecksGroupId };
+            _dbContext.ParallelGroupDefinitions.Add(group);
+        }
+
+        group.StageDefinitionId = ComplexChecksStageId;
+        group.Name = "Independent risk, tax and shipping checks";
+        group.JoinPolicy = ParallelJoinPolicy.WaitAll;
+        group.MaxParallelAgents = 3;
+    }
+
+    private async Task RemoveInvalidComplexBranchAsync(CancellationToken cancellationToken)
+    {
+        var branch = await _dbContext.BranchRuleDefinitions.FirstOrDefaultAsync(
+            x => x.Id == ComplexManualBranchId,
+            cancellationToken);
+        if (branch is not null) _dbContext.BranchRuleDefinitions.Remove(branch);
+    }
+
     private static TaskConfigurationEnvelopeJsonModel CreateMessagingConfiguration(
         Id id,
         ElementType elementType,
@@ -586,6 +902,18 @@ internal sealed class DesignHostSeedDataSeeder : IDesignHostSeedDataSeeder
             {
                 Type = "dsl",
                 Dsl = new DslConditionConfigurationJsonModel { Expression = "true" }
+            }
+        };
+
+    private static ExecutionConditionJsonModel EnabledCondition(string expression)
+        => new()
+        {
+            IsEnabled = true,
+            Engine = EngineType.DSL,
+            Configuration = new ConditionConfigurationEnvelopeJsonModel
+            {
+                Type = "dsl",
+                Dsl = new DslConditionConfigurationJsonModel { Expression = expression }
             }
         };
 
@@ -784,10 +1112,13 @@ internal sealed class DesignHostSeedDataSeeder : IDesignHostSeedDataSeeder
         var version = await _versionRepository.GetById(versionId, cancellationToken);
         var existing = await _artifactRepository.GetLatestForOrchestrationVersion(
             version.Id,
-            OrchestrationVersionSnapshotArtifactType,
+            NewOrchestrationVersionArtifactType,
             cancellationToken);
 
-        if (existing is not null)
+        // Published artifacts are immutable. The complex roadmap is the only seeded
+        // visualization fixture that may be refreshed in place while its topology is
+        // being evolved; every other existing artifact keeps its original payload.
+        if (existing is not null && version.Id != ComplexVersionId)
         {
             return;
         }
@@ -795,6 +1126,18 @@ internal sealed class DesignHostSeedDataSeeder : IDesignHostSeedDataSeeder
         var definition = await _definitionRepository.GetById(version.OrchestrationDefinitionId, cancellationToken);
         var snapshot = await _artifactSnapshotBuilder.Build(version, cancellationToken);
         var payloadJson = _artifactPayloadFactory.CreatePayloadJson(definition, snapshot);
+
+        if (existing is not null)
+        {
+            var artifact = await _dbContext.Artifacts.FirstAsync(x => x.Id == existing.Id, cancellationToken);
+            artifact.OrchestrationDisplayName = definition.Name;
+            artifact.VersionLabel = version.VersionLabel;
+            artifact.VersionNumber = version.Version.ToString();
+            artifact.Payload = payloadJson;
+            artifact.Checksum = version.Checksum.Value;
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            return;
+        }
 
         await _artifactPublicationService.PublishDeployment(new OrchestrationVersionDeployedEvent(
             version.Id.ToString(),

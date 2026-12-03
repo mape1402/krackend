@@ -12,17 +12,23 @@
     };
 }
 
-<section class="od-control-plane-artifact" aria-label="Artifact preview">
+<section class="od-control-plane-artifact" data-artifact-preview aria-label="Artifact preview">
     <header class="od-control-plane-artifact-summary">
         <div>
             <span>@Model.Artifact.ArtifactType</span>
             <h1>@Model.Artifact.OrchestrationDisplayName</h1>
             <p>Version @Model.Artifact.VersionNumber · @Model.Artifact.VersionLabel</p>
         </div>
-        <dl>
-            <div><dt>Created</dt><dd>@Model.Artifact.CreatedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</dd></div>
-            <div><dt>Checksum</dt><dd title="@Model.Artifact.Checksum">@Model.Artifact.Checksum</dd></div>
-        </dl>
+        <div class="od-control-plane-artifact-meta">
+            <dl>
+                <div><dt>Created</dt><dd>@Model.Artifact.CreatedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</dd></div>
+                <div><dt>Checksum</dt><dd title="@Model.Artifact.Checksum">@Model.Artifact.Checksum</dd></div>
+            </dl>
+            <button type="button" class="od-artifact-json-open" data-artifact-json-open aria-haspopup="dialog">
+                <i class="bi bi-braces" aria-hidden="true"></i>
+                <span>View JSON</span>
+            </button>
+        </div>
     </header>
 
     @if (Model.Roadmap is not null)
@@ -35,7 +41,7 @@
             DiagramTitle = $"{Model.Artifact.OrchestrationDisplayName} v{Model.Artifact.VersionNumber}",
             DiagramSummary = "Read-only artifact preview. Select a node to inspect its configuration.",
             AriaLabel = "Artifact roadmap preview",
-            Size = OrchestrationRoadmapSize.Standard,
+            Size = OrchestrationRoadmapSize.Fill,
             InitialZoom = .8m,
             Roadmap = Model.Roadmap
         })
@@ -48,8 +54,24 @@
         </div>
     }
 
-    <details class="od-artifact-payload">
-        <summary>Raw artifact payload</summary>
-        <pre aria-label="Artifact payload">@Model.PrettyPayload</pre>
-    </details>
+    <div class="od-artifact-json-layer" data-artifact-json-layer hidden>
+        <div class="od-artifact-json-backdrop" data-artifact-json-close></div>
+        <aside class="od-artifact-json-drawer" role="dialog" aria-modal="true" aria-labelledby="artifact-json-title">
+            <header>
+                <div>
+                    <span>Immutable artifact</span>
+                    <h2 id="artifact-json-title">JSON payload</h2>
+                    <p>@Model.Artifact.OrchestrationDisplayName · @Model.Artifact.VersionNumber</p>
+                </div>
+                <button type="button" class="od-artifact-json-close" data-artifact-json-close aria-label="Close JSON payload" title="Close">
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>
+                </button>
+            </header>
+            <div class="od-artifact-json-editor" data-artifact-json-editor aria-label="Artifact JSON payload"><pre>@Model.PrettyPayload</pre></div>
+        </aside>
+    </div>
 </section>
+
+@section Scripts {
+    <script defer src="~/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/artifact-json-viewer.js" asp-append-version="true"></script>
+}
