@@ -161,7 +161,8 @@ public sealed class RuntimeDiagnosticsReader : IRuntimeDiagnosticsReader, IRunti
             tasks = tasks.Where(x => !hiddenTasks.Contains(x.Id)).ToArray();
             transitions = transitions.Where(x => (!x.StageExecutionId.HasValue || !hiddenStages.Contains(x.StageExecutionId.Value))
                 && (!x.TaskExecutionId.HasValue || !hiddenTasks.Contains(x.TaskExecutionId.Value))).ToArray();
-            compensations = compensations.Where(x => !hiddenTasks.Contains(x.SourceTaskExecutionId)).ToArray();
+            compensations = compensations.Where(x => !x.SourceTaskExecutionId.HasValue ||
+                !hiddenTasks.Contains(x.SourceTaskExecutionId.Value)).ToArray();
         }
 
         var stageById = stages.ToDictionary(x => x.Id.ToString(), x => x.StageKey);
@@ -666,7 +667,7 @@ public sealed class RuntimeDiagnosticsReader : IRuntimeDiagnosticsReader, IRunti
         CompensationExecution compensation,
         IReadOnlyDictionary<string, string> taskById)
     {
-        var sourceTaskId = compensation.SourceTaskExecutionId.ToString();
+        var sourceTaskId = compensation.SourceTaskExecutionId?.ToString() ?? string.Empty;
         return new CompensationDetailModel(
             compensation.Id.ToString(),
             sourceTaskId,

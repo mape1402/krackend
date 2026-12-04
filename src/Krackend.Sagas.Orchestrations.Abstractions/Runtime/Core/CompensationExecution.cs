@@ -22,7 +22,13 @@ public sealed class CompensationExecution
     /// <summary>
     /// Gets or sets source task execution id.
     /// </summary>
-    public Id SourceTaskExecutionId { get; set; }
+    public Id? SourceTaskExecutionId { get; set; }
+
+    /// <summary>Gets or sets the explicit compensation plan execution id.</summary>
+    public Id? CompensationPlanExecutionId { get; set; }
+
+    /// <summary>Gets or sets the compensation task definition id.</summary>
+    public Id? CompensationTaskDefinitionId { get; set; }
 
     /// <summary>
     /// Gets or sets compensation task key.

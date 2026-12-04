@@ -49,6 +49,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine
             var promotionRequest = new PromotionRequest
             {
                 ArtifactId = intent.ArtifactId,
+                IngressConfigurationKey = intent.IngressConfigurationKey,
                 MessageMetadata = intent.MessageMetadata,
                 StartIdempotencyKey = intent.StartIdempotencyKey,
                 PropagationMetadata = intent.PropagationMetadata,

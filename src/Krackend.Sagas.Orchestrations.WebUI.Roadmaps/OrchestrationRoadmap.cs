@@ -52,6 +52,19 @@ public sealed record OrchestrationRoadmap(
     int ParallelGroupCount,
     int BranchCount);
 
+/// <summary>Optional visual relation between nodes that live in different roadmap views.</summary>
+public sealed record OrchestrationRoadmapRelation(
+    string ForwardNodeId,
+    string CompensationNodeId,
+    string ForwardLabel,
+    string CompensationLabel);
+
+/// <summary>Both independent roadmap views loaded by one component instance.</summary>
+public sealed record OrchestrationRoadmapSet(
+    OrchestrationRoadmap Forward,
+    OrchestrationRoadmap Compensation,
+    IReadOnlyList<OrchestrationRoadmapRelation> Relations);
+
 /// <summary>Controls how the shared roadmap consumes the available page space.</summary>
 public enum OrchestrationRoadmapSize
 {
@@ -73,6 +86,12 @@ public sealed class OrchestrationRoadmapOptions
     public bool ShowLegend { get; set; } = true;
     public OrchestrationRoadmapSize Size { get; set; } = OrchestrationRoadmapSize.Standard;
     public required OrchestrationRoadmap Roadmap { get; set; }
+
+    /// <summary>Gets or sets an optional compensation roadmap rendered inside this same component.</summary>
+    public OrchestrationRoadmap? CompensationRoadmap { get; set; }
+
+    /// <summary>Gets or sets cross-view node relations used for in-component navigation.</summary>
+    public IReadOnlyList<OrchestrationRoadmapRelation> Relations { get; set; } = Array.Empty<OrchestrationRoadmapRelation>();
 }
 
 /// <summary>One node normalized for the custom renderer.</summary>
@@ -110,4 +129,8 @@ public sealed record OrchestrationRoadmapViewModel(
     IReadOnlyList<OrchestrationRoadmapRenderNode> Nodes,
     IReadOnlyList<OrchestrationRoadmapRenderEdge> Edges,
     decimal CanvasWidth,
-    decimal CanvasHeight);
+    decimal CanvasHeight)
+{
+    /// <summary>Gets the optional second view loaded in the same component instance.</summary>
+    public OrchestrationRoadmapViewModel? CompensationView { get; init; }
+}

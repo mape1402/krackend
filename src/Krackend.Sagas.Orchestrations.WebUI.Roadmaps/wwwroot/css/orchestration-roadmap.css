@@ -1,3 +1,15 @@
+.ko-roadmap-set { display: flex; min-width: 0; min-height: 0; height: 100%; flex-direction: column; gap: .55rem; }
+.ko-roadmap-set > [data-roadmap-view-panel] { min-width: 0; min-height: 0; flex: 1 1 0; }
+.ko-roadmap-set > [data-roadmap-view-panel] > .ko-roadmap { height: 100%; }
+.ko-roadmap-view-switcher { display: inline-flex; align-self: flex-start; gap: .2rem; padding: .2rem; border: 1px solid var(--z-border, var(--od-border, #d7e1dd)); border-radius: .58rem; background: var(--z-subtle, var(--od-subtle, #eef5f2)); }
+.ko-roadmap-view-switcher button { min-width: 6.8rem; border: 0; border-radius: .42rem; padding: .48rem .72rem; color: var(--z-muted, var(--od-muted, #60716a)); background: transparent; font-size: .7rem; font-weight: 750; cursor: pointer; transition: color .16s, background .16s, box-shadow .16s, transform .16s; }
+.ko-roadmap-view-switcher button:hover { color: var(--z-primary, var(--od-primary, #087f5b)); transform: translateY(-1px); }
+.ko-roadmap-view-switcher button.is-active { color: #fff; background: var(--z-primary, var(--od-primary, #087f5b)); box-shadow: 0 4px 12px #087f5b2a; }
+.ko-roadmap-related-links { display: grid; gap: .45rem; margin-top: .85rem; }
+.ko-roadmap-related-link { display: flex; align-items: center; gap: .65rem; width: 100%; border: 1px solid color-mix(in srgb, var(--roadmap-accent) 35%, var(--z-border, #d7e1dd)); border-radius: .58rem; padding: .65rem .72rem; color: var(--z-text, var(--od-text, #16211d)); background: color-mix(in srgb, var(--roadmap-accent) 6%, var(--z-surface, #fff)); text-align: left; cursor: pointer; transition: border-color .16s, background .16s, transform .16s; }
+.ko-roadmap-related-link:hover { border-color: var(--roadmap-accent); background: color-mix(in srgb, var(--roadmap-accent) 12%, var(--z-surface, #fff)); transform: translateY(-1px); }
+.ko-roadmap-related-link > span { display: flex; min-width: 0; flex-direction: column; gap: .12rem; font-size: .66rem; }
+.ko-roadmap-related-link strong { overflow: hidden; font-size: .73rem; text-overflow: ellipsis; white-space: nowrap; }
 .ko-roadmap {
     --roadmap-accent: var(--z-primary, var(--od-primary, #087f5b));
     position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;

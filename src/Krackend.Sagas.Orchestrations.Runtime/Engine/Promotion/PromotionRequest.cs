@@ -15,6 +15,11 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion
         public string ArtifactId { get; set; }
 
         /// <summary>
+        /// Gets or sets the projected ingress configuration key that accepted the trigger.
+        /// </summary>
+        public string IngressConfigurationKey { get; set; }
+
+        /// <summary>
         /// Gets or sets the business payload that started the orchestration.
         /// </summary>
         public JsonNode Payload { get; set; }

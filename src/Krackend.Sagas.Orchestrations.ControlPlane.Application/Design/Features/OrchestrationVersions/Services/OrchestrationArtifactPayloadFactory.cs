@@ -45,8 +45,12 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             version.VersionLabel,
             version.Notes)
         {
+            ArtifactSchemaVersion = version.CompensationPlan is null
+                ? OrchestrationArtifactSchemaVersions.Current
+                : OrchestrationArtifactSchemaVersions.CompensationGraphV3,
             MaxInstanceDurationSeconds = version.MaxInstanceDurationSeconds,
             IdleDurationSeconds = version.IdleDurationSeconds,
+            CompensationPlan = CreateCompensationPlanArtifact(version.CompensationPlan),
             MetadataDescriptors = (version.MetadataDescriptors ?? [])
                 .OrderBy(x => x.Key, StringComparer.Ordinal)
                 .Select(MapMetadataDescriptor)
@@ -55,6 +59,61 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
 
         return JsonSerializer.Serialize(artifact);
     }
+
+    /// <inheritdoc />
+    public CompensationPlanArtifact CreateCompensationPlanArtifact(CompensationPlanDefinition plan)
+        => plan is null
+            ? null
+            : new CompensationPlanArtifact(
+                plan.Id,
+                plan.StageDefinitions.OrderBy(x => x.Order).Select(MapCompensationStage).ToArray(),
+                plan.Relations.Select(x => new CompensationRelationArtifact(
+                    x.Id,
+                    x.ForwardElementType,
+                    x.ForwardElementId,
+                    x.CompensationTaskId,
+                    x.ActivationPolicy)).ToArray());
+
+    private static CompensationStageArtifact MapCompensationStage(CompensationStageDefinition stage)
+        => new(
+            stage.Id,
+            stage.Key,
+            stage.Name,
+            stage.Order,
+            stage.IsEnabled,
+            MapCondition(stage.ExecutionCondition, stage.HasExecutionCondition),
+            stage.TaskDefinitions.OrderBy(x => x.Order).Select(MapCompensationTask).ToArray(),
+            stage.ParallelGroups.Select(group => new ParallelGroupArtifact(
+                group.Id,
+                group.JoinPolicy,
+                group.MaxParallelAgents)).ToArray(),
+            stage.BranchRules.Select(rule => new BranchRuleArtifact(
+                rule.Id,
+                rule.FromType,
+                rule.FromId,
+                MapCondition(rule.Condition, isEnabled: true),
+                rule.NavigateToType,
+                rule.NavigateToId)).ToArray(),
+            stage.Description);
+
+    private static CompensationTaskArtifact MapCompensationTask(CompensationTaskDefinition task)
+        => new(
+            task.Id,
+            task.Key,
+            task.Name,
+            task.Order,
+            task.Notes,
+            task.Kind,
+            task.ExecutionMode,
+            task.ParallelGroupId,
+            MapCondition(task.ExecutionCondition, task.HasExecutionCondition),
+            MapTransformation(task.Transformation, task.HasTransformation),
+            MapTaskConfiguration(task.Configuration),
+            MapRetryPolicy(task.RetryPolicy),
+            MapTimeoutPolicy(task.TimeoutPolicy),
+            ResolveCompensationOnErrorPolicy(task.OnErrorPolicy),
+            task.DispatchType,
+            task.IsEnabled);
 
     private static TriggerBindingArtifact MapTrigger(TriggerBinding trigger)
         => new(

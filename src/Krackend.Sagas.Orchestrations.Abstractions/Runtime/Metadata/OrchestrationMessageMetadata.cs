@@ -36,6 +36,11 @@ public class OrchestrationMessageMetadata
     public string TaskExecutionId { get; set; }
 
     /// <summary>
+    /// Gets or sets the compensation execution id for compensation commands.
+    /// </summary>
+    public string CompensationExecutionId { get; set; }
+
+    /// <summary>
     /// Gets or sets the dispatch id.
     /// </summary>
     public string DispatchId { get; set; }

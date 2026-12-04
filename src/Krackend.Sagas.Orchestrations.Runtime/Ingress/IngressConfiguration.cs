@@ -15,6 +15,11 @@
         /// </summary>
         public string ArtifactId { get; set; }
 
+        /// <summary>
+        /// Gets or sets the deterministic projected configuration key.
+        /// </summary>
+        public string ConfigurationKey { get; set; }
+
         /// <summary>Indicates that the connector is being prepared before rollout activation.</summary>
         public bool IsStaged { get; set; }
 

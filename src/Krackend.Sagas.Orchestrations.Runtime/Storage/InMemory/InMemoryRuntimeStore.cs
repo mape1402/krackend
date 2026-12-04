@@ -37,6 +37,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Storage.InMemory
 
         public ConcurrentDictionary<Id, CompensationExecution> Compensations { get; } = new();
 
+        public ConcurrentDictionary<Id, CompensationPlanExecution> CompensationPlans { get; } = new();
+
         public ConcurrentBag<ExecutionTransition> Transitions { get; } = new();
     }
 }

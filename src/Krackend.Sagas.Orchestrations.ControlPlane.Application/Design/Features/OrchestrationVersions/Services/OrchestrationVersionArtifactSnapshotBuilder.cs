@@ -1,5 +1,6 @@
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
+using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 
@@ -16,6 +17,7 @@ public sealed class OrchestrationVersionArtifactSnapshotBuilder : IOrchestration
     private readonly IBranchRuleRepository _branchRuleRepository;
     private readonly IOrchestrationSchemaBindingSnapshotResolver _schemaBindingSnapshotResolver;
     private readonly IMetadataDescriptorRepository _metadataDescriptorRepository;
+    private readonly ICompensationPlanRepository _compensationPlanRepository;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="OrchestrationVersionArtifactSnapshotBuilder"/> class.
@@ -28,7 +30,8 @@ public sealed class OrchestrationVersionArtifactSnapshotBuilder : IOrchestration
         IParallelGroupRepository parallelGroupRepository,
         IBranchRuleRepository branchRuleRepository,
         IOrchestrationSchemaBindingSnapshotResolver schemaBindingSnapshotResolver,
-        IMetadataDescriptorRepository metadataDescriptorRepository = null)
+        IMetadataDescriptorRepository metadataDescriptorRepository = null,
+        ICompensationPlanRepository compensationPlanRepository = null)
     {
         _triggerBindingRepository = triggerBindingRepository ?? throw new ArgumentNullException(nameof(triggerBindingRepository));
         _variableDefinitionRepository = variableDefinitionRepository ?? throw new ArgumentNullException(nameof(variableDefinitionRepository));
@@ -38,6 +41,7 @@ public sealed class OrchestrationVersionArtifactSnapshotBuilder : IOrchestration
         _branchRuleRepository = branchRuleRepository ?? throw new ArgumentNullException(nameof(branchRuleRepository));
         _schemaBindingSnapshotResolver = schemaBindingSnapshotResolver ?? throw new ArgumentNullException(nameof(schemaBindingSnapshotResolver));
         _metadataDescriptorRepository = metadataDescriptorRepository;
+        _compensationPlanRepository = compensationPlanRepository;
     }
 
     /// <summary>
@@ -66,6 +70,9 @@ public sealed class OrchestrationVersionArtifactSnapshotBuilder : IOrchestration
         version.StageDefinitions = (await _stageRepository.GetAll(version.Id, cancellationToken))
             .OrderBy(x => x.Order)
             .ToList();
+        version.CompensationPlan = _compensationPlanRepository is null
+            ? null
+            : await _compensationPlanRepository.GetByVersionId(version.Id, cancellationToken);
 
         foreach (var stage in version.StageDefinitions)
         {
@@ -80,8 +87,52 @@ public sealed class OrchestrationVersionArtifactSnapshotBuilder : IOrchestration
         }
 
         await _schemaBindingSnapshotResolver.ResolveAsync(version, cancellationToken);
+        ValidateCompensationPlan(version);
         ValidateSnapshot(version);
         return version;
+    }
+
+    private static void ValidateCompensationPlan(OrchestrationVersion version)
+    {
+        var plan = version.CompensationPlan;
+        if (plan is null)
+        {
+            return;
+        }
+
+        var stages = plan.StageDefinitions ?? [];
+        var tasks = stages.SelectMany(x => x.TaskDefinitions ?? []).ToArray();
+        var taskIds = tasks.Select(x => x.Id).ToHashSet();
+        var forwardTaskIds = version.StageDefinitions.SelectMany(x => x.TaskDefinitions).Select(x => x.Id).ToHashSet();
+        var triggerIds = version.TriggerBindings.Select(x => x.Id).ToHashSet();
+
+        if (stages.Select(x => x.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count() != stages.Count ||
+            tasks.Select(x => x.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count() != tasks.Length)
+        {
+            throw new InvalidOperationException("The compensation graph contains duplicate stage or task keys.");
+        }
+
+        foreach (var relation in plan.Relations ?? [])
+        {
+            var sourceExists = relation.ForwardElementType switch
+            {
+                ForwardElementType.Task => forwardTaskIds.Contains(relation.ForwardElementId),
+                ForwardElementType.Trigger => triggerIds.Contains(relation.ForwardElementId),
+                _ => false,
+            };
+            if (!sourceExists || !taskIds.Contains(relation.CompensationTaskId))
+            {
+                throw new InvalidOperationException($"Compensation relation '{relation.Id}' contains a dangling source or target.");
+            }
+        }
+
+        foreach (var task in tasks.Where(x => x.IsEnabled))
+        {
+            if (task.Configuration is null)
+            {
+                throw new InvalidOperationException($"Compensation task '{task.Key}' does not have a configuration.");
+            }
+        }
     }
 
     private void ValidateSnapshot(OrchestrationVersion version)

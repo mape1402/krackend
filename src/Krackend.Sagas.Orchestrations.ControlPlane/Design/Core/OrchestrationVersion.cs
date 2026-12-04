@@ -65,6 +65,11 @@ public sealed class OrchestrationVersion
     public List<StageDefinition> StageDefinitions { get; set; } = new();
 
     /// <summary>
+    /// Gets or sets the optional independent compensation graph.
+    /// </summary>
+    public CompensationPlanDefinition CompensationPlan { get; set; }
+
+    /// <summary>
     /// Gets or sets variable definitions.
     /// </summary>
     public List<VariableDefinition> VariableDefinitions { get; set; } = new();

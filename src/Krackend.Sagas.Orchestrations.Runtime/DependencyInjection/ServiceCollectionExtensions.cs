@@ -203,6 +203,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.DependencyInjection
             services.TryAddScoped<ITaskDispatchRepository, InMemoryTaskDispatchRepository>();
             services.TryAddScoped<IExecutionTransitionRepository, InMemoryExecutionTransitionRepository>();
             services.TryAddScoped<ICompensationExecutionRepository, InMemoryCompensationExecutionRepository>();
+            services.TryAddScoped<ICompensationPlanExecutionRepository, InMemoryCompensationPlanExecutionRepository>();
             services.TryAddScoped<IRuntimeIngressConfigurationRepository, InMemoryRuntimeIngressConfigurationRepository>();
             services.TryAddScoped<IRuntimeHealthHistoryStore, NoopRuntimeHealthHistoryStore>();
             services.TryAddScoped<IRuntimeReplicaResourceStore, NoopRuntimeReplicaResourceStore>();

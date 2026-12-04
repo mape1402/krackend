@@ -295,6 +295,163 @@ internal static class DefinitionEntityMapper
         };
     }
 
+    /// <summary>Maps a compensation plan to its root persistence row.</summary>
+    public static CompensationPlanEntity ToEntity(this CompensationPlanDefinition definition)
+        => new()
+        {
+            Id = definition.Id,
+            OrchestrationVersionId = definition.OrchestrationVersionId,
+        };
+
+    /// <summary>Maps a compensation stage to persistence.</summary>
+    public static CompensationStageDefinitionEntity ToEntity(this CompensationStageDefinition definition)
+        => new()
+        {
+            Id = definition.Id,
+            CompensationPlanId = definition.CompensationPlanId,
+            Key = definition.Key,
+            Name = definition.Name,
+            Description = definition.Description,
+            Order = definition.Order,
+            IsEnabled = definition.IsEnabled,
+            ExecutionCondition = ToOptionalJson(definition.ExecutionCondition, definition.HasExecutionCondition),
+        };
+
+    /// <summary>Maps a compensation task to persistence.</summary>
+    public static CompensationTaskDefinitionEntity ToEntity(this CompensationTaskDefinition definition)
+        => new()
+        {
+            Id = definition.Id,
+            CompensationStageDefinitionId = definition.CompensationStageDefinitionId,
+            Key = definition.Key,
+            Name = definition.Name,
+            Order = definition.Order,
+            Notes = definition.Notes,
+            Kind = definition.Kind,
+            ExecutionMode = definition.ExecutionMode,
+            ParallelGroupId = definition.ParallelGroupId,
+            ExecutionCondition = ToOptionalJson(definition.ExecutionCondition, definition.HasExecutionCondition),
+            Transformation = ToOptionalJson(definition.Transformation, definition.HasTransformation),
+            Configuration = ToJson(definition.Configuration),
+            RetryPolicy = ToOptionalJson(definition.RetryPolicy),
+            TimeoutPolicy = ToOptionalJson(definition.TimeoutPolicy),
+            OnErrorPolicy = definition.OnErrorPolicy,
+            DispatchType = definition.DispatchType,
+            IsEnabled = definition.IsEnabled,
+        };
+
+    /// <summary>Maps a compensation parallel group to persistence.</summary>
+    public static CompensationParallelGroupDefinitionEntity ToEntity(this CompensationParallelGroupDefinition definition)
+        => new()
+        {
+            Id = definition.Id,
+            CompensationStageDefinitionId = definition.CompensationStageDefinitionId,
+            Name = definition.Name,
+            JoinPolicy = definition.JoinPolicy,
+            MaxParallelAgents = definition.MaxParallelAgents,
+        };
+
+    /// <summary>Maps a compensation branch rule to persistence.</summary>
+    public static CompensationBranchRuleDefinitionEntity ToEntity(this CompensationBranchRuleDefinition definition)
+        => new()
+        {
+            Id = definition.Id,
+            CompensationStageDefinitionId = definition.CompensationStageDefinitionId,
+            FromType = definition.FromType,
+            FromId = definition.FromId,
+            Condition = ToOptionalJson(definition.Condition, isEnabled: true),
+            NavigateToType = definition.NavigateToType,
+            NavigateToId = definition.NavigateToId,
+        };
+
+    /// <summary>Maps a compensation relation to persistence.</summary>
+    public static CompensationRelationEntity ToEntity(this CompensationRelation definition)
+        => new()
+        {
+            Id = definition.Id,
+            CompensationPlanId = definition.CompensationPlanId,
+            ForwardElementType = definition.ForwardElementType,
+            ForwardElementId = definition.ForwardElementId,
+            CompensationTaskId = definition.CompensationTaskId,
+            ActivationPolicy = definition.ActivationPolicy,
+        };
+
+    /// <summary>Maps a compensation stage from persistence.</summary>
+    public static CompensationStageDefinition ToDefinition(this CompensationStageDefinitionEntity entity)
+        => new()
+        {
+            Id = entity.Id,
+            CompensationPlanId = entity.CompensationPlanId,
+            Key = entity.Key,
+            Name = entity.Name,
+            Description = entity.Description,
+            Order = entity.Order,
+            IsEnabled = entity.IsEnabled,
+            ExecutionCondition = ToStoredModel(entity.ExecutionCondition),
+            HasExecutionCondition = IsExecutionConditionEnabled(entity.ExecutionCondition),
+        };
+
+    /// <summary>Maps a compensation task from persistence.</summary>
+    public static CompensationTaskDefinition ToDefinition(this CompensationTaskDefinitionEntity entity)
+        => new()
+        {
+            Id = entity.Id,
+            CompensationStageDefinitionId = entity.CompensationStageDefinitionId,
+            Key = entity.Key,
+            Name = entity.Name,
+            Order = entity.Order,
+            Notes = entity.Notes,
+            Kind = entity.Kind,
+            ExecutionMode = entity.ExecutionMode,
+            ParallelGroupId = entity.ParallelGroupId,
+            ExecutionCondition = ToStoredModel(entity.ExecutionCondition),
+            HasExecutionCondition = IsExecutionConditionEnabled(entity.ExecutionCondition),
+            Transformation = ToStoredModel(entity.Transformation),
+            HasTransformation = IsTransformationEnabled(entity.Transformation),
+            Configuration = ToModel(entity.Configuration),
+            RetryPolicy = ToOptionalModel(entity.RetryPolicy),
+            TimeoutPolicy = ToOptionalModel(entity.TimeoutPolicy),
+            OnErrorPolicy = entity.OnErrorPolicy,
+            DispatchType = entity.DispatchType,
+            IsEnabled = entity.IsEnabled,
+        };
+
+    /// <summary>Maps a compensation parallel group from persistence.</summary>
+    public static CompensationParallelGroupDefinition ToDefinition(this CompensationParallelGroupDefinitionEntity entity)
+        => new()
+        {
+            Id = entity.Id,
+            CompensationStageDefinitionId = entity.CompensationStageDefinitionId,
+            Name = entity.Name,
+            JoinPolicy = entity.JoinPolicy,
+            MaxParallelAgents = entity.MaxParallelAgents,
+        };
+
+    /// <summary>Maps a compensation branch rule from persistence.</summary>
+    public static CompensationBranchRuleDefinition ToDefinition(this CompensationBranchRuleDefinitionEntity entity)
+        => new()
+        {
+            Id = entity.Id,
+            CompensationStageDefinitionId = entity.CompensationStageDefinitionId,
+            FromType = entity.FromType,
+            FromId = entity.FromId,
+            Condition = ToStoredModel(entity.Condition),
+            NavigateToType = entity.NavigateToType,
+            NavigateToId = entity.NavigateToId,
+        };
+
+    /// <summary>Maps a compensation relation from persistence.</summary>
+    public static CompensationRelation ToDefinition(this CompensationRelationEntity entity)
+        => new()
+        {
+            Id = entity.Id,
+            CompensationPlanId = entity.CompensationPlanId,
+            ForwardElementType = entity.ForwardElementType,
+            ForwardElementId = entity.ForwardElementId,
+            CompensationTaskId = entity.CompensationTaskId,
+            ActivationPolicy = entity.ActivationPolicy,
+        };
+
     /// <summary>
     /// Executes ToEntity.
     /// </summary>

@@ -19,6 +19,13 @@
     <div class="alert alert-secondary">This version is read-only because its status is @Model.SelectedVersion?.Status.</div>
 }
 
+<nav class="od-design-view-switch" aria-label="Roadmap view">
+    <button type="button" data-design-view="forward" class="@(Model.DesignView == "compensation" ? string.Empty : "is-active")">Forward</button>
+    <button type="button" data-design-view="compensation" class="@(Model.DesignView == "compensation" ? "is-active" : string.Empty)">Compensation</button>
+</nav>
+
+<div data-design-panel="forward" hidden="@(Model.DesignView == "compensation")">
+
 @if (Model.CanEdit)
 {
     <div class="od-roadmap-dial">
@@ -204,6 +211,202 @@
     </section>
 </div>
 
+</div>
+
+<section id="compensation-designer" class="od-compensation-designer" data-design-panel="compensation" hidden="@(Model.DesignView != "compensation")">
+    <header class="od-compensation-head">
+        <div>
+            <h2>Compensation roadmap</h2>
+            <p>Independent reverse path. A task without relations is standalone; relations only control eligibility.</p>
+        </div>
+        @if (Model.CanEdit && Model.CompensationPlan is not null)
+        {
+            <form method="post" asp-page-handler="DeleteCompensationPlan" data-confirm="true" data-confirm-title="Remove compensation roadmap" data-confirm-message="Remove the complete compensation graph from this draft?" data-confirm-accept="Remove" data-confirm-type="warning">
+                <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                <input type="hidden" name="versionId" value="@Model.VersionId" />
+                <button type="submit" class="z-button z-button-ghost text-danger">Remove roadmap</button>
+            </form>
+        }
+    </header>
+
+    @if (Model.CompensationPlan is null || !Model.CompensationPlan.StageDefinitions.Any())
+    {
+        <div class="od-compensation-empty">
+            <strong>No compensation stages</strong>
+            <span>The forward path remains unchanged until this draft receives a compensation graph.</span>
+        </div>
+    }
+
+    <div class="od-compensation-stage-list">
+        @foreach (var compensationStage in Model.CompensationPlan?.StageDefinitions.OrderBy(stage => stage.Order) ?? Enumerable.Empty<Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.CompensationStageDefinition>())
+        {
+            <article class="od-compensation-stage @(compensationStage.IsEnabled ? string.Empty : "is-disabled")">
+                <header>
+                    <div class="od-compensation-order">@(compensationStage.Order + 1)</div>
+                    <div>
+                        <h3>@compensationStage.Name</h3>
+                        <span>@compensationStage.Key · @compensationStage.TaskDefinitions.Count tasks</span>
+                    </div>
+                    <span class="od-compensation-state">@(compensationStage.IsEnabled ? "Enabled" : "Disabled")</span>
+                </header>
+
+                <div class="od-compensation-task-flow">
+                    @foreach (var compensationTask in compensationStage.TaskDefinitions.OrderBy(task => task.Order))
+                    {
+                        var messaging = compensationTask.Configuration as Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.MessagingTaskConfiguration;
+                        var relations = Model.CompensationPlan.Relations.Where(relation => relation.CompensationTaskId == compensationTask.Id).ToArray();
+                        <details class="od-compensation-task @(compensationTask.IsEnabled ? string.Empty : "is-disabled")">
+                            <summary>
+                                <span class="od-compensation-task-icon">↶</span>
+                                <span><strong>@compensationTask.Name</strong><small>@compensationTask.Key · @(messaging?.Topic ?? compensationTask.Kind.ToString())</small></span>
+                                <span class="od-compensation-link-count">@(relations.Length == 0 ? "Standalone" : $"{relations.Length} relation{(relations.Length == 1 ? string.Empty : "s")}")</span>
+                            </summary>
+                            <div class="od-compensation-task-body">
+                                <form method="post" asp-page-handler="UpdateCompensationTask" class="od-compensation-form-grid">
+                                    <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                                    <input type="hidden" name="versionId" value="@Model.VersionId" />
+                                    <input type="hidden" name="taskId" value="@compensationTask.Id" />
+                                    <label>Key<input name="key" value="@compensationTask.Key" required disabled="@(!Model.CanEdit)" /></label>
+                                    <label>Name<input name="name" value="@compensationTask.Name" required disabled="@(!Model.CanEdit)" /></label>
+                                    <label>Topic<input name="topic" value="@messaging?.Topic" required disabled="@(!Model.CanEdit)" /></label>
+                                    <label>Version<input name="messagingVersion" value="@(messaging?.Version.ToString() ?? "1.0.0")" required disabled="@(!Model.CanEdit)" /></label>
+                                    <label>Order<input name="order" type="number" min="0" value="@compensationTask.Order" disabled="@(!Model.CanEdit)" /></label>
+                                    <label>Parallel group<select name="parallelGroupId" disabled="@(!Model.CanEdit)"><option value="">None</option>@foreach (var group in compensationStage.ParallelGroups) { <option value="@group.Id" selected="@(compensationTask.ParallelGroupId == group.Id)">@group.Name</option> }</select></label>
+                                    <label>On error<select name="onErrorPolicy" disabled="@(!Model.CanEdit)"><option selected="@(compensationTask.OnErrorPolicy == OnErrorPolicy.Stop)">Stop</option><option selected="@(compensationTask.OnErrorPolicy == OnErrorPolicy.Continue)">Continue</option></select></label>
+                                    <label class="od-inline-check"><input name="isEnabled" type="checkbox" value="true" checked="@compensationTask.IsEnabled" disabled="@(!Model.CanEdit)" /> Enabled</label>
+                                    <label class="od-inline-check"><input name="hasExecutionCondition" type="checkbox" value="true" checked="@compensationTask.HasExecutionCondition" disabled="@(!Model.CanEdit)" /> Conditional</label>
+                                    <label class="od-compensation-wide">Condition (DSL)<input name="conditionExpression" value="@DetailsModel.ConditionExpression(compensationTask.ExecutionCondition)" placeholder="true" disabled="@(!Model.CanEdit)" /></label>
+                                    @if (Model.CanEdit) { <button type="submit" class="z-button z-button-primary">Save task</button> }
+                                </form>
+
+                                <div class="od-compensation-relations">
+                                    <h4>Forward relations</h4>
+                                    @if (relations.Length == 0)
+                                    {
+                                        <p>This task is independent and runs whenever the compensation roadmap starts.</p>
+                                    }
+                                    @foreach (var relation in relations)
+                                    {
+                                        var sourceLabel = relation.ForwardElementType == ForwardElementType.Trigger
+                                            ? Model.TriggerBindings.FirstOrDefault(trigger => trigger.Id == relation.ForwardElementId.ToString())?.Key
+                                            : Model.ForwardTasks.FirstOrDefault(task => task.Id == relation.ForwardElementId.ToString())?.Key;
+                                        <form method="post" asp-page-handler="DeleteCompensationRelation" class="od-compensation-relation-chip">
+                                            <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                                            <input type="hidden" name="versionId" value="@Model.VersionId" />
+                                            <input type="hidden" name="relationId" value="@relation.Id" />
+                                            <span>@relation.ForwardElementType · @(sourceLabel ?? relation.ForwardElementId.ToString()) · @relation.ActivationPolicy</span>
+                                            @if (Model.CanEdit) { <button type="submit" aria-label="Remove relation">×</button> }
+                                        </form>
+                                    }
+                                    @if (Model.CanEdit && (Model.TriggerBindings.Any() || Model.ForwardTasks.Any()))
+                                    {
+                                        <form method="post" asp-page-handler="AddCompensationRelation" class="od-compensation-relation-form">
+                                            <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                                            <input type="hidden" name="versionId" value="@Model.VersionId" />
+                                            <input type="hidden" name="compensationTaskId" value="@compensationTask.Id" />
+                                            <select name="forwardElementType" data-relation-type>
+                                                <option value="Task">Forward task</option>
+                                                <option value="Trigger">Trigger</option>
+                                            </select>
+                                            <select name="forwardElementId" data-relation-source>
+                                                @foreach (var forwardTask in Model.ForwardTasks) { <option value="@forwardTask.Id" data-source-type="Task">@forwardTask.Key</option> }
+                                                @foreach (var trigger in Model.TriggerBindings) { <option value="@trigger.Id" data-source-type="Trigger" hidden>@trigger.Key</option> }
+                                            </select>
+                                            <select name="activationPolicy"><option value="AnyCompleted">Any completed</option><option value="AllCompleted">All completed</option></select>
+                                            <button type="submit" class="z-button z-button-ghost">Link</button>
+                                        </form>
+                                    }
+                                </div>
+
+                                @if (Model.CanEdit)
+                                {
+                                    <form method="post" asp-page-handler="DeleteCompensationTask" data-confirm="true" data-confirm-title="Delete compensation task" data-confirm-message="Delete this compensation task and its forward relations?" data-confirm-accept="Delete" data-confirm-type="warning">
+                                        <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" /><input type="hidden" name="versionId" value="@Model.VersionId" /><input type="hidden" name="taskId" value="@compensationTask.Id" />
+                                        <button type="submit" class="z-button z-button-ghost text-danger">Delete task</button>
+                                    </form>
+                                }
+                            </div>
+                        </details>
+                    }
+                </div>
+
+                @if (Model.CanEdit)
+                {
+                    <details class="od-compensation-add"><summary>+ Add task</summary>
+                        <form method="post" asp-page-handler="CreateCompensationTask" class="od-compensation-form-grid">
+                            <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" /><input type="hidden" name="versionId" value="@Model.VersionId" /><input type="hidden" name="stageId" value="@compensationStage.Id" />
+                            <label>Key<input name="key" required /></label><label>Name<input name="name" required /></label><label>Topic<input name="topic" required /></label><label>Version<input name="messagingVersion" value="1.0.0" required /></label>
+                            <label>Parallel group<select name="parallelGroupId"><option value="">None (sequential)</option>@foreach (var group in compensationStage.ParallelGroups) { <option value="@group.Id">@group.Name</option> }</select></label><label>On error<select name="onErrorPolicy"><option>Stop</option><option>Continue</option></select></label><label class="od-inline-check"><input name="isEnabled" type="checkbox" value="true" checked /> Enabled</label>
+                            <label class="od-inline-check"><input name="hasExecutionCondition" type="checkbox" value="true" /> Conditional</label><label class="od-compensation-wide">Condition (DSL)<input name="conditionExpression" value="true" /></label>
+                            <button type="submit" class="z-button z-button-primary">Create task</button>
+                        </form>
+                    </details>
+                    <details class="od-compensation-stage-settings"><summary>Stage settings</summary>
+                        <form method="post" asp-page-handler="UpdateCompensationStage" class="od-compensation-form-grid">
+                            <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" /><input type="hidden" name="versionId" value="@Model.VersionId" /><input type="hidden" name="stageId" value="@compensationStage.Id" />
+                            <label>Key<input name="key" value="@compensationStage.Key" required /></label><label>Name<input name="name" value="@compensationStage.Name" required /></label><label>Description<input name="description" value="@compensationStage.Description" /></label><label>Order<input name="order" type="number" min="0" value="@compensationStage.Order" /></label><label class="od-inline-check"><input name="isEnabled" type="checkbox" value="true" checked="@compensationStage.IsEnabled" /> Enabled</label><label class="od-inline-check"><input name="hasExecutionCondition" type="checkbox" value="true" checked="@compensationStage.HasExecutionCondition" /> Conditional</label><label class="od-compensation-wide">Condition (DSL)<input name="conditionExpression" value="@DetailsModel.ConditionExpression(compensationStage.ExecutionCondition)" placeholder="true" /></label>
+                            <button type="submit" class="z-button z-button-primary">Save stage</button>
+                        </form>
+
+                        <section class="od-compensation-subsection">
+                            <h4>Parallel groups</h4>
+                            @foreach (var group in compensationStage.ParallelGroups)
+                            {
+                                <form method="post" asp-page-handler="DeleteCompensationParallelGroup" class="od-compensation-relation-chip">
+                                    <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" /><input type="hidden" name="versionId" value="@Model.VersionId" /><input type="hidden" name="groupId" value="@group.Id" />
+                                    <span>@group.Name · Wait all · @(group.MaxParallelAgents?.ToString() ?? "unbounded") max</span><button type="submit" aria-label="Remove parallel group">×</button>
+                                </form>
+                            }
+                            <form method="post" asp-page-handler="CreateCompensationParallelGroup" class="od-compensation-inline-form">
+                                <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" /><input type="hidden" name="versionId" value="@Model.VersionId" /><input type="hidden" name="stageId" value="@compensationStage.Id" />
+                                <input name="name" placeholder="Group name" required /><input name="maxParallelAgents" type="number" min="1" placeholder="Max agents (optional)" /><button type="submit" class="z-button z-button-ghost">Add group</button>
+                            </form>
+                        </section>
+
+                        <section class="od-compensation-subsection">
+                            <h4>Conditional branches</h4>
+                            @foreach (var branch in compensationStage.BranchRules)
+                            {
+                                var branchSource = branch.FromType == ElementType.Stage ? compensationStage.Name : compensationStage.TaskDefinitions.FirstOrDefault(task => task.Id == branch.FromId)?.Name;
+                                var branchTarget = Model.CompensationPlan.StageDefinitions.FirstOrDefault(stage => stage.Id == branch.NavigateToId)?.Name;
+                                <form method="post" asp-page-handler="DeleteCompensationBranch" class="od-compensation-relation-chip">
+                                    <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" /><input type="hidden" name="versionId" value="@Model.VersionId" /><input type="hidden" name="branchId" value="@branch.Id" />
+                                    <span>@(branchSource ?? branch.FromId.ToString()) → @(branchTarget ?? branch.NavigateToId.ToString()) · @DetailsModel.ConditionExpression(branch.Condition)</span><button type="submit" aria-label="Remove branch">×</button>
+                                </form>
+                            }
+                            @if (Model.CompensationPlan.StageDefinitions.Any(stage => stage.Order > compensationStage.Order))
+                            {
+                                <form method="post" asp-page-handler="CreateCompensationBranch" class="od-compensation-branch-form">
+                                    <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" /><input type="hidden" name="versionId" value="@Model.VersionId" /><input type="hidden" name="stageId" value="@compensationStage.Id" />
+                                    <label>From<select name="fromId" data-compensation-branch-source><option value="@compensationStage.Id" data-element-type="Stage">Stage: @compensationStage.Name</option>@foreach (var task in compensationStage.TaskDefinitions) { <option value="@task.Id" data-element-type="Task">Task: @task.Name</option> }</select></label>
+                                    <input type="hidden" name="fromType" value="Stage" data-compensation-branch-type />
+                                    <label>When<input name="conditionExpression" value="true" required /></label>
+                                    <label>Go to<select name="navigateToStageId">@foreach (var target in Model.CompensationPlan.StageDefinitions.Where(stage => stage.Order > compensationStage.Order).OrderBy(stage => stage.Order)) { <option value="@target.Id">@target.Name</option> }</select></label>
+                                    <button type="submit" class="z-button z-button-ghost">Add branch</button>
+                                </form>
+                            }
+                        </section>
+                        <form method="post" asp-page-handler="DeleteCompensationStage" data-confirm="true" data-confirm-title="Delete compensation stage" data-confirm-message="Delete this stage, all of its tasks, and their relations?" data-confirm-accept="Delete" data-confirm-type="warning">
+                            <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" /><input type="hidden" name="versionId" value="@Model.VersionId" /><input type="hidden" name="stageId" value="@compensationStage.Id" /><button type="submit" class="z-button z-button-ghost text-danger">Delete stage</button>
+                        </form>
+                    </details>
+                }
+            </article>
+        }
+    </div>
+
+    @if (Model.CanEdit)
+    {
+        <details class="od-compensation-new-stage" open="@(Model.CompensationPlan is null || !Model.CompensationPlan.StageDefinitions.Any())">
+            <summary>+ Add compensation stage</summary>
+            <form method="post" asp-page-handler="CreateCompensationStage" class="od-compensation-form-grid">
+                <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" /><input type="hidden" name="versionId" value="@Model.VersionId" />
+                <label>Key<input name="key" required /></label><label>Name<input name="name" required /></label><label>Description<input name="description" /></label><button type="submit" class="z-button z-button-primary">Create stage</button>
+            </form>
+        </details>
+    }
+</section>
+
 @await Component.InvokeAsync("ZoorceDialog", new ZoorceDialogOptions {
     CloseOnBackdrop = false,
     Id = "newStageModal", Title = "Create stage", Eyebrow = null,
@@ -227,6 +430,56 @@
 <script>
 const orchestrationVersionCanEdit = @Model.CanEdit.ToString().ToLowerInvariant();
 const orchestrationVersionId = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.SelectedVersion?.Id ?? Model.VersionId));
+
+(() => {
+    const buttons = Array.from(document.querySelectorAll('[data-design-view]'));
+    const panels = Array.from(document.querySelectorAll('[data-design-panel]'));
+
+    const activate = view => {
+        buttons.forEach(button => {
+            const active = button.dataset.designView === view;
+            button.classList.toggle('is-active', active);
+            button.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+        panels.forEach(panel => {
+            panel.hidden = panel.dataset.designPanel !== view;
+        });
+    };
+
+    buttons.forEach(button => button.addEventListener('click', () => activate(button.dataset.designView)));
+    activate(buttons.find(button => button.classList.contains('is-active'))?.dataset.designView || 'forward');
+
+    document.querySelectorAll('.od-compensation-relation-form').forEach(form => {
+        const type = form.querySelector('[data-relation-type]');
+        const source = form.querySelector('[data-relation-source]');
+        if (!type || !source) return;
+
+        const refreshSources = () => {
+            const desired = type.value;
+            const options = Array.from(source.options);
+            options.forEach(option => {
+                option.hidden = option.dataset.sourceType !== desired;
+                option.disabled = option.hidden;
+            });
+            const selected = options.find(option => !option.hidden);
+            if (selected && source.selectedOptions[0]?.hidden) source.value = selected.value;
+        };
+
+        type.addEventListener('change', refreshSources);
+        refreshSources();
+    });
+
+    document.querySelectorAll('.od-compensation-branch-form').forEach(form => {
+        const source = form.querySelector('[data-compensation-branch-source]');
+        const type = form.querySelector('[data-compensation-branch-type]');
+        if (!source || !type) return;
+        const refreshType = () => {
+            type.value = source.selectedOptions[0]?.dataset.elementType || 'Stage';
+        };
+        source.addEventListener('change', refreshType);
+        refreshType();
+    });
+})();
 
 function setVersionModalReadOnly(modalElement, readOnly, submitButton) {
     if (!modalElement) {

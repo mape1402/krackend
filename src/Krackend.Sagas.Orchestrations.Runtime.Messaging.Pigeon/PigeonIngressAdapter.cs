@@ -207,6 +207,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Messaging.Pigeon
                         await intake.EnqueueWorkAsync(new WorkItem
                         {
                             ArtifactId = ingress.ArtifactId,
+                            IngressConfigurationKey = ingress.ConfigurationKey,
                             IngressKind = ingress.IngressKind,
                             IngressTransport = ingress.IngressTransport,
                             Payload = message?.DeepClone(),

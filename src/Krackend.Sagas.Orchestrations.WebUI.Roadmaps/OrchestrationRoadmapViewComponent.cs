@@ -28,9 +28,36 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         ArgumentNullException.ThrowIfNull(options.Roadmap);
         options.Id = string.IsNullOrWhiteSpace(options.Id) ? "orchestration-roadmap" : options.Id.Trim();
 
+        var model = Build(options);
+        if (options.CompensationRoadmap is not null)
+        {
+            var compensationOptions = new OrchestrationRoadmapOptions
+            {
+                Id = $"{options.Id}-compensation",
+                Heading = "Compensation roadmap",
+                Description = "Independent compensation path for this orchestration version.",
+                DiagramTitle = "Compensation roadmap",
+                DiagramSummary = "Select a compensation node to inspect its configuration.",
+                AriaLabel = "Compensation roadmap",
+                CssClass = options.CssClass,
+                InitialZoom = options.InitialZoom,
+                ShowLegend = options.ShowLegend,
+                Size = options.Size,
+                Roadmap = options.CompensationRoadmap,
+                Relations = options.Relations,
+            };
+            model = model with { CompensationView = Build(compensationOptions) };
+        }
+
+        return View(model);
+    }
+
+    private static OrchestrationRoadmapViewModel Build(OrchestrationRoadmapOptions options)
+    {
+
         var document = options.Roadmap.Document;
         if (document.Nodes.Count == 0)
-            return View(new OrchestrationRoadmapViewModel(options, [], [], [], 720m, 320m));
+            return new OrchestrationRoadmapViewModel(options, [], [], [], 720m, 320m);
 
         var nodeOrder = document.Nodes.Select((node, index) => (node.Id, index))
             .ToDictionary(item => item.Id, item => item.index, StringComparer.OrdinalIgnoreCase);
@@ -96,7 +123,7 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         var canvasHeight = Math.Max(360m, Math.Max(
             renderedNodes.Max(node => node.Y + node.Height),
             groups.Count == 0 ? 0m : groups.Max(group => group.Y + group.Height)) + CanvasPadding);
-        return View(new OrchestrationRoadmapViewModel(options, groups, renderedNodes, edges, canvasWidth, canvasHeight));
+        return new OrchestrationRoadmapViewModel(options, groups, renderedNodes, edges, canvasWidth, canvasHeight);
     }
 
     private static StageLayout LayoutStage(OrchestrationRoadmapNode stage,

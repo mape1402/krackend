@@ -1,3 +1,4 @@
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
@@ -16,4 +17,7 @@ public interface IOrchestrationArtifactPayloadFactory
     string CreatePayloadJson(
         OrchestrationDefinition definition,
         OrchestrationVersion version);
+
+    /// <summary>Maps the optional design-time compensation graph to its immutable artifact representation.</summary>
+    CompensationPlanArtifact CreateCompensationPlanArtifact(CompensationPlanDefinition plan);
 }

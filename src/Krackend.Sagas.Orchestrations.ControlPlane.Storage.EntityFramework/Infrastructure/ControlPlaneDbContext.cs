@@ -107,6 +107,24 @@ public sealed class ControlPlaneDbContext : DbContext
     /// </summary>
     public DbSet<BranchRuleDefinitionEntity> BranchRuleDefinitions => Set<BranchRuleDefinitionEntity>();
 
+    /// <summary>Gets independent compensation plans.</summary>
+    public DbSet<CompensationPlanEntity> CompensationPlans => Set<CompensationPlanEntity>();
+
+    /// <summary>Gets compensation stage definitions.</summary>
+    public DbSet<CompensationStageDefinitionEntity> CompensationStageDefinitions => Set<CompensationStageDefinitionEntity>();
+
+    /// <summary>Gets compensation task definitions.</summary>
+    public DbSet<CompensationTaskDefinitionEntity> CompensationTaskDefinitions => Set<CompensationTaskDefinitionEntity>();
+
+    /// <summary>Gets compensation parallel groups.</summary>
+    public DbSet<CompensationParallelGroupDefinitionEntity> CompensationParallelGroups => Set<CompensationParallelGroupDefinitionEntity>();
+
+    /// <summary>Gets compensation branch rules.</summary>
+    public DbSet<CompensationBranchRuleDefinitionEntity> CompensationBranchRules => Set<CompensationBranchRuleDefinitionEntity>();
+
+    /// <summary>Gets forward-to-compensation relations.</summary>
+    public DbSet<CompensationRelationEntity> CompensationRelations => Set<CompensationRelationEntity>();
+
     /// <summary>
     /// Gets logical distribution environments.
     /// </summary>
@@ -203,6 +221,12 @@ public sealed class ControlPlaneDbContext : DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfiguration(new BranchRuleDefinitionEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new CompensationPlanEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new CompensationStageDefinitionEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new CompensationTaskDefinitionEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new CompensationParallelGroupDefinitionEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new CompensationBranchRuleDefinitionEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new CompensationRelationEntityConfiguration());
         modelBuilder.ApplyConfiguration(new DomainEntityConfiguration());
         modelBuilder.ApplyConfiguration(new MetadataDescriptorEntityConfiguration());
         modelBuilder.ApplyConfiguration(new OrchestrationDefinitionEntityConfiguration());

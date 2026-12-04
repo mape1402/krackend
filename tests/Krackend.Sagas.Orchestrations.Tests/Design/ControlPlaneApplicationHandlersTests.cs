@@ -923,6 +923,227 @@ public sealed class ControlPlaneApplicationHandlersTests
     }
 
     [Fact]
+    public async Task SnapshotBuilderLoadsAndValidatesTheIndependentCompensationGraph()
+    {
+        var fixture = new SnapshotFixture();
+        var version = Version();
+        var trigger = Trigger(version.Id, "enabled", enabled: true);
+        var stage = Stage(version.Id, "forward", 1);
+        var forwardTask = TaskDefinition(
+            stage.Id,
+            "forward-task",
+            1,
+            enabled: true,
+            configuration: new MessagingTaskConfiguration { Topic = "commands.forward" });
+        var compensationStageId = Id.New();
+        var compensationTask = new CompensationTaskDefinition
+        {
+            Id = Id.New(),
+            CompensationStageDefinitionId = compensationStageId,
+            Key = "undo",
+            Name = "Undo",
+            Kind = TaskKind.Messaging,
+            ExecutionMode = TaskExecutionMode.Sequential,
+            Configuration = new MessagingTaskConfiguration { Topic = "commands.undo" },
+            DispatchType = TaskDispatchType.FireAndForget,
+            IsEnabled = true,
+        };
+        var plan = new CompensationPlanDefinition
+        {
+            Id = Id.New(),
+            OrchestrationVersionId = version.Id,
+            StageDefinitions =
+            [
+                new CompensationStageDefinition
+                {
+                    Id = compensationStageId,
+                    CompensationPlanId = Id.New(),
+                    Key = "rollback",
+                    Name = "Rollback",
+                    TaskDefinitions = [compensationTask],
+                }
+            ],
+            Relations =
+            [
+                new CompensationRelation
+                {
+                    Id = Id.New(),
+                    ForwardElementType = ForwardElementType.Trigger,
+                    ForwardElementId = trigger.Id,
+                    CompensationTaskId = compensationTask.Id,
+                },
+                new CompensationRelation
+                {
+                    Id = Id.New(),
+                    ForwardElementType = ForwardElementType.Task,
+                    ForwardElementId = forwardTask.Id,
+                    CompensationTaskId = compensationTask.Id,
+                }
+            ]
+        };
+        ConfigureSnapshot(fixture, version, trigger, stage, forwardTask);
+        fixture.CompensationPlanRepository.GetByVersionId(version.Id, Arg.Any<CancellationToken>())
+            .Returns(plan);
+
+        var snapshot = await fixture.Builder.Build(version, CancellationToken.None);
+
+        Assert.Same(plan, snapshot.CompensationPlan);
+    }
+
+    [Fact]
+    public async Task SnapshotBuilderRejectsInvalidCompensationGraphs()
+    {
+        async Task AssertInvalid(Action<CompensationPlanDefinition, TriggerBinding, TaskDefinition> mutate)
+        {
+            var fixture = new SnapshotFixture();
+            var version = Version();
+            var trigger = Trigger(version.Id, "enabled", enabled: true);
+            var stage = Stage(version.Id, "forward", 1);
+            var forwardTask = TaskDefinition(
+                stage.Id,
+                "forward-task",
+                1,
+                enabled: true,
+                configuration: new MessagingTaskConfiguration { Topic = "commands.forward" });
+            var compensationStageId = Id.New();
+            var compensationTask = new CompensationTaskDefinition
+            {
+                Id = Id.New(),
+                CompensationStageDefinitionId = compensationStageId,
+                Key = "undo",
+                Name = "Undo",
+                Kind = TaskKind.Messaging,
+                ExecutionMode = TaskExecutionMode.Sequential,
+                Configuration = new MessagingTaskConfiguration { Topic = "commands.undo" },
+                DispatchType = TaskDispatchType.FireAndForget,
+                IsEnabled = true,
+            };
+            var plan = new CompensationPlanDefinition
+            {
+                Id = Id.New(),
+                OrchestrationVersionId = version.Id,
+                StageDefinitions =
+                [
+                    new CompensationStageDefinition
+                    {
+                        Id = compensationStageId,
+                        CompensationPlanId = Id.New(),
+                        Key = "rollback",
+                        Name = "Rollback",
+                        TaskDefinitions = [compensationTask],
+                    }
+                ],
+                Relations =
+                [
+                    new CompensationRelation
+                    {
+                        Id = Id.New(),
+                        ForwardElementType = ForwardElementType.Task,
+                        ForwardElementId = forwardTask.Id,
+                        CompensationTaskId = compensationTask.Id,
+                    }
+                ]
+            };
+            mutate(plan, trigger, forwardTask);
+            ConfigureSnapshot(fixture, version, trigger, stage, forwardTask);
+            fixture.CompensationPlanRepository.GetByVersionId(version.Id, Arg.Any<CancellationToken>())
+                .Returns(plan);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Builder.Build(version));
+        }
+
+        await AssertInvalid((plan, _, _) => plan.StageDefinitions.Add(new CompensationStageDefinition
+        {
+            Id = Id.New(),
+            CompensationPlanId = plan.Id,
+            Key = "ROLLBACK",
+            Name = "Duplicate",
+        }));
+        await AssertInvalid((plan, _, _) => plan.StageDefinitions[0].TaskDefinitions.Add(new CompensationTaskDefinition
+        {
+            Id = Id.New(),
+            CompensationStageDefinitionId = plan.StageDefinitions[0].Id,
+            Key = "UNDO",
+            Name = "Duplicate",
+            Configuration = new MessagingTaskConfiguration { Topic = "commands.duplicate" },
+        }));
+        await AssertInvalid((plan, _, _) => plan.Relations[0].CompensationTaskId = Id.New());
+        await AssertInvalid((plan, _, _) => plan.Relations[0].ForwardElementId = Id.New());
+        await AssertInvalid((plan, trigger, _) =>
+        {
+            plan.Relations[0].ForwardElementType = ForwardElementType.Trigger;
+            plan.Relations[0].ForwardElementId = trigger.Id;
+            plan.Relations[0].CompensationTaskId = Id.New();
+        });
+        await AssertInvalid((plan, _, _) =>
+            plan.Relations[0].ForwardElementType = (ForwardElementType)int.MaxValue);
+        await AssertInvalid((plan, _, _) => plan.StageDefinitions[0].TaskDefinitions[0].Configuration = null!);
+    }
+
+    [Fact]
+    public async Task SnapshotBuilderAcceptsAnEmptyCompensationPlanAndRejectsNullRequiredDependencies()
+    {
+        var fixture = new SnapshotFixture();
+        var version = Version();
+        var trigger = Trigger(version.Id, "enabled", enabled: true);
+        var stage = Stage(version.Id, "forward", 1);
+        var task = TaskDefinition(
+            stage.Id,
+            "forward-task",
+            1,
+            enabled: true,
+            configuration: new MessagingTaskConfiguration { Topic = "commands.forward" });
+        ConfigureSnapshot(fixture, version, trigger, stage, task);
+        fixture.CompensationPlanRepository.GetByVersionId(version.Id, Arg.Any<CancellationToken>())
+            .Returns(new CompensationPlanDefinition
+            {
+                Id = Id.New(),
+                OrchestrationVersionId = version.Id,
+                StageDefinitions = null!,
+                Relations = null!,
+            });
+
+        Assert.NotNull((await fixture.Builder.Build(version)).CompensationPlan);
+
+        Assert.Throws<ArgumentNullException>(() => new OrchestrationVersionArtifactSnapshotBuilder(
+            null!, fixture.VariableDefinitionRepository, fixture.StageRepository, fixture.TaskRepository,
+            fixture.ParallelGroupRepository, fixture.BranchRuleRepository, fixture.SchemaBindingSnapshotResolver));
+        Assert.Throws<ArgumentNullException>(() => new OrchestrationVersionArtifactSnapshotBuilder(
+            fixture.TriggerBindingRepository, null!, fixture.StageRepository, fixture.TaskRepository,
+            fixture.ParallelGroupRepository, fixture.BranchRuleRepository, fixture.SchemaBindingSnapshotResolver));
+        Assert.Throws<ArgumentNullException>(() => new OrchestrationVersionArtifactSnapshotBuilder(
+            fixture.TriggerBindingRepository, fixture.VariableDefinitionRepository, null!, fixture.TaskRepository,
+            fixture.ParallelGroupRepository, fixture.BranchRuleRepository, fixture.SchemaBindingSnapshotResolver));
+        Assert.Throws<ArgumentNullException>(() => new OrchestrationVersionArtifactSnapshotBuilder(
+            fixture.TriggerBindingRepository, fixture.VariableDefinitionRepository, fixture.StageRepository, null!,
+            fixture.ParallelGroupRepository, fixture.BranchRuleRepository, fixture.SchemaBindingSnapshotResolver));
+        Assert.Throws<ArgumentNullException>(() => new OrchestrationVersionArtifactSnapshotBuilder(
+            fixture.TriggerBindingRepository, fixture.VariableDefinitionRepository, fixture.StageRepository,
+            fixture.TaskRepository, null!, fixture.BranchRuleRepository, fixture.SchemaBindingSnapshotResolver));
+        Assert.Throws<ArgumentNullException>(() => new OrchestrationVersionArtifactSnapshotBuilder(
+            fixture.TriggerBindingRepository, fixture.VariableDefinitionRepository, fixture.StageRepository,
+            fixture.TaskRepository, fixture.ParallelGroupRepository, null!, fixture.SchemaBindingSnapshotResolver));
+        Assert.Throws<ArgumentNullException>(() => new OrchestrationVersionArtifactSnapshotBuilder(
+            fixture.TriggerBindingRepository, fixture.VariableDefinitionRepository, fixture.StageRepository,
+            fixture.TaskRepository, fixture.ParallelGroupRepository, fixture.BranchRuleRepository, null!));
+    }
+
+    private static void ConfigureSnapshot(
+        SnapshotFixture fixture,
+        OrchestrationVersion version,
+        TriggerBinding trigger,
+        StageDefinition stage,
+        TaskDefinition task)
+    {
+        fixture.TriggerBindingRepository.GetAll(version.Id, Arg.Any<CancellationToken>()).Returns([trigger]);
+        fixture.VariableDefinitionRepository.GetAll(version.Id, Arg.Any<CancellationToken>()).Returns([]);
+        fixture.StageRepository.GetAll(version.Id, Arg.Any<CancellationToken>()).Returns([stage]);
+        fixture.TaskRepository.GetAll(stage.Id, Arg.Any<CancellationToken>()).Returns([task]);
+        fixture.ParallelGroupRepository.GetAll(stage.Id, Arg.Any<CancellationToken>()).Returns([]);
+        fixture.BranchRuleRepository.GetAll(stage.Id, Arg.Any<CancellationToken>()).Returns([]);
+    }
+
+    [Fact]
     public async Task DefinitionVersionDomainAndTriggerQueriesReadRepositoriesAndMapResults()
     {
         var definition = Definition();
@@ -1276,7 +1497,8 @@ public sealed class ControlPlaneApplicationHandlersTests
                 TaskRepository,
                 ParallelGroupRepository,
                 BranchRuleRepository,
-                SchemaBindingSnapshotResolver);
+                SchemaBindingSnapshotResolver,
+                compensationPlanRepository: CompensationPlanRepository);
         }
 
         public ITriggerBindingRepository TriggerBindingRepository { get; } = Substitute.For<ITriggerBindingRepository>();
@@ -1286,6 +1508,7 @@ public sealed class ControlPlaneApplicationHandlersTests
         public IParallelGroupRepository ParallelGroupRepository { get; } = Substitute.For<IParallelGroupRepository>();
         public IBranchRuleRepository BranchRuleRepository { get; } = Substitute.For<IBranchRuleRepository>();
         public IOrchestrationSchemaBindingSnapshotResolver SchemaBindingSnapshotResolver { get; } = Substitute.For<IOrchestrationSchemaBindingSnapshotResolver>();
+        public ICompensationPlanRepository CompensationPlanRepository { get; } = Substitute.For<ICompensationPlanRepository>();
         public OrchestrationVersionArtifactSnapshotBuilder Builder { get; }
         public bool SchemaResolverCalled { get; private set; }
     }

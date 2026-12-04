@@ -20,9 +20,14 @@ public static class OrchestrationArtifactSchemaVersions
     public const int ExtensionReadyV2 = 2;
 
     /// <summary>
+    /// Artifact format with an explicit, independently executable compensation graph.
+    /// </summary>
+    public const int CompensationGraphV3 = 3;
+
+    /// <summary>
     /// Current artifact schema version.
     /// </summary>
-    public const int Current = ExtensionReadyV2;
+    public const int Current = CompensationGraphV3;
 }
 
 /// <summary>
@@ -75,4 +80,9 @@ public sealed record OrchestrationArtifact(
     /// </summary>
     public IReadOnlyList<RequiredExtensionBundleArtifact> RequiredBundles { get; init; } =
         Array.Empty<RequiredExtensionBundleArtifact>();
+
+    /// <summary>
+    /// Gets the optional first-class compensation plan. Null preserves the legacy attached-compensation behavior.
+    /// </summary>
+    public CompensationPlanArtifact CompensationPlan { get; init; }
 }

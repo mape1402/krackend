@@ -125,6 +125,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion
             };
             InstanceLifetimePolicy.Project(instance, resolvedArtifact.Artifact, _timeoutOptions, now);
             AddTriggerMetadataDiagnostics(instance, triggerMetadata);
+            Add(instance, "IngressConfigurationKey", request.IngressConfigurationKey);
+            Add(instance, "TriggerBindingId", TryGetTriggerBindingId(request.IngressConfigurationKey));
             Add(instance, "StartIdempotencyKey", startIdempotencyKey);
             _propagationMetadataStore.Save(instance, request.PropagationMetadata);
 
@@ -245,5 +247,14 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion
 
         private static string FirstNonEmpty(params string[] values)
             => values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+
+        private static string TryGetTriggerBindingId(string configurationKey)
+        {
+            const string prefix = "trigger:";
+            return !string.IsNullOrWhiteSpace(configurationKey) &&
+                   configurationKey.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                ? configurationKey[prefix.Length..]
+                : null;
+        }
     }
 }

@@ -20,6 +20,199 @@ using NSubstitute;
 public sealed class CompensateInstanceDecisionHandlerTests
 {
     [Fact]
+    public async Task HandleAsyncExecutesStandaloneExplicitTaskAndCompletesDurablePlan()
+    {
+        var fixture = new CompensationFixture();
+        fixture.AdapterRegistry.Adapter = new RecordingTaskRuntimeAdapter();
+        var instance = CreateInstance();
+        var explicitTask = ExplicitCompensationTask("release-reservation");
+        var plan = ExplicitPlan([ExplicitCompensationStage("rollback", explicitTask)], []);
+        fixture.Arrange(instance, [], [], CreateResolvedArtifactWithPlan(
+            instance.RuntimeOrchestrationArtifactId,
+            plan,
+            Stage("forward", MessagingTask("reserve"))));
+
+        await fixture.Handler.HandleAsync(new CompensateInstanceDecision(
+            instance.Id,
+            instance.RuntimeOrchestrationArtifactId.ToString(),
+            "{\"reservationId\":\"R-1\"}"));
+
+        Assert.Equal(OrchestrationInstanceStatus.Compensated, instance.Status);
+        Assert.NotNull(fixture.PlanExecution);
+        Assert.Equal("Completed", fixture.PlanExecution!.Status);
+        var execution = Assert.Single(fixture.CreatedCompensations);
+        Assert.Null(execution.SourceTaskExecutionId);
+        Assert.Equal(explicitTask.Id, execution.CompensationTaskDefinitionId);
+        Assert.Equal(fixture.PlanExecution.Id, execution.CompensationPlanExecutionId);
+        var command = Assert.Single(fixture.RemoteCommands);
+        Assert.Equal(execution.Id.ToString(), command.MessageMetadata.CompensationExecutionId);
+        Assert.Contains(fixture.Transitions, transition => transition.TransitionType == "CompensationPlanStarted");
+        Assert.Contains(fixture.Transitions, transition => transition.TransitionType == "CompensationPlanCompleted");
+    }
+
+    [Fact]
+    public async Task HandleAsyncTreatsNullRelationCollectionAsStandaloneCompensation()
+    {
+        var fixture = new CompensationFixture();
+        fixture.AdapterRegistry.Adapter = new RecordingTaskRuntimeAdapter();
+        var instance = CreateInstance();
+        var explicitTask = ExplicitCompensationTask("release-reservation");
+        var plan = new CompensationPlanArtifact(
+            Id.New(),
+            [ExplicitCompensationStage("rollback", explicitTask)],
+            null!);
+        fixture.Arrange(instance, [], [], CreateResolvedArtifactWithPlan(
+            instance.RuntimeOrchestrationArtifactId,
+            plan,
+            Stage("forward", MessagingTask("reserve"))));
+
+        await fixture.Handler.HandleAsync(new CompensateInstanceDecision(
+            instance.Id,
+            instance.RuntimeOrchestrationArtifactId.ToString(),
+            "{}"));
+
+        Assert.Equal(OrchestrationInstanceStatus.Compensated, instance.Status);
+        Assert.Equal(explicitTask.Id, Assert.Single(fixture.CreatedCompensations).CompensationTaskDefinitionId);
+    }
+
+    [Fact]
+    public async Task HandleAsyncHonorsAnyAndAllForwardRelations()
+    {
+        var fixture = new CompensationFixture();
+        fixture.AdapterRegistry.Adapter = new RecordingTaskRuntimeAdapter();
+        var instance = CreateInstance();
+        var stageDefinition = Stage("forward", MessagingTask("completed"), MessagingTask("not-completed"));
+        var runtimeStage = StageExecution(instance.Id);
+        runtimeStage.StageKey = stageDefinition.Key;
+        var completed = CompletedTask(instance.Id, runtimeStage.Id, "completed");
+        var anyTask = ExplicitCompensationTask("any-related");
+        var allTask = ExplicitCompensationTask("all-related", order: 2);
+        var planId = Id.New();
+        var plan = new CompensationPlanArtifact(
+            planId,
+            [ExplicitCompensationStage("rollback", anyTask, allTask)],
+            [
+                new CompensationRelationArtifact(Id.New(), ForwardElementType.Task, stageDefinition.TaskDefinitions[0].Id, anyTask.Id),
+                new CompensationRelationArtifact(Id.New(), ForwardElementType.Task, stageDefinition.TaskDefinitions[0].Id, allTask.Id, CompensationActivationPolicy.AllCompleted),
+                new CompensationRelationArtifact(Id.New(), ForwardElementType.Task, stageDefinition.TaskDefinitions[1].Id, allTask.Id, CompensationActivationPolicy.AllCompleted)
+            ]);
+        fixture.Arrange(instance, [completed], [runtimeStage], CreateResolvedArtifactWithPlan(
+            instance.RuntimeOrchestrationArtifactId, plan, stageDefinition));
+
+        await fixture.Handler.HandleAsync(new CompensateInstanceDecision(
+            instance.Id, instance.RuntimeOrchestrationArtifactId.ToString(), "{}"));
+
+        var execution = Assert.Single(fixture.CreatedCompensations);
+        Assert.Equal(anyTask.Id, execution.CompensationTaskDefinitionId);
+        Assert.Equal(completed.Id, execution.SourceTaskExecutionId);
+        Assert.Equal(OrchestrationInstanceStatus.Compensated, instance.Status);
+    }
+
+    [Fact]
+    public async Task HandleAsyncUsesTheActualTriggerForExplicitRelations()
+    {
+        var fixture = new CompensationFixture();
+        fixture.AdapterRegistry.Adapter = new RecordingTaskRuntimeAdapter();
+        var instance = CreateInstance();
+        var firstTrigger = Trigger("orders.created");
+        var actualTrigger = Trigger("orders.cancelled");
+        instance.Metadata["TriggerBindingId"] = JsonValue.Create(actualTrigger.Id.ToString());
+        var firstTask = ExplicitCompensationTask("undo-created");
+        var actualTask = ExplicitCompensationTask("undo-cancelled", order: 2);
+        var plan = ExplicitPlan(
+            [ExplicitCompensationStage("rollback", firstTask, actualTask)],
+            [
+                new CompensationRelationArtifact(Id.New(), ForwardElementType.Trigger, firstTrigger.Id, firstTask.Id),
+                new CompensationRelationArtifact(Id.New(), ForwardElementType.Trigger, actualTrigger.Id, actualTask.Id)
+            ]);
+        var resolved = CreateResolvedArtifactWithPlan(
+            instance.RuntimeOrchestrationArtifactId, plan, Stage("forward", MessagingTask("work")));
+        resolved = new ResolvedOrchestrationArtifact
+        {
+            RuntimeArtifact = resolved.RuntimeArtifact,
+            Artifact = resolved.Artifact with { TriggerBindings = [firstTrigger, actualTrigger] }
+        };
+        fixture.Arrange(instance, [], [], resolved);
+
+        await fixture.Handler.HandleAsync(new CompensateInstanceDecision(
+            instance.Id, instance.RuntimeOrchestrationArtifactId.ToString(), "{}"));
+
+        var execution = Assert.Single(fixture.CreatedCompensations);
+        Assert.Equal(actualTask.Id, execution.CompensationTaskDefinitionId);
+        Assert.Null(execution.SourceTaskExecutionId);
+    }
+
+    [Fact]
+    public async Task HandleAsyncLeavesExplicitPlanRunningWhenDeliveryIsUncertain()
+    {
+        var fixture = new CompensationFixture();
+        fixture.AdapterRegistry.Adapter = new RecordingTaskRuntimeAdapter();
+        fixture.Dispatcher.DispatchAsync(Arg.Any<RemoteCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new RemoteCommandDeliveryUncertainException("Unconfirmed.", new TimeoutException())));
+        var instance = CreateInstance();
+        var plan = ExplicitPlan([ExplicitCompensationStage("rollback", ExplicitCompensationTask("undo"))], []);
+        fixture.Arrange(instance, [], [], CreateResolvedArtifactWithPlan(
+            instance.RuntimeOrchestrationArtifactId, plan, Stage("forward", MessagingTask("work"))));
+
+        await fixture.Handler.HandleAsync(new CompensateInstanceDecision(
+            instance.Id, instance.RuntimeOrchestrationArtifactId.ToString(), "{}"));
+
+        Assert.Equal(OrchestrationInstanceStatus.Compensating, instance.Status);
+        Assert.Equal("Running", fixture.PlanExecution?.Status);
+        Assert.Equal("Pending", Assert.Single(fixture.CreatedCompensations).Status);
+        Assert.DoesNotContain(fixture.Transitions, transition => transition.TransitionType == "CompensationPlanCompleted");
+    }
+
+    [Fact]
+    public async Task HandleAsyncDispatchesExplicitParallelGroupConcurrentlyWithinItsLimit()
+    {
+        var fixture = new CompensationFixture();
+        fixture.AdapterRegistry.Adapter = new RecordingTaskRuntimeAdapter();
+        var active = 0;
+        var peak = 0;
+        fixture.Dispatcher.DispatchAsync(Arg.Any<RemoteCommand>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                var current = Interlocked.Increment(ref active);
+                int observed;
+                do
+                {
+                    observed = Volatile.Read(ref peak);
+                }
+                while (current > observed && Interlocked.CompareExchange(ref peak, current, observed) != observed);
+
+                await Task.Delay(40, (CancellationToken)call[1]);
+                Interlocked.Decrement(ref active);
+            });
+
+        var instance = CreateInstance();
+        var groupId = Id.New();
+        var tasks = new[]
+        {
+            ExplicitCompensationTask("undo-one", 1, groupId),
+            ExplicitCompensationTask("undo-two", 2, groupId),
+            ExplicitCompensationTask("undo-three", 3, groupId)
+        };
+        var stage = ExplicitCompensationStage("rollback", tasks) with
+        {
+            ParallelGroups = [new ParallelGroupArtifact(groupId, ParallelJoinPolicy.WaitAll, 2)]
+        };
+        fixture.Arrange(instance, [], [], CreateResolvedArtifactWithPlan(
+            instance.RuntimeOrchestrationArtifactId,
+            ExplicitPlan([stage], []),
+            Stage("forward", MessagingTask("work"))));
+
+        await fixture.Handler.HandleAsync(new CompensateInstanceDecision(
+            instance.Id, instance.RuntimeOrchestrationArtifactId.ToString(), "{}"));
+
+        Assert.Equal(2, peak);
+        Assert.Equal(3, fixture.CreatedCompensations.Count);
+        Assert.Equal(3, fixture.RemoteCommands.Count);
+        Assert.Equal(OrchestrationInstanceStatus.Compensated, instance.Status);
+        Assert.Equal("Completed", fixture.PlanExecution?.Status);
+    }
+
+    [Fact]
     public async Task HandleAsyncFailsCompensationWhenAdapterIsMissing()
     {
         var fixture = new CompensationFixture();
@@ -302,6 +495,291 @@ public sealed class CompensateInstanceDecisionHandlerTests
     }
 
     [Fact]
+    public async Task HandleAsyncFailsExplicitGraphWhenPlanRepositoryIsNotConfigured()
+    {
+        var fixture = new CompensationFixture(configurePlanRepository: false);
+        var instance = CreateInstance();
+        var plan = ExplicitPlan(
+            [ExplicitCompensationStage("rollback", ExplicitCompensationTask("undo"))],
+            []);
+        fixture.Arrange(instance, [], [], CreateResolvedArtifactWithPlan(
+            instance.RuntimeOrchestrationArtifactId,
+            plan,
+            Stage("forward", MessagingTask("work"))));
+
+        await fixture.Handler.HandleAsync(new CompensateInstanceDecision(
+            instance.Id,
+            instance.RuntimeOrchestrationArtifactId.ToString(),
+            "{}"));
+
+        Assert.Equal(OrchestrationInstanceStatus.Failed, instance.Status);
+        Assert.Contains(
+            "compensation-plan repository",
+            instance.ErrorSummary,
+            StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(fixture.Transitions, transition =>
+            transition.TransitionType == "CompensationPlanFailed");
+        Assert.Empty(fixture.CreatedCompensations);
+    }
+
+    [Fact]
+    public async Task HandleAsyncCompletesInstanceWhenDurableExplicitPlanAlreadyCompleted()
+    {
+        var fixture = new CompensationFixture();
+        var instance = CreateInstance();
+        var plan = ExplicitPlan(
+            [ExplicitCompensationStage("rollback", ExplicitCompensationTask("undo"))],
+            []);
+        fixture.SetPlanExecution(instance, plan, "Completed");
+        fixture.Arrange(instance, [], [], CreateResolvedArtifactWithPlan(
+            instance.RuntimeOrchestrationArtifactId,
+            plan,
+            Stage("forward", MessagingTask("work"))));
+
+        await fixture.Handler.HandleAsync(new CompensateInstanceDecision(
+            instance.Id,
+            instance.RuntimeOrchestrationArtifactId.ToString(),
+            "{}"));
+
+        Assert.Equal(OrchestrationInstanceStatus.Compensated, instance.Status);
+        Assert.Contains(fixture.Transitions, transition =>
+            transition.TransitionType == "InstanceCompensated" &&
+            transition.Message.Contains("already completed", StringComparison.OrdinalIgnoreCase));
+        Assert.Empty(fixture.CreatedCompensations);
+    }
+
+    [Fact]
+    public async Task HandleAsyncFailsExplicitPlanWhenStageConditionCannotBeEvaluated()
+    {
+        var fixture = new CompensationFixture();
+        fixture.ConditionEvaluator
+            .EvaluateAsync(Arg.Any<OrchestrationConditionEvaluationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(OrchestrationConditionEvaluationResult.Failure(
+                "ConditionFailed",
+                "The compensation stage condition failed.")));
+        var instance = CreateInstance();
+        var plan = ExplicitPlan(
+            [ExplicitCompensationStage("rollback", ExplicitCompensationTask("undo"))],
+            []);
+        fixture.Arrange(instance, [], [], CreateResolvedArtifactWithPlan(
+            instance.RuntimeOrchestrationArtifactId,
+            plan,
+            Stage("forward", MessagingTask("work"))));
+
+        await fixture.Handler.HandleAsync(new CompensateInstanceDecision(
+            instance.Id,
+            instance.RuntimeOrchestrationArtifactId.ToString(),
+            "{}"));
+
+        Assert.Equal(OrchestrationInstanceStatus.Failed, instance.Status);
+        Assert.Equal("Failed", fixture.PlanExecution?.Status);
+        Assert.Contains(fixture.Transitions, transition =>
+            transition.TransitionType == "CompensationPlanFailed" &&
+            transition.Message.Contains("ConditionFailed", StringComparison.Ordinal));
+        Assert.Empty(fixture.CreatedCompensations);
+    }
+
+    [Fact]
+    public async Task HandleAsyncSkipsStageWhenItsConditionIsFalseAndContinuesTheGraph()
+    {
+        var fixture = new CompensationFixture();
+        fixture.ConditionEvaluator
+            .EvaluateAsync(Arg.Any<OrchestrationConditionEvaluationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(OrchestrationConditionEvaluationResult.Success(false)));
+        var instance = CreateInstance();
+        var plan = ExplicitPlan(
+            [ExplicitCompensationStage("rollback", ExplicitCompensationTask("undo"))],
+            []);
+        fixture.Arrange(instance, [], [], CreateResolvedArtifactWithPlan(
+            instance.RuntimeOrchestrationArtifactId,
+            plan,
+            Stage("forward", MessagingTask("work"))));
+
+        await fixture.Handler.HandleAsync(new CompensateInstanceDecision(
+            instance.Id,
+            instance.RuntimeOrchestrationArtifactId.ToString(),
+            "{}"));
+
+        Assert.Equal(OrchestrationInstanceStatus.Compensated, instance.Status);
+        Assert.Equal("Completed", fixture.PlanExecution?.Status);
+        Assert.Empty(fixture.CreatedCompensations);
+    }
+
+    [Fact]
+    public async Task HandleAsyncFailsExplicitPlanWhenParallelGroupIsMissing()
+    {
+        var fixture = new CompensationFixture();
+        var instance = CreateInstance();
+        var missingGroupId = Id.New();
+        var task = ExplicitCompensationTask("undo", parallelGroupId: missingGroupId);
+        var plan = ExplicitPlan([ExplicitCompensationStage("rollback", task)], []);
+        fixture.Arrange(instance, [], [], CreateResolvedArtifactWithPlan(
+            instance.RuntimeOrchestrationArtifactId,
+            plan,
+            Stage("forward", MessagingTask("work"))));
+
+        await fixture.Handler.HandleAsync(new CompensateInstanceDecision(
+            instance.Id,
+            instance.RuntimeOrchestrationArtifactId.ToString(),
+            "{}"));
+
+        Assert.Equal(OrchestrationInstanceStatus.Failed, instance.Status);
+        Assert.Equal("Failed", fixture.PlanExecution?.Status);
+        Assert.Contains(fixture.Transitions, transition =>
+            transition.TransitionType == "CompensationPlanFailed" &&
+            transition.Message.Contains("CompensationParallelGroupMissing", StringComparison.Ordinal));
+        Assert.Empty(fixture.CreatedCompensations);
+    }
+
+    [Fact]
+    public async Task HandleAsyncFailsExplicitPlanWhenParallelDispatchFailsTerminally()
+    {
+        var fixture = new CompensationFixture();
+        fixture.AdapterRegistry.Adapter = new RecordingTaskRuntimeAdapter();
+        fixture.Dispatcher
+            .DispatchAsync(Arg.Any<RemoteCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new InvalidOperationException("Broker unavailable.")));
+        var instance = CreateInstance();
+        var groupId = Id.New();
+        var stage = ExplicitCompensationStage(
+            "rollback",
+            ExplicitCompensationTask("undo-one", 1, groupId),
+            ExplicitCompensationTask("undo-two", 2, groupId)) with
+        {
+            ParallelGroups = [new ParallelGroupArtifact(groupId, ParallelJoinPolicy.WaitAll, 2)]
+        };
+        fixture.Arrange(instance, [], [], CreateResolvedArtifactWithPlan(
+            instance.RuntimeOrchestrationArtifactId,
+            ExplicitPlan([stage], []),
+            Stage("forward", MessagingTask("work"))));
+
+        await fixture.Handler.HandleAsync(new CompensateInstanceDecision(
+            instance.Id,
+            instance.RuntimeOrchestrationArtifactId.ToString(),
+            "{}"));
+
+        Assert.Equal(OrchestrationInstanceStatus.Failed, instance.Status);
+        Assert.Equal("Failed", fixture.PlanExecution?.Status);
+        Assert.Equal(2, fixture.CreatedCompensations.Count);
+        Assert.All(fixture.UpdatedCompensations, compensation =>
+            Assert.Equal("Failed", compensation.Status));
+        Assert.DoesNotContain(fixture.Transitions, transition =>
+            transition.TransitionType == "CompensationPlanCompleted");
+    }
+
+    [Fact]
+    public async Task HandleAsyncNavigatesFromTaskBranchWithoutExecutingSkippedStage()
+    {
+        var fixture = new CompensationFixture();
+        fixture.AdapterRegistry.Adapter = new RecordingTaskRuntimeAdapter();
+        var instance = CreateInstance();
+        var firstTask = ExplicitCompensationTask("undo-first");
+        var skippedTask = ExplicitCompensationTask("undo-skipped");
+        var targetTask = ExplicitCompensationTask("undo-target");
+        var targetStage = ExplicitCompensationStage("target", targetTask) with { Order = 3 };
+        var firstStage = ExplicitCompensationStage("first", firstTask) with
+        {
+            Order = 1,
+            BranchRules =
+            [
+                new BranchRuleArtifact(
+                    Id.New(),
+                    ElementType.Task,
+                    firstTask.Id,
+                    null!,
+                    ElementType.Stage,
+                    targetStage.Id)
+            ]
+        };
+        var skippedStage = ExplicitCompensationStage("skipped", skippedTask) with { Order = 2 };
+        fixture.Arrange(instance, [], [], CreateResolvedArtifactWithPlan(
+            instance.RuntimeOrchestrationArtifactId,
+            ExplicitPlan([firstStage, skippedStage, targetStage], []),
+            Stage("forward", MessagingTask("work"))));
+
+        await fixture.Handler.HandleAsync(new CompensateInstanceDecision(
+            instance.Id,
+            instance.RuntimeOrchestrationArtifactId.ToString(),
+            "{}"));
+
+        Assert.Equal(OrchestrationInstanceStatus.Compensated, instance.Status);
+        Assert.Equal(
+            [firstTask.Id, targetTask.Id],
+            fixture.CreatedCompensations.Select(execution => execution.CompensationTaskDefinitionId).ToArray());
+    }
+
+    [Fact]
+    public async Task HandleAsyncFailsExplicitPlanWhenBranchTargetsUnsupportedElement()
+    {
+        var fixture = new CompensationFixture();
+        fixture.AdapterRegistry.Adapter = new RecordingTaskRuntimeAdapter();
+        var instance = CreateInstance();
+        var task = ExplicitCompensationTask("undo");
+        var stage = ExplicitCompensationStage("rollback", task) with
+        {
+            BranchRules =
+            [
+                new BranchRuleArtifact(
+                    Id.New(),
+                    ElementType.Task,
+                    task.Id,
+                    null!,
+                    ElementType.Task,
+                    task.Id)
+            ]
+        };
+        fixture.Arrange(instance, [], [], CreateResolvedArtifactWithPlan(
+            instance.RuntimeOrchestrationArtifactId,
+            ExplicitPlan([stage], []),
+            Stage("forward", MessagingTask("work"))));
+
+        await fixture.Handler.HandleAsync(new CompensateInstanceDecision(
+            instance.Id,
+            instance.RuntimeOrchestrationArtifactId.ToString(),
+            "{}"));
+
+        Assert.Equal(OrchestrationInstanceStatus.Failed, instance.Status);
+        Assert.Equal("Failed", fixture.PlanExecution?.Status);
+        Assert.Contains(fixture.Transitions, transition =>
+            transition.TransitionType == "CompensationPlanFailed" &&
+            transition.Message.Contains("CompensationBranchTargetTypeNotSupported", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task HandleAsyncUsesSingleEnabledTriggerWhenMetadataHasNoTriggerIdentity()
+    {
+        var fixture = new CompensationFixture();
+        fixture.AdapterRegistry.Adapter = new RecordingTaskRuntimeAdapter();
+        var instance = CreateInstance();
+        var trigger = Trigger("orders.cancelled");
+        var task = ExplicitCompensationTask("undo-trigger");
+        var plan = ExplicitPlan(
+            [ExplicitCompensationStage("rollback", task)],
+            [new CompensationRelationArtifact(
+                Id.New(),
+                ForwardElementType.Trigger,
+                trigger.Id,
+                task.Id)]);
+        var resolved = CreateResolvedArtifactWithPlan(
+            instance.RuntimeOrchestrationArtifactId,
+            plan,
+            Stage("forward", MessagingTask("work")));
+        fixture.Arrange(instance, [], [], new ResolvedOrchestrationArtifact
+        {
+            RuntimeArtifact = resolved.RuntimeArtifact,
+            Artifact = resolved.Artifact with { TriggerBindings = [trigger] }
+        });
+
+        await fixture.Handler.HandleAsync(new CompensateInstanceDecision(
+            instance.Id,
+            instance.RuntimeOrchestrationArtifactId.ToString(),
+            "{}"));
+
+        Assert.Equal(OrchestrationInstanceStatus.Compensated, instance.Status);
+        Assert.Equal(task.Id, Assert.Single(fixture.CreatedCompensations).CompensationTaskDefinitionId);
+    }
+
+    [Fact]
     public void PrivateCompensationHelpersHandleFallbacksAndNullDiagnostics()
     {
         var instance = CreateInstance();
@@ -335,6 +813,29 @@ public sealed class CompensateInstanceDecisionHandlerTests
         Assert.True(metadata.ContainsKey("Transformation.nullable"));
         Assert.Null(metadata["Transformation.nullable"]);
         Assert.Equal("$.customer", metadata["Transformation.path"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("Completed", OnErrorPolicy.Stop, true)]
+    [InlineData("Skipped", OnErrorPolicy.Stop, true)]
+    [InlineData("Failed", OnErrorPolicy.Continue, true)]
+    [InlineData("Failed", OnErrorPolicy.Stop, false)]
+    [InlineData("Pending", OnErrorPolicy.Stop, false)]
+    public void ExistingCompensationResolutionHonorsTerminalStatusAndErrorPolicy(
+        string status,
+        OnErrorPolicy onErrorPolicy,
+        bool expected)
+    {
+        var execution = new CompensationExecution
+        {
+            CompensationTaskKey = "undo",
+            Status = status
+        };
+        var artifact = Compensation("commands.undo", onErrorPolicy: onErrorPolicy);
+
+        var result = InvokePrivateStatic<bool>("ResolveExistingCompensation", execution, artifact);
+
+        Assert.Equal(expected, result);
     }
 
     private static OrchestrationInstance CreateInstance()
@@ -415,6 +916,69 @@ public sealed class CompensateInstanceDecisionHandlerTests
         };
     }
 
+    private static ResolvedOrchestrationArtifact CreateResolvedArtifactWithPlan(
+        Id artifactId,
+        CompensationPlanArtifact plan,
+        params StageArtifact[] stages)
+    {
+        var resolved = CreateResolvedArtifact(artifactId, stages);
+        return new ResolvedOrchestrationArtifact
+        {
+            RuntimeArtifact = resolved.RuntimeArtifact,
+            Artifact = resolved.Artifact with { CompensationPlan = plan }
+        };
+    }
+
+    private static CompensationPlanArtifact ExplicitPlan(
+        IReadOnlyList<CompensationStageArtifact> stages,
+        IReadOnlyList<CompensationRelationArtifact> relations)
+        => new(Id.New(), stages, relations);
+
+    private static CompensationStageArtifact ExplicitCompensationStage(
+        string key,
+        params CompensationTaskArtifact[] tasks)
+        => new(
+            Id.New(),
+            key,
+            key,
+            1,
+            true,
+            null!,
+            tasks,
+            Array.Empty<ParallelGroupArtifact>(),
+            Array.Empty<BranchRuleArtifact>());
+
+    private static CompensationTaskArtifact ExplicitCompensationTask(
+        string key,
+        int order = 1,
+        Id? parallelGroupId = null)
+        => new(
+            Id.New(),
+            key,
+            key,
+            order,
+            string.Empty,
+            TaskKind.Messaging,
+            parallelGroupId.HasValue ? TaskExecutionMode.Parallel : TaskExecutionMode.Sequential,
+            parallelGroupId,
+            null!,
+            null!,
+            MessagingConfiguration($"commands.{key}"),
+            null!,
+            null!,
+            OnErrorPolicy.Stop,
+            TaskDispatchType.FireAndForget,
+            true);
+
+    private static TriggerBindingArtifact Trigger(string topic)
+        => new(
+            Id.New(),
+            TriggerType.Event,
+            new EventTriggerChannelArtifact(null!, topic, new SemanticVersion(1, 0, 0)),
+            true,
+            topic,
+            null!);
+
     private static StageArtifact Stage(string key, params TaskArtifact[] tasks)
         => new(
             Id.New(),
@@ -475,12 +1039,21 @@ public sealed class CompensateInstanceDecisionHandlerTests
 
     private sealed class CompensationFixture
     {
-        public CompensationFixture()
+        public CompensationFixture(bool configurePlanRepository = true)
         {
             InstanceRepository.Update(Arg.Any<OrchestrationInstance>(), Arg.Any<CancellationToken>())
                 .Returns(Task.CompletedTask);
             CompensationRepository
                 .Create(Arg.Do<CompensationExecution>(execution => CreatedCompensations.Add(execution)), Arg.Any<CancellationToken>())
+                .Returns(Task.CompletedTask);
+            CompensationPlanRepository
+                .TryGetByInstanceId(Arg.Any<Id>(), Arg.Any<CancellationToken>())
+                .Returns(_ => Task.FromResult(PlanExecution));
+            CompensationPlanRepository
+                .Create(Arg.Do<CompensationPlanExecution>(execution => PlanExecution = execution), Arg.Any<CancellationToken>())
+                .Returns(Task.CompletedTask);
+            CompensationPlanRepository
+                .Update(Arg.Do<CompensationPlanExecution>(execution => PlanExecution = execution), Arg.Any<CancellationToken>())
                 .Returns(Task.CompletedTask);
             CompensationRepository
                 .Update(Arg.Do<CompensationExecution>(execution => UpdatedCompensations.Add(execution)), Arg.Any<CancellationToken>())
@@ -523,7 +1096,8 @@ public sealed class CompensateInstanceDecisionHandlerTests
                 ConditionEvaluator,
                 PayloadContextFactory,
                 TransformationExecutor,
-                dispatchCancellationCoordinator: DispatchCancellationCoordinator);
+                dispatchCancellationCoordinator: DispatchCancellationCoordinator,
+                compensationPlanRepository: configurePlanRepository ? CompensationPlanRepository : null);
         }
 
         public IRuntimeArtifactResolver ArtifactResolver { get; } =
@@ -540,6 +1114,11 @@ public sealed class CompensateInstanceDecisionHandlerTests
 
         public ICompensationExecutionRepository CompensationRepository { get; } =
             Substitute.For<ICompensationExecutionRepository>();
+
+        public ICompensationPlanExecutionRepository CompensationPlanRepository { get; } =
+            Substitute.For<ICompensationPlanExecutionRepository>();
+
+        public CompensationPlanExecution? PlanExecution { get; private set; }
 
         public IExecutionTransitionRepository TransitionRepository { get; } =
             Substitute.For<IExecutionTransitionRepository>();
@@ -570,6 +1149,23 @@ public sealed class CompensateInstanceDecisionHandlerTests
         public List<ExecutionTransition> Transitions { get; } = [];
 
         public List<RemoteCommand> RemoteCommands { get; } = [];
+
+        public void SetPlanExecution(
+            OrchestrationInstance instance,
+            CompensationPlanArtifact plan,
+            string status)
+        {
+            PlanExecution = new CompensationPlanExecution
+            {
+                Id = Id.New(),
+                OrchestrationInstanceId = instance.Id,
+                RuntimeArtifactId = instance.RuntimeOrchestrationArtifactId,
+                CompensationPlanId = plan.Id,
+                Status = status,
+                StartedOnUtc = DateTime.UtcNow.AddMinutes(-1),
+                LastUpdatedOnUtc = DateTime.UtcNow
+            };
+        }
 
         public void Arrange(
             OrchestrationInstance instance,

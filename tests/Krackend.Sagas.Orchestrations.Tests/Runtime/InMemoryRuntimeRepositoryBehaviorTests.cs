@@ -7,6 +7,7 @@ using Krackend.Sagas.Orchestrations.Abstractions.Runtime.Storage;
 using Krackend.Sagas.Orchestrations.Runtime.DependencyInjection;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Coordination;
 using Krackend.Sagas.Orchestrations.Runtime.Ingress;
+using Krackend.Sagas.Orchestrations.Runtime.Storage.InMemory;
 using Microsoft.Extensions.DependencyInjection;
 using System.Reflection;
 
@@ -165,6 +166,36 @@ public sealed class InMemoryRuntimeRepositoryBehaviorTests
         await unitOfWork.SaveChanges();
         await using var transaction = await unitOfWork.BeginTransactionAsync();
         await transaction.CommitAsync();
+    }
+
+    [Fact]
+    public async Task CompensationPlanRepositoryCreatesUpdatesAndFindsThePlanByInstance()
+    {
+        using var provider = CreateProvider();
+        using var scope = provider.CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<ICompensationPlanExecutionRepository>();
+        var instanceId = Id.New();
+        var execution = new CompensationPlanExecution
+        {
+            Id = Id.New(),
+            OrchestrationInstanceId = instanceId,
+            RuntimeArtifactId = Id.New(),
+            CompensationPlanId = Id.New(),
+            Status = "Running",
+            StartedOnUtc = DateTime.UtcNow,
+            LastUpdatedOnUtc = DateTime.UtcNow,
+        };
+
+        await repository.Create(execution);
+        Assert.Same(execution, await repository.TryGetByInstanceId(instanceId));
+
+        execution.Status = "Completed";
+        execution.CompletedOnUtc = DateTime.UtcNow;
+        await repository.Update(execution);
+
+        Assert.Equal("Completed", (await repository.TryGetByInstanceId(instanceId))!.Status);
+        Assert.Null(await repository.TryGetByInstanceId(Id.New()));
+        Assert.Throws<ArgumentNullException>(() => new InMemoryCompensationPlanExecutionRepository(null!));
     }
 
     [Fact]

@@ -31,6 +31,10 @@ public sealed class ArtifactRoadmapBuilder
     public OrchestrationRoadmap Build(OrchestrationArtifact artifact)
     {
         ArgumentNullException.ThrowIfNull(artifact);
+        if (artifact.TriggerBindings is null || artifact.StageDefinitions is null)
+        {
+            throw new InvalidOperationException("The artifact payload is not an orchestration artifact.");
+        }
         var nodeCount = artifact.TriggerBindings.Count + artifact.StageDefinitions.Count +
             artifact.StageDefinitions.Sum(stage => stage.TaskDefinitions.Count + stage.BranchRules.Count +
                 (stage.ParallelGroups.Count * 2) +

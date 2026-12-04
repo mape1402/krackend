@@ -11,6 +11,7 @@ public static class ServiceCollectionExtensions
     {
         services.AddRazorPages().AddApplicationPart(typeof(ServiceCollectionExtensions).Assembly);
         services.TryAddSingleton<ArtifactRoadmapBuilder>();
+        services.TryAddSingleton<ArtifactRoadmapSetBuilder>();
         return services;
     }
 }

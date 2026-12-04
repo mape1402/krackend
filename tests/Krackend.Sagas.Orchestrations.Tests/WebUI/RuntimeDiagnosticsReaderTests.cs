@@ -148,6 +148,20 @@ public sealed class RuntimeDiagnosticsReaderTests
     }
 
     [Fact]
+    public async Task GetDetailSupportsStandaloneCompensationWithoutForwardTaskSource()
+    {
+        var store = RuntimeDiagnosticsStore.Create();
+        store.Compensation.SourceTaskExecutionId = null;
+
+        var detail = await CreateReader(store).GetDetail(store.Instance.Id.ToString());
+
+        var compensation = Assert.Single(detail.Compensations);
+        Assert.Empty(compensation.SourceTaskExecutionId);
+        Assert.Null(compensation.SourceTaskKey);
+        Assert.Equal("release-stock", compensation.CompensationTaskKey);
+    }
+
+    [Fact]
     public async Task DetailSectionLoadsOnlyItsRelevantHistory()
     {
         var store = RuntimeDiagnosticsStore.Create();

@@ -1,17 +1,101 @@
 using Krackend.Sagas.Orchestrations.Abstractions.Distribution;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
+using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Distribution;
 using Krackend.Sagas.Orchestrations.ControlPlane.Distribution.Enums;
+using Krackend.Sagas.Orchestrations.WebUI.Roadmaps;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using NSubstitute;
+using ArtifactDetailsModel = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Distribution.Areas.OrchestratorDistribution.Pages.Artifacts.DetailsModel;
 using ReleasesIndexModel = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Distribution.Areas.OrchestratorDistribution.Pages.Releases.IndexModel;
 
 namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneReleasesPageModelTests
 {
+    [Fact]
+    public async Task ArtifactDetailsLoadsBothRoadmapViewsInsideOnePageModel()
+    {
+        var artifacts = Substitute.For<IArtifactApplicationService>();
+        var artifactId = Ulid.NewUlid().ToString();
+        var payload = System.Text.Json.JsonSerializer.Serialize(
+            new OrchestrationArtifact(
+                Id.New(),
+                Id.New(),
+                "sales.order",
+                "Sales order",
+                "sales",
+                new SemanticVersion(1, 0, 0),
+                new Checksum("checksum"),
+                Array.Empty<TriggerBindingArtifact>(),
+                Array.Empty<VariableDefinitionArtifact>(),
+                Array.Empty<StageArtifact>()),
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        artifacts.GetById(artifactId, Arg.Any<CancellationToken>()).Returns(new ArtifactModel
+        {
+            Id = artifactId,
+            OrchestrationDefinitionId = "sales.order",
+            VersionNumber = "1.0.0",
+            Payload = payload
+        });
+        var page = new ArtifactDetailsModel(
+            artifacts,
+            new ArtifactRoadmapSetBuilder(new ArtifactRoadmapBuilder()));
+
+        var result = await page.OnGetAsync(artifactId);
+
+        Assert.IsType<PageResult>(result);
+        Assert.NotNull(page.Roadmaps);
+        Assert.NotNull(page.Roadmaps.Forward);
+        Assert.NotNull(page.Roadmaps.Compensation);
+        Assert.Same(page.Roadmaps.Forward, page.Roadmap);
+        Assert.Contains("sales.order", page.PrettyPayload, StringComparison.Ordinal);
+        Assert.Empty(page.PreviewMessage);
+    }
+
+    [Fact]
+    public async Task ArtifactDetailsKeepsInvalidPayloadAvailableWhileReportingUnavailablePreview()
+    {
+        var artifacts = Substitute.For<IArtifactApplicationService>();
+        var artifactId = Ulid.NewUlid().ToString();
+        artifacts.GetById(artifactId, Arg.Any<CancellationToken>()).Returns(new ArtifactModel
+        {
+            Id = artifactId,
+            Payload = "not-json"
+        });
+        var page = new ArtifactDetailsModel(artifacts, new ArtifactRoadmapBuilder());
+
+        var result = await page.OnGetAsync(artifactId);
+
+        Assert.IsType<PageResult>(result);
+        Assert.Equal("not-json", page.PrettyPayload);
+        Assert.Contains("does not contain", page.PreviewMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(page.Roadmap);
+    }
+
+    [Fact]
+    public async Task ArtifactDetailsReturnsNotFoundForInvalidOrMissingIdentity()
+    {
+        var artifacts = Substitute.For<IArtifactApplicationService>();
+        var page = new ArtifactDetailsModel(artifacts, new ArtifactRoadmapBuilder());
+
+        Assert.IsType<NotFoundResult>(await page.OnGetAsync("not-an-id"));
+        Assert.IsType<NotFoundResult>(await page.OnGetAsync(Ulid.NewUlid().ToString()));
+    }
+
+    [Fact]
+    public void ArtifactDetailsRejectsMissingDependencies()
+    {
+        var artifacts = Substitute.For<IArtifactApplicationService>();
+        var roadmaps = new ArtifactRoadmapSetBuilder(new ArtifactRoadmapBuilder());
+
+        Assert.Throws<ArgumentNullException>(() => new ArtifactDetailsModel(null!, roadmaps));
+        Assert.Throws<ArgumentNullException>(() => new ArtifactDetailsModel(artifacts, (ArtifactRoadmapSetBuilder)null!));
+    }
+
     [Fact]
     public async Task SelectedArtifactStartsReleaseInItsOwnOrchestration()
     {
