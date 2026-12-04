@@ -11,6 +11,7 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TimeoutBehaviorPoli
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TriggerChannels;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TransformationConfigurations;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ValidationConfigurations;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Infrastructure;
@@ -56,6 +57,7 @@ public sealed class DetailsModel : PageModel
     private readonly ITriggerBindingApplicationService _triggerBindingService;
     private readonly ISchemaContractCatalog _schemaContractCatalog;
     private readonly string _defaultSchemaRegistryProviderKey;
+    private readonly ICompensationPlanRepository _compensationPlanRepository;
 
     public DetailsModel(
         IOrchestrationApplicationService orchestrationService,
@@ -65,7 +67,8 @@ public sealed class DetailsModel : PageModel
         ITaskApplicationService taskService,
         ITriggerBindingApplicationService triggerBindingService,
         ISchemaContractCatalog schemaContractCatalog,
-        IOptions<OrchestratorDesignWebUIOptions> uiOptions)
+        IOptions<OrchestratorDesignWebUIOptions> uiOptions,
+        ICompensationPlanRepository compensationPlanRepository = null)
     {
         _orchestrationService = orchestrationService ?? throw new ArgumentNullException(nameof(orchestrationService));
         _versionService = versionService ?? throw new ArgumentNullException(nameof(versionService));
@@ -75,6 +78,7 @@ public sealed class DetailsModel : PageModel
         _triggerBindingService = triggerBindingService ?? throw new ArgumentNullException(nameof(triggerBindingService));
         _schemaContractCatalog = schemaContractCatalog ?? throw new ArgumentNullException(nameof(schemaContractCatalog));
         _defaultSchemaRegistryProviderKey = NormalizeProviderKey(uiOptions?.Value?.DefaultSchemaRegistryProviderKey);
+        _compensationPlanRepository = compensationPlanRepository;
     }
 
     [BindProperty(SupportsGet = true)]
@@ -82,6 +86,9 @@ public sealed class DetailsModel : PageModel
 
     [BindProperty(SupportsGet = true)]
     public string VersionId { get; set; } = string.Empty;
+
+    [BindProperty(SupportsGet = true)]
+    public string DesignView { get; set; } = "forward";
 
     public OrchestrationDefinitionModel Orchestration { get; private set; }
 
@@ -121,6 +128,10 @@ public sealed class DetailsModel : PageModel
 
     public IReadOnlyDictionary<string, int> StageTaskCounts { get; private set; } = new Dictionary<string, int>(StringComparer.Ordinal);
 
+    public IReadOnlyCollection<TaskDefinitionModel> ForwardTasks { get; private set; } = Array.Empty<TaskDefinitionModel>();
+
+    public CompensationPlanDefinition CompensationPlan { get; private set; }
+
     [BindProperty]
     public CreateStageInput NewStage { get; set; } = new();
 
@@ -138,6 +149,9 @@ public sealed class DetailsModel : PageModel
 
     public IEnumerable<SelectListItem> CompensationOnErrorPolicies =>
         new[] { OnErrorPolicy.Stop, OnErrorPolicy.Continue }.Select(x => new SelectListItem(x.ToString(), x.ToString()));
+
+    public static string ConditionExpression(ExecutionCondition condition)
+        => (condition?.Configuration as DslConditionConfiguration)?.Expression.ToString() ?? string.Empty;
 
     public IEnumerable<SelectListItem> RetryStrategyTypes => new[] { RetryStrategyType.Fixed }.Select(x => new SelectListItem(x.ToString(), x.ToString()));
 
@@ -488,6 +502,399 @@ public sealed class DetailsModel : PageModel
         return new JsonResult(new { success = true });
     }
 
+    public async Task<IActionResult> OnPostCreateCompensationStageAsync(
+        string orchestrationId,
+        string versionId,
+        string key,
+        string name,
+        string description,
+        CancellationToken cancellationToken = default)
+    {
+        var plan = await GetEditableCompensationPlanAsync(orchestrationId, versionId, cancellationToken);
+        var normalizedKey = (key ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(normalizedKey) ||
+            plan.StageDefinitions.Any(stage => string.Equals(stage.Key, normalizedKey, StringComparison.OrdinalIgnoreCase)))
+        {
+            return BadRequest("Capture a unique compensation stage key.");
+        }
+
+        plan.StageDefinitions.Add(new CompensationStageDefinition
+        {
+            Id = Id.New(),
+            CompensationPlanId = plan.Id,
+            Key = normalizedKey,
+            Name = string.IsNullOrWhiteSpace(name) ? normalizedKey : name.Trim(),
+            Description = (description ?? string.Empty).Trim(),
+            Order = plan.StageDefinitions.Count,
+            IsEnabled = true
+        });
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return CompensationRedirect(orchestrationId, versionId);
+    }
+
+    public async Task<IActionResult> OnPostUpdateCompensationStageAsync(
+        string orchestrationId,
+        string versionId,
+        string stageId,
+        string key,
+        string name,
+        string description,
+        int order,
+        bool isEnabled,
+        bool hasExecutionCondition,
+        string conditionExpression,
+        CancellationToken cancellationToken = default)
+    {
+        var plan = await GetEditableCompensationPlanAsync(orchestrationId, versionId, cancellationToken);
+        var id = ParseId(stageId);
+        var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == id)
+            ?? throw new KeyNotFoundException("The compensation stage was not found.");
+        var normalizedKey = (key ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(normalizedKey) || plan.StageDefinitions.Any(candidate =>
+                candidate.Id != id && string.Equals(candidate.Key, normalizedKey, StringComparison.OrdinalIgnoreCase)))
+        {
+            return BadRequest("Capture a unique compensation stage key.");
+        }
+
+        stage.Key = normalizedKey;
+        stage.Name = string.IsNullOrWhiteSpace(name) ? normalizedKey : name.Trim();
+        stage.Description = (description ?? string.Empty).Trim();
+        stage.Order = Math.Max(0, order);
+        stage.IsEnabled = isEnabled;
+        stage.HasExecutionCondition = hasExecutionCondition;
+        stage.ExecutionCondition = hasExecutionCondition ? BuildExecutionCondition(conditionExpression) : null;
+        NormalizeCompensationStageOrder(plan);
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return CompensationRedirect(orchestrationId, versionId);
+    }
+
+    public async Task<IActionResult> OnPostDeleteCompensationStageAsync(
+        string orchestrationId,
+        string versionId,
+        string stageId,
+        CancellationToken cancellationToken = default)
+    {
+        var plan = await GetEditableCompensationPlanAsync(orchestrationId, versionId, cancellationToken);
+        var id = ParseId(stageId);
+        var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == id)
+            ?? throw new KeyNotFoundException("The compensation stage was not found.");
+        var taskIds = stage.TaskDefinitions.Select(task => task.Id).ToHashSet();
+        plan.Relations.RemoveAll(relation => taskIds.Contains(relation.CompensationTaskId));
+        foreach (var candidate in plan.StageDefinitions)
+        {
+            candidate.BranchRules.RemoveAll(rule =>
+                rule.NavigateToType == ElementType.Stage && rule.NavigateToId == stage.Id);
+        }
+        plan.StageDefinitions.Remove(stage);
+        NormalizeCompensationStageOrder(plan);
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return CompensationRedirect(orchestrationId, versionId);
+    }
+
+    public async Task<IActionResult> OnPostCreateCompensationTaskAsync(
+        string orchestrationId,
+        string versionId,
+        string stageId,
+        string key,
+        string name,
+        string topic,
+        string messagingVersion,
+        string executionMode,
+        string parallelGroupId,
+        string onErrorPolicy,
+        bool isEnabled,
+        bool hasExecutionCondition,
+        string conditionExpression,
+        CancellationToken cancellationToken = default)
+    {
+        var plan = await GetEditableCompensationPlanAsync(orchestrationId, versionId, cancellationToken);
+        var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == ParseId(stageId))
+            ?? throw new KeyNotFoundException("The compensation stage was not found.");
+        var normalizedKey = (key ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(normalizedKey) || string.IsNullOrWhiteSpace(topic) ||
+            stage.TaskDefinitions.Any(task => string.Equals(task.Key, normalizedKey, StringComparison.OrdinalIgnoreCase)))
+        {
+            return BadRequest("Capture a unique task key and a messaging destination.");
+        }
+
+        var selectedGroupId = ParseOptionalId(parallelGroupId);
+        if (selectedGroupId.HasValue && stage.ParallelGroups.All(group => group.Id != selectedGroupId.Value))
+        {
+            return BadRequest("Select a parallel group that belongs to this compensation stage.");
+        }
+
+        stage.TaskDefinitions.Add(new CompensationTaskDefinition
+        {
+            Id = Id.New(),
+            CompensationStageDefinitionId = stage.Id,
+            Key = normalizedKey,
+            Name = string.IsNullOrWhiteSpace(name) ? normalizedKey : name.Trim(),
+            Order = stage.TaskDefinitions.Count,
+            Kind = TaskKind.Messaging,
+            ExecutionMode = selectedGroupId.HasValue ? TaskExecutionMode.Parallel : TaskExecutionMode.Sequential,
+            ParallelGroupId = selectedGroupId,
+            HasExecutionCondition = hasExecutionCondition,
+            ExecutionCondition = hasExecutionCondition ? BuildExecutionCondition(conditionExpression) : null,
+            Configuration = new MessagingTaskConfiguration
+            {
+                Topic = topic.Trim(),
+                Version = ParseSemanticVersion(messagingVersion, new SemanticVersion(1, 0, 0))
+            },
+            OnErrorPolicy = Enum.TryParse<OnErrorPolicy>(onErrorPolicy, true, out var errorPolicy)
+                ? errorPolicy
+                : OnErrorPolicy.Stop,
+            DispatchType = TaskDispatchType.FireAndForget,
+            IsEnabled = isEnabled
+        });
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return CompensationRedirect(orchestrationId, versionId);
+    }
+
+    public async Task<IActionResult> OnPostUpdateCompensationTaskAsync(
+        string orchestrationId,
+        string versionId,
+        string taskId,
+        string key,
+        string name,
+        string topic,
+        string messagingVersion,
+        int order,
+        string executionMode,
+        string parallelGroupId,
+        string onErrorPolicy,
+        bool isEnabled,
+        bool hasExecutionCondition,
+        string conditionExpression,
+        CancellationToken cancellationToken = default)
+    {
+        var plan = await GetEditableCompensationPlanAsync(orchestrationId, versionId, cancellationToken);
+        var id = ParseId(taskId);
+        var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.TaskDefinitions.Any(task => task.Id == id))
+            ?? throw new KeyNotFoundException("The compensation task was not found.");
+        var task = stage.TaskDefinitions.Single(candidate => candidate.Id == id);
+        var normalizedKey = (key ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(normalizedKey) || string.IsNullOrWhiteSpace(topic) || stage.TaskDefinitions.Any(candidate =>
+                candidate.Id != id && string.Equals(candidate.Key, normalizedKey, StringComparison.OrdinalIgnoreCase)))
+        {
+            return BadRequest("Capture a unique task key and a messaging destination.");
+        }
+
+        task.Key = normalizedKey;
+        task.Name = string.IsNullOrWhiteSpace(name) ? normalizedKey : name.Trim();
+        task.Order = Math.Max(0, order);
+        var selectedGroupId = ParseOptionalId(parallelGroupId);
+        if (selectedGroupId.HasValue && stage.ParallelGroups.All(group => group.Id != selectedGroupId.Value))
+        {
+            return BadRequest("Select a parallel group that belongs to this compensation stage.");
+        }
+        task.ExecutionMode = selectedGroupId.HasValue ? TaskExecutionMode.Parallel : TaskExecutionMode.Sequential;
+        task.ParallelGroupId = selectedGroupId;
+        task.HasExecutionCondition = hasExecutionCondition;
+        task.ExecutionCondition = hasExecutionCondition ? BuildExecutionCondition(conditionExpression) : null;
+        task.OnErrorPolicy = Enum.TryParse<OnErrorPolicy>(onErrorPolicy, true, out var errorPolicy)
+            ? errorPolicy
+            : OnErrorPolicy.Stop;
+        task.IsEnabled = isEnabled;
+        task.Configuration = new MessagingTaskConfiguration
+        {
+            Topic = topic.Trim(),
+            Version = ParseSemanticVersion(messagingVersion, new SemanticVersion(1, 0, 0))
+        };
+        NormalizeCompensationTaskOrder(stage);
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return CompensationRedirect(orchestrationId, versionId);
+    }
+
+    public async Task<IActionResult> OnPostDeleteCompensationTaskAsync(
+        string orchestrationId,
+        string versionId,
+        string taskId,
+        CancellationToken cancellationToken = default)
+    {
+        var plan = await GetEditableCompensationPlanAsync(orchestrationId, versionId, cancellationToken);
+        var id = ParseId(taskId);
+        var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.TaskDefinitions.Any(task => task.Id == id))
+            ?? throw new KeyNotFoundException("The compensation task was not found.");
+        stage.TaskDefinitions.RemoveAll(task => task.Id == id);
+        stage.BranchRules.RemoveAll(rule => rule.FromType == ElementType.Task && rule.FromId == id);
+        plan.Relations.RemoveAll(relation => relation.CompensationTaskId == id);
+        NormalizeCompensationTaskOrder(stage);
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return CompensationRedirect(orchestrationId, versionId);
+    }
+
+    public async Task<IActionResult> OnPostCreateCompensationParallelGroupAsync(
+        string orchestrationId,
+        string versionId,
+        string stageId,
+        string name,
+        int? maxParallelAgents,
+        CancellationToken cancellationToken = default)
+    {
+        var plan = await GetEditableCompensationPlanAsync(orchestrationId, versionId, cancellationToken);
+        var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == ParseId(stageId))
+            ?? throw new KeyNotFoundException("The compensation stage was not found.");
+        if (maxParallelAgents is <= 0)
+        {
+            return BadRequest("The parallelism ceiling must be greater than zero when specified.");
+        }
+
+        stage.ParallelGroups.Add(new CompensationParallelGroupDefinition
+        {
+            Id = Id.New(),
+            CompensationStageDefinitionId = stage.Id,
+            Name = string.IsNullOrWhiteSpace(name) ? $"Parallel group {stage.ParallelGroups.Count + 1}" : name.Trim(),
+            JoinPolicy = ParallelJoinPolicy.WaitAll,
+            MaxParallelAgents = maxParallelAgents
+        });
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return CompensationRedirect(orchestrationId, versionId);
+    }
+
+    public async Task<IActionResult> OnPostDeleteCompensationParallelGroupAsync(
+        string orchestrationId,
+        string versionId,
+        string groupId,
+        CancellationToken cancellationToken = default)
+    {
+        var plan = await GetEditableCompensationPlanAsync(orchestrationId, versionId, cancellationToken);
+        var id = ParseId(groupId);
+        var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.ParallelGroups.Any(group => group.Id == id))
+            ?? throw new KeyNotFoundException("The compensation parallel group was not found.");
+        foreach (var task in stage.TaskDefinitions.Where(task => task.ParallelGroupId == id))
+        {
+            task.ParallelGroupId = null;
+            task.ExecutionMode = TaskExecutionMode.Sequential;
+        }
+        stage.ParallelGroups.RemoveAll(group => group.Id == id);
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return CompensationRedirect(orchestrationId, versionId);
+    }
+
+    public async Task<IActionResult> OnPostCreateCompensationBranchAsync(
+        string orchestrationId,
+        string versionId,
+        string stageId,
+        string fromType,
+        string fromId,
+        string navigateToStageId,
+        string conditionExpression,
+        CancellationToken cancellationToken = default)
+    {
+        var plan = await GetEditableCompensationPlanAsync(orchestrationId, versionId, cancellationToken);
+        var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == ParseId(stageId))
+            ?? throw new KeyNotFoundException("The compensation stage was not found.");
+        var sourceType = Enum.TryParse<ElementType>(fromType, true, out var parsedType) ? parsedType : ElementType.Stage;
+        if (sourceType is not (ElementType.Stage or ElementType.Task))
+        {
+            return BadRequest("A compensation branch must start at a stage or task.");
+        }
+        var sourceId = ParseId(fromId);
+        if (sourceType == ElementType.Stage && sourceId != stage.Id ||
+            sourceType == ElementType.Task && stage.TaskDefinitions.All(task => task.Id != sourceId))
+        {
+            return BadRequest("The branch source does not belong to this compensation stage.");
+        }
+        var targetId = ParseId(navigateToStageId);
+        var target = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == targetId);
+        if (target is null || target.Order <= stage.Order)
+        {
+            return BadRequest("A compensation branch must target a later stage.");
+        }
+
+        stage.BranchRules.Add(new CompensationBranchRuleDefinition
+        {
+            Id = Id.New(),
+            CompensationStageDefinitionId = stage.Id,
+            FromType = sourceType,
+            FromId = sourceId,
+            Condition = BuildExecutionCondition(conditionExpression),
+            NavigateToType = ElementType.Stage,
+            NavigateToId = target.Id
+        });
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return CompensationRedirect(orchestrationId, versionId);
+    }
+
+    public async Task<IActionResult> OnPostDeleteCompensationBranchAsync(
+        string orchestrationId,
+        string versionId,
+        string branchId,
+        CancellationToken cancellationToken = default)
+    {
+        var plan = await GetEditableCompensationPlanAsync(orchestrationId, versionId, cancellationToken);
+        var id = ParseId(branchId);
+        if (plan.StageDefinitions.Sum(stage => stage.BranchRules.RemoveAll(rule => rule.Id == id)) == 0)
+        {
+            return NotFound();
+        }
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return CompensationRedirect(orchestrationId, versionId);
+    }
+
+    public async Task<IActionResult> OnPostAddCompensationRelationAsync(
+        string orchestrationId,
+        string versionId,
+        string compensationTaskId,
+        string forwardElementType,
+        string forwardElementId,
+        string activationPolicy,
+        CancellationToken cancellationToken = default)
+    {
+        var plan = await GetEditableCompensationPlanAsync(orchestrationId, versionId, cancellationToken);
+        var taskId = ParseId(compensationTaskId);
+        if (!plan.StageDefinitions.SelectMany(stage => stage.TaskDefinitions).Any(task => task.Id == taskId))
+        {
+            return NotFound();
+        }
+
+        var sourceType = Enum.TryParse<ForwardElementType>(forwardElementType, true, out var parsedSourceType)
+            ? parsedSourceType
+            : throw new InvalidOperationException("Select a valid forward element type.");
+        var sourceId = ParseId(forwardElementId);
+        if (!plan.Relations.Any(relation => relation.CompensationTaskId == taskId &&
+                                           relation.ForwardElementType == sourceType &&
+                                           relation.ForwardElementId == sourceId))
+        {
+            plan.Relations.Add(new CompensationRelation
+            {
+                Id = Id.New(),
+                CompensationPlanId = plan.Id,
+                CompensationTaskId = taskId,
+                ForwardElementType = sourceType,
+                ForwardElementId = sourceId,
+                ActivationPolicy = Enum.TryParse<CompensationActivationPolicy>(activationPolicy, true, out var policy)
+                    ? policy
+                    : CompensationActivationPolicy.AnyCompleted
+            });
+            HarmonizeActivationPolicy(plan, taskId);
+            await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        }
+        return CompensationRedirect(orchestrationId, versionId);
+    }
+
+    public async Task<IActionResult> OnPostDeleteCompensationRelationAsync(
+        string orchestrationId,
+        string versionId,
+        string relationId,
+        CancellationToken cancellationToken = default)
+    {
+        var plan = await GetEditableCompensationPlanAsync(orchestrationId, versionId, cancellationToken);
+        plan.Relations.RemoveAll(relation => relation.Id == ParseId(relationId));
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return CompensationRedirect(orchestrationId, versionId);
+    }
+
+    public async Task<IActionResult> OnPostDeleteCompensationPlanAsync(
+        string orchestrationId,
+        string versionId,
+        CancellationToken cancellationToken = default)
+    {
+        await GetEditableCompensationPlanAsync(orchestrationId, versionId, cancellationToken);
+        await _compensationPlanRepository.DeleteByVersionId(ParseId(versionId), cancellationToken);
+        return CompensationRedirect(orchestrationId, versionId);
+    }
+
     public IEnumerable<string> GetAllowedActions(OrchestrationVersionStatus status)
     {
         return status switch
@@ -508,6 +915,68 @@ public sealed class DetailsModel : PageModel
             "RequestArchive" => OrchestrationVersionReviewOperation.Archive,
             _ => throw new InvalidOperationException("The requested lifecycle action is not supported.")
         };
+
+    private async Task<CompensationPlanDefinition> GetEditableCompensationPlanAsync(
+        string orchestrationId,
+        string versionId,
+        CancellationToken cancellationToken)
+    {
+        if (_compensationPlanRepository is null)
+        {
+            throw new InvalidOperationException("Compensation graph storage is not configured.");
+        }
+
+        var version = await _versionService.GetById(
+            new GetOrchestrationVersionByIdQuery(versionId),
+            cancellationToken);
+        if (version is null || !string.Equals(version.OrchestrationDefinitionId, orchestrationId, StringComparison.Ordinal))
+        {
+            throw new KeyNotFoundException("The orchestration version was not found.");
+        }
+        if (version.Status != OrchestrationVersionStatus.Draft)
+        {
+            throw new InvalidOperationException("Only a draft version can change its compensation graph.");
+        }
+
+        return await _compensationPlanRepository.GetByVersionId(ParseId(versionId), cancellationToken)
+            ?? new CompensationPlanDefinition
+            {
+                Id = Id.New(),
+                OrchestrationVersionId = ParseId(versionId)
+            };
+    }
+
+    private IActionResult CompensationRedirect(string orchestrationId, string versionId)
+        => RedirectToPage(
+            "/OrchestrationVersions/Details",
+            pageHandler: null,
+            new { area = "OrchestratorDesign", orchestrationId, versionId, designView = "compensation" },
+            "compensation-designer");
+
+    private static void NormalizeCompensationStageOrder(CompensationPlanDefinition plan)
+    {
+        var ordered = plan.StageDefinitions.OrderBy(stage => stage.Order).ThenBy(stage => stage.Key, StringComparer.OrdinalIgnoreCase).ToArray();
+        for (var index = 0; index < ordered.Length; index++) ordered[index].Order = index;
+        plan.StageDefinitions = ordered.ToList();
+    }
+
+    private static void NormalizeCompensationTaskOrder(CompensationStageDefinition stage)
+    {
+        var ordered = stage.TaskDefinitions.OrderBy(task => task.Order).ThenBy(task => task.Key, StringComparer.OrdinalIgnoreCase).ToArray();
+        for (var index = 0; index < ordered.Length; index++) ordered[index].Order = index;
+        stage.TaskDefinitions = ordered.ToList();
+    }
+
+    private static void HarmonizeActivationPolicy(CompensationPlanDefinition plan, Id taskId)
+    {
+        var relations = plan.Relations.Where(relation => relation.CompensationTaskId == taskId).ToArray();
+        if (relations.Length == 0) return;
+        var policy = relations[^1].ActivationPolicy;
+        foreach (var relation in relations) relation.ActivationPolicy = policy;
+    }
+
+    private static Id? ParseOptionalId(string value)
+        => string.IsNullOrWhiteSpace(value) ? null : ParseId(value);
 
     private async Task LoadDataAsync(CancellationToken cancellationToken)
     {
@@ -530,16 +999,23 @@ public sealed class DetailsModel : PageModel
                 .ToArray();
 
             var stageTaskCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var forwardTasks = new List<TaskDefinitionModel>();
             foreach (var stage in Stages)
             {
-                var tasks = await _taskService.GetAll(new GetTaskDefinitionsQuery(stage.Id), cancellationToken);
-                stageTaskCounts[stage.Id] = tasks.Count();
+                var tasks = (await _taskService.GetAll(new GetTaskDefinitionsQuery(stage.Id), cancellationToken)).ToArray();
+                stageTaskCounts[stage.Id] = tasks.Length;
+                forwardTasks.AddRange(tasks);
             }
 
             StageTaskCounts = stageTaskCounts;
+            ForwardTasks = forwardTasks;
 
             TriggerBindings = (await _triggerBindingService.GetAll(new GetTriggerBindingsQuery(SelectedVersion.Id), cancellationToken))
                 .ToArray();
+
+            CompensationPlan = _compensationPlanRepository is null
+                ? null
+                : await _compensationPlanRepository.GetByVersionId(ParseId(SelectedVersion.Id), cancellationToken);
 
         }
         catch (Exception ex)

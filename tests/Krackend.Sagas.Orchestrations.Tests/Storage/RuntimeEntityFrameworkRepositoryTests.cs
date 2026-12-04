@@ -2037,6 +2037,63 @@ public sealed class RuntimeEntityFrameworkRepositoryTests
     }
 
     [Fact]
+    public async Task ExplicitCompensationPlanAndStandaloneTaskRoundTripDurably()
+    {
+        await using var provider = CreateProvider();
+        using var scope = provider.CreateScope();
+        var services = scope.ServiceProvider;
+        var artifactRepository = services.GetRequiredService<IRuntimeArtifactRepository>();
+        var instanceRepository = services.GetRequiredService<IOrchestrationInstanceRepository>();
+        var planRepository = services.GetRequiredService<ICompensationPlanExecutionRepository>();
+        var compensationRepository = services.GetRequiredService<ICompensationExecutionRepository>();
+        var artifact = RuntimeArtifact(new SemanticVersion(3, 0, 0), RuntimeOrchestrationArtifactStatus.Ready);
+        await artifactRepository.Upsert(artifact);
+        var instance = Instance(artifact.Id, OrchestrationInstanceStatus.Compensating, DateTime.UtcNow.AddMinutes(-1));
+        await instanceRepository.Create(instance);
+
+        var planExecution = new CompensationPlanExecution
+        {
+            Id = Id.New(),
+            OrchestrationInstanceId = instance.Id,
+            RuntimeArtifactId = artifact.Id,
+            CompensationPlanId = Id.New(),
+            Status = "Running",
+            StartedOnUtc = DateTime.UtcNow.AddSeconds(-10),
+            LastUpdatedOnUtc = DateTime.UtcNow.AddSeconds(-10)
+        };
+        await planRepository.Create(planExecution);
+        var taskDefinitionId = Id.New();
+        var compensation = new CompensationExecution
+        {
+            Id = Id.New(),
+            OrchestrationInstanceId = instance.Id,
+            SourceTaskExecutionId = null,
+            CompensationPlanExecutionId = planExecution.Id,
+            CompensationTaskDefinitionId = taskDefinitionId,
+            CompensationTaskKey = "standalone-audit",
+            Status = "Pending",
+            StartedOnUtc = DateTime.UtcNow
+        };
+        await compensationRepository.Create(compensation);
+
+        planExecution.Status = "Completed";
+        planExecution.CompletedOnUtc = DateTime.UtcNow;
+        planExecution.LastUpdatedOnUtc = planExecution.CompletedOnUtc.Value;
+        await planRepository.Update(planExecution);
+        compensation.Status = "Completed";
+        compensation.CompletedOnUtc = DateTime.UtcNow;
+        await compensationRepository.Update(compensation);
+
+        var persistedPlan = await planRepository.TryGetByInstanceId(instance.Id);
+        var persistedTask = Assert.Single(await compensationRepository.GetByInstanceId(instance.Id));
+        Assert.Equal("Completed", persistedPlan.Status);
+        Assert.Equal(planExecution.Id, persistedTask.CompensationPlanExecutionId);
+        Assert.Equal(taskDefinitionId, persistedTask.CompensationTaskDefinitionId);
+        Assert.Null(persistedTask.SourceTaskExecutionId);
+        Assert.Equal("Completed", persistedTask.Status);
+    }
+
+    [Fact]
     public async Task OrchestrationInstanceRepositoryReturnsOnlyNonTerminalInstancesForBackgroundRecovery()
     {
         await using var provider = CreateProvider();

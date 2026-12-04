@@ -14,7 +14,7 @@ public sealed class TaskRuntimeCompensationCommandRequest
     public OrchestrationInstance Instance { get; init; }
 
     /// <summary>
-    /// Gets the completed task execution that triggered this compensation.
+    /// Gets the completed forward task execution related to this compensation, when one exists.
     /// </summary>
     public TaskExecution SourceTaskExecution { get; init; }
 

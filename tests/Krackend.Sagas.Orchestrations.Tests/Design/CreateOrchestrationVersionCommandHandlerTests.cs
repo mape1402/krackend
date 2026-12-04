@@ -112,6 +112,134 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
     }
 
     [Fact]
+    public async Task HandleClonesIndependentCompensationGraphAndPreservesDisabledState()
+    {
+        var fixture = new Fixture();
+        var definitionId = Id.New();
+        var previous = Version(definitionId, "1.0.0");
+        var source = SourceSnapshot(definitionId);
+        var planId = Id.New();
+        var stageOneId = Id.New();
+        var stageTwoId = Id.New();
+        var taskId = Id.New();
+        var groupId = Id.New();
+        source.CompensationPlan = new CompensationPlanDefinition
+        {
+            Id = planId,
+            OrchestrationVersionId = source.Id,
+            StageDefinitions =
+            [
+                new CompensationStageDefinition
+                {
+                    Id = stageOneId,
+                    CompensationPlanId = planId,
+                    Key = "release",
+                    Name = "Release",
+                    Order = 0,
+                    IsEnabled = false,
+                    ParallelGroups =
+                    [
+                        new CompensationParallelGroupDefinition
+                        {
+                            Id = groupId,
+                            CompensationStageDefinitionId = stageOneId,
+                            Name = "parallel-release",
+                            JoinPolicy = ParallelJoinPolicy.WaitAll,
+                            MaxParallelAgents = 2
+                        }
+                    ],
+                    TaskDefinitions =
+                    [
+                        new CompensationTaskDefinition
+                        {
+                            Id = taskId,
+                            CompensationStageDefinitionId = stageOneId,
+                            Key = "release-stock",
+                            Name = "Release stock",
+                            Order = 0,
+                            Kind = TaskKind.Messaging,
+                            ExecutionMode = TaskExecutionMode.Parallel,
+                            ParallelGroupId = groupId,
+                            Configuration = MessagingConfiguration("commands.stock.release"),
+                            DispatchType = TaskDispatchType.FireAndForget,
+                            IsEnabled = false
+                        }
+                    ],
+                    BranchRules =
+                    [
+                        new CompensationBranchRuleDefinition
+                        {
+                            Id = Id.New(),
+                            CompensationStageDefinitionId = stageOneId,
+                            FromType = ElementType.Task,
+                            FromId = taskId,
+                            Condition = Condition("true"),
+                            NavigateToType = ElementType.Stage,
+                            NavigateToId = stageTwoId
+                        }
+                    ]
+                },
+                new CompensationStageDefinition
+                {
+                    Id = stageTwoId,
+                    CompensationPlanId = planId,
+                    Key = "notify",
+                    Name = "Notify",
+                    Order = 1,
+                    IsEnabled = true
+                }
+            ],
+            Relations =
+            [
+                new CompensationRelation
+                {
+                    Id = Id.New(),
+                    CompensationPlanId = planId,
+                    ForwardElementType = ForwardElementType.Trigger,
+                    ForwardElementId = source.TriggerBindings[0].Id,
+                    CompensationTaskId = taskId
+                },
+                new CompensationRelation
+                {
+                    Id = Id.New(),
+                    CompensationPlanId = planId,
+                    ForwardElementType = ForwardElementType.Task,
+                    ForwardElementId = source.StageDefinitions[0].TaskDefinitions[0].Id,
+                    CompensationTaskId = taskId
+                }
+            ]
+        };
+        fixture.VersionRepository
+            .GetLatestByOrchestrationDefinitionId(definitionId, Arg.Any<Id?>(), Arg.Any<CancellationToken>())
+            .Returns(previous);
+        fixture.SnapshotBuilder.Build(previous, Arg.Any<CancellationToken>()).Returns(source);
+
+        var createdId = await fixture.Handler.Handle(Command(definitionId, "1.1.0"), CancellationToken.None);
+
+        var clone = Assert.Single(fixture.CreatedCompensationPlans);
+        Assert.Equal(PrimitiveParser.ParseId(createdId), clone.OrchestrationVersionId);
+        Assert.NotEqual(planId, clone.Id);
+        var clonedFirstStage = clone.StageDefinitions[0];
+        var clonedSecondStage = clone.StageDefinitions[1];
+        var clonedTask = Assert.Single(clonedFirstStage.TaskDefinitions);
+        var clonedGroup = Assert.Single(clonedFirstStage.ParallelGroups);
+        Assert.False(clonedFirstStage.IsEnabled);
+        Assert.False(clonedTask.IsEnabled);
+        Assert.NotEqual(stageOneId, clonedFirstStage.Id);
+        Assert.NotEqual(taskId, clonedTask.Id);
+        Assert.NotEqual(groupId, clonedGroup.Id);
+        Assert.Equal(clonedGroup.Id, clonedTask.ParallelGroupId);
+        var clonedBranch = Assert.Single(clonedFirstStage.BranchRules);
+        Assert.Equal(clonedTask.Id, clonedBranch.FromId);
+        Assert.Equal(clonedSecondStage.Id, clonedBranch.NavigateToId);
+        Assert.All(clone.Relations, relation => Assert.Equal(clonedTask.Id, relation.CompensationTaskId));
+        Assert.Contains(clone.Relations, relation => relation.ForwardElementType == ForwardElementType.Trigger &&
+                                                    relation.ForwardElementId == fixture.CreatedTriggers.Single().Id);
+        Assert.Contains(clone.Relations, relation => relation.ForwardElementType == ForwardElementType.Task &&
+                                                    relation.ForwardElementId == fixture.CreatedTasks.Single(task => task.Key == "inventories.reserve").Id);
+    }
+
+    [Fact]
     public async Task HandleDoesNotReserveASemanticVersionUntilTheApprovedDraftIsApplied()
     {
         var fixture = new Fixture();
@@ -331,6 +459,10 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
                 .Returns(Task.CompletedTask);
             VariableDefinitionRepository.Create(Arg.Do<VariableDefinition>(CreatedVariables.Add), Arg.Any<CancellationToken>())
                 .Returns(Task.CompletedTask);
+            CompensationPlanRepository.Upsert(
+                    Arg.Do<CompensationPlanDefinition>(CreatedCompensationPlans.Add),
+                    Arg.Any<CancellationToken>())
+                .Returns(Task.CompletedTask);
             UnitOfWork
                 .ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
                 .Returns(call => call.ArgAt<Func<CancellationToken, Task>>(0)(call.ArgAt<CancellationToken>(1)));
@@ -344,7 +476,8 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
                 TriggerBindingRepository,
                 VariableDefinitionRepository,
                 SnapshotBuilder,
-                UnitOfWork);
+                UnitOfWork,
+                CompensationPlanRepository);
         }
 
         public IOrchestrationVersionRepository VersionRepository { get; } = Substitute.For<IOrchestrationVersionRepository>();
@@ -360,6 +493,8 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
         public ITriggerBindingRepository TriggerBindingRepository { get; } = Substitute.For<ITriggerBindingRepository>();
 
         public IVariableDefinitionRepository VariableDefinitionRepository { get; } = Substitute.For<IVariableDefinitionRepository>();
+
+        public ICompensationPlanRepository CompensationPlanRepository { get; } = Substitute.For<ICompensationPlanRepository>();
 
         public IOrchestrationVersionArtifactSnapshotBuilder SnapshotBuilder { get; } =
             Substitute.For<IOrchestrationVersionArtifactSnapshotBuilder>();
@@ -381,5 +516,7 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
         public List<TriggerBinding> CreatedTriggers { get; } = new();
 
         public List<VariableDefinition> CreatedVariables { get; } = new();
+
+        public List<CompensationPlanDefinition> CreatedCompensationPlans { get; } = new();
     }
 }

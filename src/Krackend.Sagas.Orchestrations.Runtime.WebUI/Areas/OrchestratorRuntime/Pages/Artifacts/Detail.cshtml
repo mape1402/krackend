@@ -72,7 +72,7 @@
             <div><strong>The artifact could not be visualized.</strong><p>@ViewData.ModelState.Values.SelectMany(x => x.Errors).FirstOrDefault()?.ErrorMessage</p></div>
         </section>
     }
-    else if (Model.View == "roadmap" && Model.Roadmap is not null)
+    else if (Model.View == "roadmap" && Model.Roadmaps is not null)
     {
         @await Component.InvokeAsync("OrchestrationRoadmap", new OrchestrationRoadmapOptions
         {
@@ -84,7 +84,9 @@
             AriaLabel = "Orchestration roadmap",
             Size = OrchestrationRoadmapSize.Fill,
             InitialZoom = .8m,
-            Roadmap = Model.Roadmap
+            Roadmap = Model.Roadmaps.Forward,
+            CompensationRoadmap = Model.Roadmaps.Compensation,
+            Relations = Model.Roadmaps.Relations
         })
     }
     else if (Model.View == "ingresses")

@@ -137,6 +137,7 @@ public static class ServiceCollectionExtensions
         services.Replace(ServiceDescriptor.Scoped<IInstanceVariableRepository, InstanceVariableRepository>());
         services.Replace(ServiceDescriptor.Scoped<IEnvironmentVariableRepository, EnvironmentVariableRepository>());
         services.Replace(ServiceDescriptor.Scoped<ICompensationExecutionRepository, CompensationExecutionRepository>());
+        services.Replace(ServiceDescriptor.Scoped<ICompensationPlanExecutionRepository, CompensationPlanExecutionRepository>());
         services.Replace(ServiceDescriptor.Scoped<IRuntimeIngressConfigurationRepository, RuntimeIngressConfigurationRepository>());
         services.Replace(ServiceDescriptor.Scoped<IRuntimeExtensionPackageRepository, RuntimeExtensionPackageRepository>());
         services.TryAddSingleton<RuntimeSchemaProbeCache>();

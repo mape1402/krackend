@@ -113,6 +113,9 @@ public sealed class RuntimeDbContext : DbContext
 
     public DbSet<CompensationExecution> CompensationExecutions => Set<CompensationExecution>();
 
+    /// <summary>Gets explicit compensation plan executions.</summary>
+    public DbSet<CompensationPlanExecution> CompensationPlanExecutions => Set<CompensationPlanExecution>();
+
     public DbSet<RuntimeIngressConfiguration> RuntimeIngressConfigurations => Set<RuntimeIngressConfiguration>();
 
     public DbSet<RuntimeExtensionPackage> RuntimeExtensionPackages => Set<RuntimeExtensionPackage>();
@@ -642,12 +645,29 @@ public sealed class RuntimeDbContext : DbContext
 
     private static void ConfigureCompensations(ModelBuilder modelBuilder)
     {
+        var plan = modelBuilder.Entity<CompensationPlanExecution>();
+        plan.ToTable("CompensationPlanExecutions");
+        plan.HasKey(x => x.Id);
+        plan.Property(x => x.Id).HasConversion(new IdToBytesConverter());
+        plan.Property(x => x.OrchestrationInstanceId).HasConversion(new IdToBytesConverter());
+        plan.Property(x => x.RuntimeArtifactId).HasConversion(new IdToBytesConverter());
+        plan.Property(x => x.CompensationPlanId).HasConversion(new IdToBytesConverter());
+        plan.Property(x => x.Status).HasMaxLength(64).IsRequired();
+        plan.Property(x => x.ErrorMessage).HasMaxLength(4000).IsRequired(false);
+        plan.HasIndex(x => x.OrchestrationInstanceId).IsUnique();
+        plan.HasOne<OrchestrationInstance>()
+            .WithMany()
+            .HasForeignKey(x => x.OrchestrationInstanceId)
+            .OnDelete(DeleteBehavior.Cascade);
+
         var builder = modelBuilder.Entity<CompensationExecution>();
         builder.ToTable("CompensationExecutions");
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).HasConversion(new IdToBytesConverter());
         builder.Property(x => x.OrchestrationInstanceId).HasConversion(new IdToBytesConverter());
         builder.Property(x => x.SourceTaskExecutionId).HasConversion(new IdToBytesConverter());
+        builder.Property(x => x.CompensationPlanExecutionId).HasConversion(new IdToBytesConverter());
+        builder.Property(x => x.CompensationTaskDefinitionId).HasConversion(new IdToBytesConverter());
         builder.Property(x => x.CompensationTaskKey).HasMaxLength(256).IsRequired();
         builder.Property(x => x.Status).HasMaxLength(64).IsRequired();
         builder.Property(x => x.RequestPayload).HasConversion(new JsonNodeConverter()).IsRequired(false);
@@ -655,6 +675,13 @@ public sealed class RuntimeDbContext : DbContext
         builder.Property(x => x.ErrorMessage).HasMaxLength(4000).IsRequired(false);
         builder.Property(x => x.Metadata).HasConversion(new JsonNodeDictionaryConverter(), new JsonNodeDictionaryComparer()).IsRequired(false);
         builder.HasIndex(x => x.OrchestrationInstanceId);
+        builder.HasIndex(x => new { x.CompensationPlanExecutionId, x.CompensationTaskDefinitionId })
+            .IsUnique()
+            .HasDatabaseName("IX_CompensationExecutions_PlanExecution_TaskDefinition");
+        builder.HasOne<CompensationPlanExecution>()
+            .WithMany()
+            .HasForeignKey(x => x.CompensationPlanExecutionId)
+            .OnDelete(DeleteBehavior.Cascade);
         builder
             .HasIndex(x => new { x.OrchestrationInstanceId, x.SourceTaskExecutionId, x.CompensationTaskKey })
             .IsUnique()

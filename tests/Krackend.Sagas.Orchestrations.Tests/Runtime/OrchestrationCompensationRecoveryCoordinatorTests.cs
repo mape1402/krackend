@@ -7,9 +7,11 @@ using Krackend.Sagas.Orchestrations.Abstractions.Runtime;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime.Storage;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Coordination;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Dispatching;
+using Krackend.Sagas.Orchestrations.Runtime.Engine;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Persistence;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Recovery;
 using Krackend.Sagas.Orchestrations.Tests.Runtime.Fakes;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 
 public sealed class OrchestrationCompensationRecoveryCoordinatorTests
@@ -32,6 +34,25 @@ public sealed class OrchestrationCompensationRecoveryCoordinatorTests
                 command.TaskKey == "inventory_undo"),
             Arg.Any<CancellationToken>());
         Assert.Equal("CompensationDispatchRecovered", Assert.Single(fixture.Transitions).TransitionType);
+    }
+
+    [Fact]
+    public async Task RecoverPendingCompensationsResumesTheCompensationPlanAfterRecoveredDelivery()
+    {
+        var fixture = new RecoveryFixture(resumeCompensation: true);
+        var state = CreateState();
+        fixture.Arrange(state);
+
+        var handled = await fixture.Coordinator.RecoverPendingCompensationsAsync(10);
+
+        Assert.Equal(1, handled);
+        await fixture.Engine.Received(1).OrchestrateAsync(
+            Arg.Is<ForwardIntent>(intent =>
+                intent.ArtifactId == state.Instance.RuntimeOrchestrationArtifactId.ToString() &&
+                intent.MessageMetadata.OrchestrationInstanceId == state.Instance.Id.ToString() &&
+                intent.MessageMetadata.SagaId == state.Instance.SagaId &&
+                intent.MessageMetadata.CorrelationId == state.Instance.CorrelationId),
+            Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -171,7 +192,7 @@ public sealed class OrchestrationCompensationRecoveryCoordinatorTests
 
     private sealed class RecoveryFixture
     {
-        public RecoveryFixture()
+        public RecoveryFixture(bool resumeCompensation = false)
         {
             LeaseCoordinator.TryExecuteAsync(
                     Arg.Any<Id>(),
@@ -189,13 +210,21 @@ public sealed class OrchestrationCompensationRecoveryCoordinatorTests
             TransitionRepository
                 .Create(Arg.Do<ExecutionTransition>(transition => Transitions.Add(transition)), Arg.Any<CancellationToken>())
                 .Returns(Task.CompletedTask);
+            var scopeFactory = resumeCompensation
+                ? new ServiceCollection()
+                    .AddSingleton(InstanceRepository)
+                    .AddSingleton(Engine)
+                    .BuildServiceProvider()
+                    .GetRequiredService<IServiceScopeFactory>()
+                : null;
             Coordinator = new DefaultOrchestrationCompensationRecoveryCoordinator(
                 CompensationRepository,
                 InstanceRepository,
                 TransitionRepository,
                 Dispatcher,
                 new RuntimeStateTransaction(new NoopRuntimeStorageUnitOfWork()),
-                LeaseCoordinator);
+                LeaseCoordinator,
+                scopeFactory);
         }
 
         public ICompensationExecutionRepository CompensationRepository { get; } = Substitute.For<ICompensationExecutionRepository>();
@@ -205,6 +234,8 @@ public sealed class OrchestrationCompensationRecoveryCoordinatorTests
         public IExecutionTransitionRepository TransitionRepository { get; } = Substitute.For<IExecutionTransitionRepository>();
 
         public IRemoteCommandDispatcher Dispatcher { get; } = Substitute.For<IRemoteCommandDispatcher>();
+
+        public ISagaEngine Engine { get; } = Substitute.For<ISagaEngine>();
 
         public IOrchestrationInstanceCoordinator LeaseCoordinator { get; } = Substitute.For<IOrchestrationInstanceCoordinator>();
 

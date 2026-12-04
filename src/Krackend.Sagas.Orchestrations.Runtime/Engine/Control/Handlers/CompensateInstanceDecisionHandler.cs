@@ -41,6 +41,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
         private readonly IRuntimeStateTransaction _stateTransaction;
         private readonly IOrchestrationDispatchCancellationCoordinator _dispatchCancellationCoordinator;
         private readonly IOrchestrationInstanceCoordinator _instanceCoordinator;
+        private readonly ICompensationPlanExecutionRepository _compensationPlanRepository;
 
         public CompensateInstanceDecisionHandler(
             IRuntimeArtifactResolver artifactResolver,
@@ -57,7 +58,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
             IOrchestrationPropagationMetadataStore propagationMetadataStore = null,
             IRuntimeStateTransaction stateTransaction = null,
             IOrchestrationDispatchCancellationCoordinator dispatchCancellationCoordinator = null,
-            IOrchestrationInstanceCoordinator instanceCoordinator = null)
+            IOrchestrationInstanceCoordinator instanceCoordinator = null,
+            ICompensationPlanExecutionRepository compensationPlanRepository = null)
         {
             _artifactResolver = artifactResolver ?? throw new ArgumentNullException(nameof(artifactResolver));
             _instanceRepository = instanceRepository ?? throw new ArgumentNullException(nameof(instanceRepository));
@@ -74,6 +76,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
             _stateTransaction = stateTransaction;
             _dispatchCancellationCoordinator = dispatchCancellationCoordinator;
             _instanceCoordinator = instanceCoordinator;
+            _compensationPlanRepository = compensationPlanRepository;
         }
 
         public async Task HandleAsync(CompensateInstanceDecision decision, CancellationToken cancellationToken = default)
@@ -111,6 +114,17 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                     instance,
                     "Orchestration instance entered compensation before this durable dispatch was published.",
                     cancellationToken);
+            }
+
+            if (resolvedArtifact.Artifact.CompensationPlan is not null)
+            {
+                await ExecuteExplicitCompensationPlanAsync(
+                    instance,
+                    resolvedArtifact,
+                    completedTasks,
+                    decision.Payload,
+                    cancellationToken);
+                return;
             }
 
             foreach (var task in completedTasks)
@@ -182,22 +196,577 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                 }
             }
 
+            await CompleteInstanceCompensationAsync(
+                instance,
+                "Compensation executed in reverse order for completed tasks.",
+                cancellationToken);
+        }
+
+        private async Task ExecuteExplicitCompensationPlanAsync(
+            OrchestrationInstance instance,
+            ResolvedOrchestrationArtifact resolvedArtifact,
+            IReadOnlyCollection<TaskExecution> completedTasks,
+            string fallbackPayload,
+            CancellationToken cancellationToken)
+        {
+            var plan = resolvedArtifact.Artifact.CompensationPlan;
+            if (_compensationPlanRepository is null)
+            {
+                await FailExplicitPlanAsync(
+                    instance,
+                    null,
+                    "CompensationPlanRepositoryNotConfigured",
+                    "The artifact contains an explicit compensation graph, but the runtime has no compensation-plan repository.",
+                    cancellationToken);
+                return;
+            }
+
+            var execution = await _compensationPlanRepository.TryGetByInstanceId(instance.Id, cancellationToken);
+            if (execution is not null && string.Equals(execution.Status, "Completed", StringComparison.OrdinalIgnoreCase))
+            {
+                await CompleteInstanceCompensationAsync(
+                    instance,
+                    "The explicit compensation graph was already completed.",
+                    cancellationToken);
+                return;
+            }
+
+            if (execution is not null && string.Equals(execution.Status, "Failed", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (execution is null)
+            {
+                var now = DateTime.UtcNow;
+                execution = new CompensationPlanExecution
+                {
+                    Id = Id.NewDistributed(),
+                    OrchestrationInstanceId = instance.Id,
+                    RuntimeArtifactId = resolvedArtifact.RuntimeArtifact.Id,
+                    CompensationPlanId = plan.Id,
+                    Status = "Running",
+                    StartedOnUtc = now,
+                    LastUpdatedOnUtc = now
+                };
+                await PersistStateAsync(async token =>
+                {
+                    await _compensationPlanRepository.Create(execution, token);
+                    await _transitionRepository.Create(new ExecutionTransition
+                    {
+                        Id = Id.NewDistributed(),
+                        OrchestrationInstanceId = instance.Id,
+                        TransitionType = "CompensationPlanStarted",
+                        FromStatus = string.Empty,
+                        ToStatus = "Running",
+                        OccurredOnUtc = now,
+                        Message = $"Explicit compensation plan '{plan.Id}' started.",
+                        ProducedBy = nameof(CompensateInstanceDecisionHandler)
+                    }, token);
+                }, cancellationToken);
+            }
+
+            var forwardState = await BuildForwardExecutionStateAsync(
+                resolvedArtifact.Artifact,
+                completedTasks,
+                instance,
+                cancellationToken);
+            var stages = (plan.StageDefinitions ?? [])
+                .Where(stage => stage.IsEnabled)
+                .OrderBy(stage => stage.Order)
+                .ThenBy(stage => stage.Key, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            var stageIndex = 0;
+            var visitedStages = new HashSet<Id>();
+
+            while (stageIndex < stages.Length)
+            {
+                var stage = stages[stageIndex];
+                if (!visitedStages.Add(stage.Id))
+                {
+                    await FailExplicitPlanAsync(
+                        instance,
+                        execution,
+                        "CompensationBranchCycleDetected",
+                        $"The compensation graph revisited stage '{stage.Key}'. Cyclic compensation branches are not supported.",
+                        cancellationToken);
+                    return;
+                }
+
+                var stageCondition = await EvaluateExplicitConditionAsync(
+                    instance,
+                    resolvedArtifact.Artifact,
+                    stage.ExecutionCondition,
+                    stage.Key,
+                    stage.Key,
+                    "CompensationStage",
+                    cancellationToken);
+                if (!stageCondition.Succeeded)
+                {
+                    await FailExplicitPlanAsync(
+                        instance,
+                        execution,
+                        stageCondition.ErrorCode,
+                        stageCondition.ErrorMessage,
+                        cancellationToken);
+                    return;
+                }
+
+                var nextStageIndex = stageIndex + 1;
+                var branchSelected = false;
+                if (stageCondition.ShouldExecute)
+                {
+                    var orderedTasks = (stage.TaskDefinitions ?? [])
+                        .Where(task => task.IsEnabled)
+                        .OrderBy(task => task.Order)
+                        .ThenBy(task => task.Key, StringComparer.OrdinalIgnoreCase)
+                        .ToArray();
+                    var processedGroups = new HashSet<Id>();
+                    foreach (var task in orderedTasks)
+                    {
+                        ParallelGroupArtifact parallelGroup = null;
+                        IReadOnlyCollection<CompensationTaskArtifact> taskBatch = [task];
+                        if (task.ParallelGroupId.HasValue)
+                        {
+                            if (!processedGroups.Add(task.ParallelGroupId.Value))
+                            {
+                                continue;
+                            }
+
+                            parallelGroup = (stage.ParallelGroups ?? [])
+                                .FirstOrDefault(group => group.Id == task.ParallelGroupId.Value);
+                            if (parallelGroup is null)
+                            {
+                                await FailExplicitPlanAsync(
+                                    instance,
+                                    execution,
+                                    "CompensationParallelGroupMissing",
+                                    $"Compensation task '{task.Key}' references a parallel group that does not exist in stage '{stage.Key}'.",
+                                    cancellationToken);
+                                return;
+                            }
+
+                            taskBatch = orderedTasks
+                                .Where(candidate => candidate.ParallelGroupId == parallelGroup.Id)
+                                .ToArray();
+                        }
+
+                        var preparedBatch = parallelGroup is null ? null : new List<PreparedCompensationDispatch>();
+                        var executedTasks = new List<CompensationTaskArtifact>();
+                        foreach (var batchTask in taskBatch)
+                        {
+                            if (!IsExplicitTaskEligible(plan, batchTask, forwardState))
+                            {
+                                continue;
+                            }
+
+                            executedTasks.Add(batchTask);
+                            var sourceTask = ResolveRelatedForwardTask(plan, batchTask, forwardState);
+                            var compensation = CreateExplicitCompensationArtifact(batchTask);
+                            var dispatched = await ExecuteCompensationAsync(
+                                instance,
+                                resolvedArtifact,
+                                stage.Key,
+                                null,
+                                batchTask.Key,
+                                sourceTask?.Id,
+                                sourceTask,
+                                CreateExplicitTransformationTask(batchTask),
+                                compensation,
+                                "CompensationTask",
+                                fallbackPayload,
+                                cancellationToken,
+                                execution.Id,
+                                batchTask.Id,
+                                preparedBatch);
+                            if (!dispatched)
+                            {
+                                await PersistIncompleteExplicitPlanAsync(instance, execution, cancellationToken);
+                                return;
+                            }
+                        }
+
+                        if (preparedBatch is not null &&
+                            !await DispatchPreparedCompensationBatchAsync(
+                                preparedBatch,
+                                parallelGroup.MaxParallelAgents,
+                                cancellationToken))
+                        {
+                            await PersistIncompleteExplicitPlanAsync(instance, execution, cancellationToken);
+                            return;
+                        }
+
+                        foreach (var executedTask in executedTasks)
+                        {
+                            var branch = await ResolveExplicitBranchAsync(
+                                instance,
+                                resolvedArtifact.Artifact,
+                                stages,
+                                stage,
+                                ElementType.Task,
+                                executedTask.Id,
+                                executedTask.Key,
+                                cancellationToken);
+                            if (!branch.Succeeded)
+                            {
+                                await FailExplicitPlanAsync(
+                                    instance,
+                                    execution,
+                                    branch.ErrorCode,
+                                    branch.ErrorMessage,
+                                    cancellationToken);
+                                return;
+                            }
+
+                            if (branch.TargetStageIndex.HasValue)
+                            {
+                                nextStageIndex = branch.TargetStageIndex.Value;
+                                branchSelected = true;
+                                break;
+                            }
+                        }
+
+                        if (branchSelected) break;
+                    }
+                }
+
+                if (!branchSelected)
+                {
+                    var branch = await ResolveExplicitBranchAsync(
+                        instance,
+                        resolvedArtifact.Artifact,
+                        stages,
+                        stage,
+                        ElementType.Stage,
+                        stage.Id,
+                        stage.Key,
+                        cancellationToken);
+                    if (!branch.Succeeded)
+                    {
+                        await FailExplicitPlanAsync(
+                            instance,
+                            execution,
+                            branch.ErrorCode,
+                            branch.ErrorMessage,
+                            cancellationToken);
+                        return;
+                    }
+
+                    if (branch.TargetStageIndex.HasValue)
+                    {
+                        nextStageIndex = branch.TargetStageIndex.Value;
+                    }
+                }
+
+                stageIndex = nextStageIndex;
+            }
+
+            var completedOnUtc = DateTime.UtcNow;
+            execution.Status = "Completed";
+            execution.CompletedOnUtc = completedOnUtc;
+            execution.LastUpdatedOnUtc = completedOnUtc;
+            await PersistStateAsync(async token =>
+            {
+                await _compensationPlanRepository.Update(execution, token);
+                await _transitionRepository.Create(new ExecutionTransition
+                {
+                    Id = Id.NewDistributed(),
+                    OrchestrationInstanceId = instance.Id,
+                    TransitionType = "CompensationPlanCompleted",
+                    FromStatus = "Running",
+                    ToStatus = "Completed",
+                    OccurredOnUtc = completedOnUtc,
+                    Message = $"Explicit compensation plan '{plan.Id}' completed.",
+                    ProducedBy = nameof(CompensateInstanceDecisionHandler)
+                }, token);
+            }, cancellationToken);
+            await CompleteInstanceCompensationAsync(
+                instance,
+                "The explicit compensation graph completed.",
+                cancellationToken);
+        }
+
+        private async Task PersistIncompleteExplicitPlanAsync(
+            OrchestrationInstance instance,
+            CompensationPlanExecution execution,
+            CancellationToken cancellationToken)
+        {
+            execution.LastUpdatedOnUtc = DateTime.UtcNow;
+            if (HasCompensationTerminalFailure(instance))
+            {
+                execution.Status = "Failed";
+                execution.ErrorMessage = instance.ErrorSummary;
+            }
+            await _compensationPlanRepository.Update(execution, cancellationToken);
+        }
+
+        private async Task<ForwardExecutionState> BuildForwardExecutionStateAsync(
+            OrchestrationArtifact artifact,
+            IReadOnlyCollection<TaskExecution> completedTasks,
+            OrchestrationInstance instance,
+            CancellationToken cancellationToken)
+        {
+            var completedIds = new HashSet<Id>();
+            var executions = new Dictionary<Id, TaskExecution>();
+            var stages = (artifact.StageDefinitions ?? [])
+                .ToDictionary(stage => stage.Key, StringComparer.OrdinalIgnoreCase);
+            foreach (var taskExecution in completedTasks)
+            {
+                var stageExecution = await _stageRepository.GetById(taskExecution.StageExecutionId, cancellationToken);
+                if (!stages.TryGetValue(stageExecution.StageKey, out var stage))
+                {
+                    continue;
+                }
+
+                var definition = (stage.TaskDefinitions ?? []).FirstOrDefault(task =>
+                    string.Equals(task.Key, taskExecution.TaskKey, StringComparison.OrdinalIgnoreCase));
+                if (definition is null)
+                {
+                    continue;
+                }
+
+                completedIds.Add(definition.Id);
+                executions[definition.Id] = taskExecution;
+            }
+
+            Id? triggerId = null;
+            if (instance.Metadata.TryGetValue("TriggerBindingId", out var triggerNode) && triggerNode is not null &&
+                Ulid.TryParse(triggerNode.ToString().Trim('"'), out var parsedTriggerId))
+            {
+                triggerId = new Id(parsedTriggerId);
+            }
+            else
+            {
+                var enabledTriggers = (artifact.TriggerBindings ?? []).Where(trigger => trigger.IsEnabled).ToArray();
+                if (enabledTriggers.Length == 1)
+                {
+                    triggerId = enabledTriggers[0].Id;
+                }
+            }
+
+            return new ForwardExecutionState(completedIds, executions, triggerId);
+        }
+
+        private static bool IsExplicitTaskEligible(
+            CompensationPlanArtifact plan,
+            CompensationTaskArtifact task,
+            ForwardExecutionState forwardState)
+        {
+            var relations = (plan.Relations ?? [])
+                .Where(relation => relation.CompensationTaskId == task.Id)
+                .ToArray();
+            if (relations.Length == 0)
+            {
+                return true;
+            }
+
+            bool IsSatisfied(CompensationRelationArtifact relation)
+                => relation.ForwardElementType switch
+                {
+                    ForwardElementType.Task => forwardState.CompletedTaskDefinitionIds.Contains(relation.ForwardElementId),
+                    ForwardElementType.Trigger => forwardState.TriggerBindingId == relation.ForwardElementId,
+                    _ => false
+                };
+
+            return relations.Any(relation => relation.ActivationPolicy == CompensationActivationPolicy.AllCompleted)
+                ? relations.All(IsSatisfied)
+                : relations.Any(IsSatisfied);
+        }
+
+        private static TaskExecution ResolveRelatedForwardTask(
+            CompensationPlanArtifact plan,
+            CompensationTaskArtifact task,
+            ForwardExecutionState forwardState)
+            => (plan.Relations ?? [])
+                .Where(relation => relation.CompensationTaskId == task.Id &&
+                                   relation.ForwardElementType == ForwardElementType.Task)
+                .Select(relation => forwardState.TaskExecutions.GetValueOrDefault(relation.ForwardElementId))
+                .Where(execution => execution is not null)
+                .OrderByDescending(execution => execution.CompletedOnUtc)
+                .FirstOrDefault();
+
+        private async Task<ExplicitBranchResult> ResolveExplicitBranchAsync(
+            OrchestrationInstance instance,
+            OrchestrationArtifact artifact,
+            IReadOnlyList<CompensationStageArtifact> stages,
+            CompensationStageArtifact sourceStage,
+            ElementType sourceType,
+            Id sourceId,
+            string sourceKey,
+            CancellationToken cancellationToken)
+        {
+            foreach (var rule in (sourceStage.BranchRules ?? [])
+                         .Where(rule => rule.FromType == sourceType && rule.FromId == sourceId))
+            {
+                if (rule.NavigateToType != ElementType.Stage)
+                {
+                    return ExplicitBranchResult.Failure(
+                        "CompensationBranchTargetTypeNotSupported",
+                        $"Compensation branch '{rule.Id}' targets '{rule.NavigateToType}', but only stage targets are supported.");
+                }
+
+                var targetIndex = -1;
+                for (var index = 0; index < stages.Count; index++)
+                {
+                    if (stages[index].Id == rule.NavigateToId)
+                    {
+                        targetIndex = index;
+                        break;
+                    }
+                }
+
+                if (targetIndex < 0 || stages[targetIndex].Order <= sourceStage.Order)
+                {
+                    return ExplicitBranchResult.Failure(
+                        "CompensationBranchTargetInvalid",
+                        $"Compensation branch '{rule.Id}' must target an existing later stage.");
+                }
+
+                var condition = await EvaluateExplicitConditionAsync(
+                    instance,
+                    artifact,
+                    rule.Condition,
+                    sourceStage.Key,
+                    sourceKey,
+                    "CompensationBranch",
+                    cancellationToken);
+                if (!condition.Succeeded)
+                {
+                    return ExplicitBranchResult.Failure(condition.ErrorCode, condition.ErrorMessage);
+                }
+
+                if (condition.ShouldExecute)
+                {
+                    return ExplicitBranchResult.Navigate(targetIndex);
+                }
+            }
+
+            return ExplicitBranchResult.None();
+        }
+
+        private Task<OrchestrationConditionEvaluationResult> EvaluateExplicitConditionAsync(
+            OrchestrationInstance instance,
+            OrchestrationArtifact artifact,
+            ExecutionConditionArtifact condition,
+            string stageKey,
+            string elementKey,
+            string phase,
+            CancellationToken cancellationToken)
+            => _conditionEvaluator.EvaluateAsync(
+                new OrchestrationConditionEvaluationRequest
+                {
+                    Condition = condition,
+                    PayloadContext = _payloadContextFactory.Create(
+                        instance,
+                        stageKey,
+                        elementKey,
+                        artifact.MetadataDescriptors),
+                    ElementKey = elementKey,
+                    Phase = phase
+                },
+                cancellationToken);
+
+        private async Task FailExplicitPlanAsync(
+            OrchestrationInstance instance,
+            CompensationPlanExecution execution,
+            string errorCode,
+            string errorMessage,
+            CancellationToken cancellationToken)
+        {
+            var now = DateTime.UtcNow;
+            instance.Status = OrchestrationInstanceStatus.Failed;
+            instance.FailedOnUtc = now;
+            instance.ErrorSummary = errorMessage;
+            instance.LastUpdatedOnUtc = now;
+            instance.Metadata[CompensationTerminalFailureMetadataKey] = JsonValue.Create(true);
+            if (execution is not null)
+            {
+                execution.Status = "Failed";
+                execution.ErrorMessage = errorMessage;
+                execution.LastUpdatedOnUtc = now;
+            }
+
+            await PersistStateAsync(async token =>
+            {
+                if (execution is not null)
+                {
+                    await _compensationPlanRepository.Update(execution, token);
+                }
+                await _instanceRepository.Update(instance, token);
+                await _transitionRepository.Create(new ExecutionTransition
+                {
+                    Id = Id.NewDistributed(),
+                    OrchestrationInstanceId = instance.Id,
+                    TransitionType = "CompensationPlanFailed",
+                    FromStatus = "Running",
+                    ToStatus = "Failed",
+                    OccurredOnUtc = now,
+                    Message = $"{errorCode}: {errorMessage}",
+                    ProducedBy = nameof(CompensateInstanceDecisionHandler)
+                }, token);
+            }, cancellationToken);
+        }
+
+        private async Task CompleteInstanceCompensationAsync(
+            OrchestrationInstance instance,
+            string message,
+            CancellationToken cancellationToken)
+        {
+            if (instance.Status == OrchestrationInstanceStatus.Compensated)
+            {
+                return;
+            }
+
             instance.Status = OrchestrationInstanceStatus.Compensated;
             instance.CompensatedOnUtc = DateTime.UtcNow;
             instance.LastUpdatedOnUtc = instance.CompensatedOnUtc.Value;
-            await _instanceRepository.Update(instance, cancellationToken);
-            await _transitionRepository.Create(new ExecutionTransition
+            await PersistStateAsync(async token =>
             {
-                Id = Id.NewDistributed(),
-                OrchestrationInstanceId = instance.Id,
-                TransitionType = "InstanceCompensated",
-                FromStatus = OrchestrationInstanceStatus.Compensating.ToString(),
-                ToStatus = OrchestrationInstanceStatus.Compensated.ToString(),
-                OccurredOnUtc = instance.CompensatedOnUtc.Value,
-                Message = "Compensation executed in reverse order for completed tasks.",
-                ProducedBy = nameof(CompensateInstanceDecisionHandler)
+                await _instanceRepository.Update(instance, token);
+                await _transitionRepository.Create(new ExecutionTransition
+                {
+                    Id = Id.NewDistributed(),
+                    OrchestrationInstanceId = instance.Id,
+                    TransitionType = "InstanceCompensated",
+                    FromStatus = OrchestrationInstanceStatus.Compensating.ToString(),
+                    ToStatus = OrchestrationInstanceStatus.Compensated.ToString(),
+                    OccurredOnUtc = instance.CompensatedOnUtc.Value,
+                    Message = message,
+                    ProducedBy = nameof(CompensateInstanceDecisionHandler)
+                }, token);
             }, cancellationToken);
         }
+
+        private static CompensationArtifact CreateExplicitCompensationArtifact(CompensationTaskArtifact task)
+            => new(
+                task.Kind,
+                task.Transformation,
+                task.ExecutionCondition,
+                task.Configuration,
+                task.RetryPolicy,
+                task.TimeoutPolicy,
+                task.DispatchType,
+                task.OnErrorPolicy);
+
+        private static TaskArtifact CreateExplicitTransformationTask(CompensationTaskArtifact task)
+            => new(
+                task.Id,
+                task.Key,
+                task.Name,
+                task.Order,
+                task.Notes,
+                task.Kind,
+                task.ExecutionMode,
+                task.ParallelGroupId,
+                task.ExecutionCondition,
+                task.Transformation,
+                task.Configuration,
+                task.RetryPolicy,
+                task.TimeoutPolicy,
+                task.OnErrorPolicy,
+                null,
+                task.DispatchType,
+                task.IsEnabled);
 
         private static string GetSagaId(OrchestrationInstance instance)
             => string.IsNullOrWhiteSpace(instance.SagaId)
@@ -229,23 +798,30 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
             string stageKey,
             Id? stageExecutionId,
             string sourceElementKey,
-            Id sourceTaskExecutionId,
+            Id? sourceTaskExecutionId,
             TaskExecution sourceTaskExecution,
             TaskArtifact transformationTask,
             CompensationArtifact compensationArtifact,
             string sourceElementType,
             string fallbackPayload,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            Id? compensationPlanExecutionId = null,
+            Id? compensationTaskDefinitionId = null,
+            ICollection<PreparedCompensationDispatch> dispatchBatch = null)
         {
             var adapter = _adapterRegistry.TryGet(compensationArtifact.CompensationTaskKind, out var resolvedAdapter)
                 ? resolvedAdapter
                 : null;
-            var compensationTaskKey = ResolveCompensationTaskKey(adapter, compensationArtifact);
+            var compensationTaskKey = compensationTaskDefinitionId.HasValue
+                ? transformationTask.Key
+                : ResolveCompensationTaskKey(adapter, compensationArtifact);
             var existingCompensation = await FindExistingCompensationAsync(
                 instance.Id,
                 sourceTaskExecutionId,
                 compensationTaskKey,
-                cancellationToken);
+                cancellationToken,
+                compensationPlanExecutionId,
+                compensationTaskDefinitionId);
             if (existingCompensation is not null)
             {
                 return ResolveExistingCompensation(existingCompensation, compensationArtifact);
@@ -270,6 +846,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                 Id = Id.NewDistributed(),
                 OrchestrationInstanceId = instance.Id,
                 SourceTaskExecutionId = sourceTaskExecutionId,
+                CompensationPlanExecutionId = compensationPlanExecutionId,
+                CompensationTaskDefinitionId = compensationTaskDefinitionId,
                 CompensationTaskKey = compensationTaskKey,
                 Status = "Pending",
                 StartedOnUtc = DateTime.UtcNow,
@@ -361,7 +939,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                     CurrentStage = stageKey,
                     CurrentTasks = [sourceElementKey],
                     CorrelationId = instance.CorrelationId,
-                    TaskExecutionId = sourceTaskExecutionId.ToString(),
+                    TaskExecutionId = sourceTaskExecutionId?.ToString(),
+                    CompensationExecutionId = compensation.Id.ToString(),
                     ReplyAddress = descriptor.ReplyAddress
                 };
 
@@ -372,7 +951,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                     SettingsPayload = descriptor.SettingsPayload,
                     OrchestrationInstanceId = instance.Id.ToString(),
                     StageExecutionId = stageExecutionId?.ToString(),
-                    TaskExecutionId = sourceTaskExecutionId.ToString(),
+                    TaskExecutionId = sourceTaskExecutionId?.ToString(),
                     TaskKey = sourceElementKey,
                     AwaitResponse = false,
                     PropagationMetadata = propagationMetadata,
@@ -415,18 +994,22 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                     return false;
                 }
 
-                await _dispatcher.DispatchAsync(command, cancellationToken);
-            }
-            catch (RemoteCommandDeliveryUncertainException exception)
-            {
-                await MarkCompensationDeliveryDeferredAsync(
+                var prepared = new PreparedCompensationDispatch(
                     instance,
                     stageExecutionId,
                     sourceTaskExecutionId,
+                    sourceElementKey,
+                    sourceElementType,
                     compensation,
-                    exception,
-                    cancellationToken);
-                return false;
+                    compensationArtifact,
+                    command);
+                if (dispatchBatch is not null)
+                {
+                    dispatchBatch.Add(prepared);
+                    return true;
+                }
+
+                return await DispatchPreparedCompensationAsync(prepared, cancellationToken);
             }
             catch (Exception exception)
             {
@@ -442,27 +1025,135 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                 return ShouldContinueAfterCompensationFailure(compensationArtifact);
             }
 
-            compensation.Status = "Completed";
-            compensation.CompletedOnUtc = DateTime.UtcNow;
+        }
+
+        private async Task<bool> DispatchPreparedCompensationAsync(
+            PreparedCompensationDispatch prepared,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                await _dispatcher.DispatchAsync(prepared.Command, cancellationToken);
+            }
+            catch (RemoteCommandDeliveryUncertainException exception)
+            {
+                await MarkCompensationDeliveryDeferredAsync(
+                    prepared.Instance,
+                    prepared.StageExecutionId,
+                    prepared.SourceTaskExecutionId,
+                    prepared.Execution,
+                    exception,
+                    cancellationToken);
+                return false;
+            }
+            catch (Exception exception)
+            {
+                await MarkCompensationFailedAsync(
+                    prepared.Instance,
+                    prepared.StageExecutionId,
+                    prepared.SourceTaskExecutionId,
+                    prepared.Execution,
+                    exception,
+                    "CompensationDispatchFailed",
+                    IsTerminalCompensationFailure(prepared.Artifact),
+                    cancellationToken);
+                return ShouldContinueAfterCompensationFailure(prepared.Artifact);
+            }
+
+            await CompletePreparedCompensationAsync(prepared, cancellationToken);
+            return true;
+        }
+
+        private async Task<bool> DispatchPreparedCompensationBatchAsync(
+            IReadOnlyCollection<PreparedCompensationDispatch> batch,
+            int? maximumParallelism,
+            CancellationToken cancellationToken)
+        {
+            if (batch.Count == 0)
+            {
+                return true;
+            }
+
+            var limit = Math.Max(1, maximumParallelism ?? batch.Count);
+            using var gate = new SemaphoreSlim(limit, limit);
+            var outcomes = await Task.WhenAll(batch.Select(async prepared =>
+            {
+                await gate.WaitAsync(cancellationToken);
+                try
+                {
+                    await _dispatcher.DispatchAsync(prepared.Command, cancellationToken);
+                    return new PreparedCompensationDispatchOutcome(prepared, null);
+                }
+                catch (Exception exception)
+                {
+                    return new PreparedCompensationDispatchOutcome(prepared, exception);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }));
+
+            var canContinue = true;
+            foreach (var outcome in outcomes)
+            {
+                if (outcome.Exception is RemoteCommandDeliveryUncertainException uncertain)
+                {
+                    await MarkCompensationDeliveryDeferredAsync(
+                        outcome.Prepared.Instance,
+                        outcome.Prepared.StageExecutionId,
+                        outcome.Prepared.SourceTaskExecutionId,
+                        outcome.Prepared.Execution,
+                        uncertain,
+                        cancellationToken);
+                    canContinue = false;
+                    continue;
+                }
+
+                if (outcome.Exception is not null)
+                {
+                    await MarkCompensationFailedAsync(
+                        outcome.Prepared.Instance,
+                        outcome.Prepared.StageExecutionId,
+                        outcome.Prepared.SourceTaskExecutionId,
+                        outcome.Prepared.Execution,
+                        outcome.Exception,
+                        "CompensationDispatchFailed",
+                        IsTerminalCompensationFailure(outcome.Prepared.Artifact),
+                        cancellationToken);
+                    canContinue &= ShouldContinueAfterCompensationFailure(outcome.Prepared.Artifact);
+                    continue;
+                }
+
+                await CompletePreparedCompensationAsync(outcome.Prepared, cancellationToken);
+            }
+
+            return canContinue;
+        }
+
+        private async Task CompletePreparedCompensationAsync(
+            PreparedCompensationDispatch prepared,
+            CancellationToken cancellationToken)
+        {
+            prepared.Execution.Status = "Completed";
+            prepared.Execution.CompletedOnUtc = DateTime.UtcNow;
             await PersistStateAsync(async token =>
             {
-                await _compensationRepository.Update(compensation, token);
+                await _compensationRepository.Update(prepared.Execution, token);
                 await _transitionRepository.Create(new ExecutionTransition
                 {
                     Id = Id.NewDistributed(),
-                    OrchestrationInstanceId = instance.Id,
-                    StageExecutionId = stageExecutionId,
-                    TaskExecutionId = sourceTaskExecutionId,
-                    TransitionType = sourceElementType == "Trigger" ? "TriggerCompensationCompleted" : "CompensationCompleted",
+                    OrchestrationInstanceId = prepared.Instance.Id,
+                    StageExecutionId = prepared.StageExecutionId,
+                    TaskExecutionId = prepared.SourceTaskExecutionId,
+                    TransitionType = prepared.SourceElementType == "Trigger" ? "TriggerCompensationCompleted" : "CompensationCompleted",
                     FromStatus = "Pending",
                     ToStatus = "Completed",
-                    OccurredOnUtc = compensation.CompletedOnUtc.Value,
-                    Message = $"Compensation '{compensation.CompensationTaskKey}' completed for {sourceElementType.ToLowerInvariant()} '{sourceElementKey}'.",
+                    OccurredOnUtc = prepared.Execution.CompletedOnUtc.Value,
+                    Message = $"Compensation '{prepared.Execution.CompensationTaskKey}' completed for {prepared.SourceElementType.ToLowerInvariant()} '{prepared.SourceElementKey}'.",
                     ProducedBy = nameof(CompensateInstanceDecisionHandler)
                 }, token);
             }, cancellationToken);
-
-            return true;
         }
 
         private async Task<CompensationPayloadPreparationResult> PrepareCompensationPayloadAsync(
@@ -526,16 +1217,27 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
 
         private async Task<CompensationExecution> FindExistingCompensationAsync(
             Id instanceId,
-            Id sourceTaskExecutionId,
+            Id? sourceTaskExecutionId,
             string compensationTaskKey,
-            CancellationToken cancellationToken)
-            => (await _compensationRepository.GetByInstanceId(instanceId, cancellationToken))
-                .FirstOrDefault(compensation =>
-                    compensation.SourceTaskExecutionId == sourceTaskExecutionId &&
-                    string.Equals(
-                        compensation.CompensationTaskKey,
-                        compensationTaskKey,
-                        StringComparison.OrdinalIgnoreCase));
+            CancellationToken cancellationToken,
+            Id? compensationPlanExecutionId = null,
+            Id? compensationTaskDefinitionId = null)
+        {
+            var compensations = await _compensationRepository.GetByInstanceId(instanceId, cancellationToken);
+            if (compensationPlanExecutionId.HasValue && compensationTaskDefinitionId.HasValue)
+            {
+                return compensations.FirstOrDefault(compensation =>
+                    compensation.CompensationPlanExecutionId == compensationPlanExecutionId &&
+                    compensation.CompensationTaskDefinitionId == compensationTaskDefinitionId);
+            }
+
+            return compensations.FirstOrDefault(compensation =>
+                compensation.SourceTaskExecutionId == sourceTaskExecutionId &&
+                string.Equals(
+                    compensation.CompensationTaskKey,
+                    compensationTaskKey,
+                    StringComparison.OrdinalIgnoreCase));
+        }
 
         private static bool ResolveExistingCompensation(
             CompensationExecution compensation,
@@ -809,6 +1511,20 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
             }
         }
 
+        private sealed record PreparedCompensationDispatch(
+            OrchestrationInstance Instance,
+            Id? StageExecutionId,
+            Id? SourceTaskExecutionId,
+            string SourceElementKey,
+            string SourceElementType,
+            CompensationExecution Execution,
+            CompensationArtifact Artifact,
+            RemoteCommand Command);
+
+        private sealed record PreparedCompensationDispatchOutcome(
+            PreparedCompensationDispatch Prepared,
+            Exception Exception);
+
         private sealed record CompensationPayloadPreparationResult
         {
             public bool Succeeded { get; init; }
@@ -842,6 +1558,30 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                     ErrorMessage = errorMessage,
                     Diagnostics = diagnostics ?? new Dictionary<string, JsonNode>()
                 };
+        }
+
+        private sealed record ForwardExecutionState(
+            IReadOnlySet<Id> CompletedTaskDefinitionIds,
+            IReadOnlyDictionary<Id, TaskExecution> TaskExecutions,
+            Id? TriggerBindingId);
+
+        private sealed record ExplicitBranchResult
+        {
+            public bool Succeeded { get; init; }
+
+            public int? TargetStageIndex { get; init; }
+
+            public string ErrorCode { get; init; } = string.Empty;
+
+            public string ErrorMessage { get; init; } = string.Empty;
+
+            public static ExplicitBranchResult None() => new() { Succeeded = true };
+
+            public static ExplicitBranchResult Navigate(int targetStageIndex)
+                => new() { Succeeded = true, TargetStageIndex = targetStageIndex };
+
+            public static ExplicitBranchResult Failure(string errorCode, string errorMessage)
+                => new() { ErrorCode = errorCode, ErrorMessage = errorMessage };
         }
     }
 }

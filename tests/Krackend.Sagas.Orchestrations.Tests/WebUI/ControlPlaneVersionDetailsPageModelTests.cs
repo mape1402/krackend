@@ -3,6 +3,7 @@ using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ConditionConfigurations;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.RetryStrategies;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TimeoutBehaviorPolicies;
@@ -23,6 +24,28 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    [Fact]
+    public void ConditionExpressionHandlesMissingUnsupportedAndDslConfigurations()
+    {
+        var unsupported = new ExecutionCondition
+        {
+            Engine = EngineType.DSL,
+            Configuration = new NonDslConditionConfiguration()
+        };
+        var dsl = new ExecutionCondition
+        {
+            Engine = EngineType.DSL,
+            Configuration = new DslConditionConfiguration
+            {
+                Expression = new Expression("payload.accepted == true")
+            }
+        };
+
+        Assert.Empty(VersionDetailsModel.ConditionExpression(null!));
+        Assert.Empty(VersionDetailsModel.ConditionExpression(unsupported));
+        Assert.Equal("payload.accepted == true", VersionDetailsModel.ConditionExpression(dsl));
+    }
+
     [Fact]
     public async Task OnGetRedirectsWhenRouteValuesAreMissing()
     {
@@ -1469,6 +1492,217 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         Assert.False(InvokePrivateStatic<bool>("ResolveTimeoutReconcileStopOnNonRetryableError", reconcileWithoutRetry));
     }
 
+    [Fact]
+    public async Task CompensationDesignerCreatesAndUpdatesStagesGroupsAndTasks()
+    {
+        var plan = CreateCompensationPlan();
+        var context = CreateCompensationContext(plan);
+
+        var createStageResult = await context.Page.OnPostCreateCompensationStageAsync(
+            "orch-1", plan.OrchestrationVersionId.ToString(), " rollback-payment ", " Rollback payment ", " Undo payment ");
+
+        var stage = Assert.Single(plan.StageDefinitions);
+        AssertCompensationRedirect(createStageResult);
+        Assert.Equal("rollback-payment", stage.Key);
+        Assert.Equal("Rollback payment", stage.Name);
+        Assert.Equal("Undo payment", stage.Description);
+        Assert.True(stage.IsEnabled);
+        Assert.IsType<BadRequestObjectResult>(await context.Page.OnPostCreateCompensationStageAsync(
+            "orch-1", plan.OrchestrationVersionId.ToString(), "ROLLBACK-PAYMENT", "Duplicate", ""));
+
+        AssertCompensationRedirect(await context.Page.OnPostCreateCompensationParallelGroupAsync(
+            "orch-1", plan.OrchestrationVersionId.ToString(), stage.Id.ToString(), " Financial rollback ", 2));
+        var group = Assert.Single(stage.ParallelGroups);
+        Assert.Equal("Financial rollback", group.Name);
+        Assert.Equal(2, group.MaxParallelAgents);
+        Assert.IsType<BadRequestObjectResult>(await context.Page.OnPostCreateCompensationParallelGroupAsync(
+            "orch-1", plan.OrchestrationVersionId.ToString(), stage.Id.ToString(), "Invalid", 0));
+
+        AssertCompensationRedirect(await context.Page.OnPostCreateCompensationTaskAsync(
+            "orch-1",
+            plan.OrchestrationVersionId.ToString(),
+            stage.Id.ToString(),
+            " refund-payment ",
+            " Refund payment ",
+            " payments.refund ",
+            "2.1.0",
+            TaskExecutionMode.Parallel.ToString(),
+            group.Id.ToString(),
+            OnErrorPolicy.Continue.ToString(),
+            true,
+            true,
+            "payload.paymentId != null"));
+
+        var task = Assert.Single(stage.TaskDefinitions);
+        var configuration = Assert.IsType<MessagingTaskConfiguration>(task.Configuration);
+        Assert.Equal("refund-payment", task.Key);
+        Assert.Equal("payments.refund", configuration.Topic);
+        Assert.Equal("2.1.0", configuration.Version.ToString());
+        Assert.Equal(TaskExecutionMode.Parallel, task.ExecutionMode);
+        Assert.Equal(group.Id, task.ParallelGroupId);
+        Assert.Equal(OnErrorPolicy.Continue, task.OnErrorPolicy);
+        Assert.True(task.HasExecutionCondition);
+
+        Assert.IsType<BadRequestObjectResult>(await context.Page.OnPostUpdateCompensationTaskAsync(
+            "orch-1", plan.OrchestrationVersionId.ToString(), task.Id.ToString(), task.Key, task.Name,
+            "payments.refund", "2.1.0", 0, TaskExecutionMode.Parallel.ToString(), Id.New().ToString(),
+            OnErrorPolicy.Stop.ToString(), true, false, ""));
+
+        AssertCompensationRedirect(await context.Page.OnPostUpdateCompensationTaskAsync(
+            "orch-1", plan.OrchestrationVersionId.ToString(), task.Id.ToString(), "refund-card", "Refund card",
+            "payments.card.refund", "invalid-version", 4, TaskExecutionMode.Sequential.ToString(), string.Empty,
+            OnErrorPolicy.Stop.ToString(), false, false, ""));
+        configuration = Assert.IsType<MessagingTaskConfiguration>(task.Configuration);
+        Assert.Equal("refund-card", task.Key);
+        Assert.Equal("payments.card.refund", configuration.Topic);
+        Assert.Equal("1.0.0", configuration.Version.ToString());
+        Assert.Equal(TaskExecutionMode.Sequential, task.ExecutionMode);
+        Assert.Null(task.ParallelGroupId);
+        Assert.False(task.IsEnabled);
+        Assert.False(task.HasExecutionCondition);
+
+        AssertCompensationRedirect(await context.Page.OnPostUpdateCompensationStageAsync(
+            "orch-1", plan.OrchestrationVersionId.ToString(), stage.Id.ToString(), "rollback-card", "Rollback card",
+            "Updated", 7, false, true, "payload.canRollback"));
+        Assert.Equal(0, stage.Order);
+        Assert.False(stage.IsEnabled);
+        Assert.True(stage.HasExecutionCondition);
+        Assert.NotNull(stage.ExecutionCondition);
+
+        await context.CompensationPlanRepository.Received(5)
+            .Upsert(plan, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task CompensationDesignerMaintainsBranchesRelationsAndCleanupInvariants()
+    {
+        var plan = CreateCompensationPlan();
+        var firstStage = CreateCompensationStage(plan, "rollback-payment", 0);
+        var secondStage = CreateCompensationStage(plan, "release-inventory", 1);
+        var group = new CompensationParallelGroupDefinition
+        {
+            Id = Id.New(),
+            CompensationStageDefinitionId = firstStage.Id,
+            Name = "Rollback work",
+            JoinPolicy = ParallelJoinPolicy.WaitAll,
+            MaxParallelAgents = 3
+        };
+        firstStage.ParallelGroups.Add(group);
+        var task = CreateCompensationTask(firstStage, "refund-payment", group.Id);
+        var context = CreateCompensationContext(plan);
+
+        Assert.IsType<BadRequestObjectResult>(await context.Page.OnPostCreateCompensationBranchAsync(
+            "orch-1", plan.OrchestrationVersionId.ToString(), secondStage.Id.ToString(), ElementType.Stage.ToString(),
+            secondStage.Id.ToString(), firstStage.Id.ToString(), "true"));
+
+        AssertCompensationRedirect(await context.Page.OnPostCreateCompensationBranchAsync(
+            "orch-1", plan.OrchestrationVersionId.ToString(), firstStage.Id.ToString(), ElementType.Task.ToString(),
+            task.Id.ToString(), secondStage.Id.ToString(), "payload.releaseInventory"));
+        var branch = Assert.Single(firstStage.BranchRules);
+        Assert.Equal(ElementType.Task, branch.FromType);
+        Assert.Equal(secondStage.Id, branch.NavigateToId);
+
+        var forwardTaskId = Id.New();
+        var forwardTriggerId = Id.New();
+        AssertCompensationRedirect(await context.Page.OnPostAddCompensationRelationAsync(
+            "orch-1", plan.OrchestrationVersionId.ToString(), task.Id.ToString(), ForwardElementType.Task.ToString(),
+            forwardTaskId.ToString(), CompensationActivationPolicy.AnyCompleted.ToString()));
+        AssertCompensationRedirect(await context.Page.OnPostAddCompensationRelationAsync(
+            "orch-1", plan.OrchestrationVersionId.ToString(), task.Id.ToString(), ForwardElementType.Trigger.ToString(),
+            forwardTriggerId.ToString(), CompensationActivationPolicy.AllCompleted.ToString()));
+        Assert.Equal(2, plan.Relations.Count);
+        Assert.All(plan.Relations, relation => Assert.Equal(CompensationActivationPolicy.AllCompleted, relation.ActivationPolicy));
+
+        AssertCompensationRedirect(await context.Page.OnPostDeleteCompensationParallelGroupAsync(
+            "orch-1", plan.OrchestrationVersionId.ToString(), group.Id.ToString()));
+        Assert.Empty(firstStage.ParallelGroups);
+        Assert.Null(task.ParallelGroupId);
+        Assert.Equal(TaskExecutionMode.Sequential, task.ExecutionMode);
+
+        AssertCompensationRedirect(await context.Page.OnPostDeleteCompensationBranchAsync(
+            "orch-1", plan.OrchestrationVersionId.ToString(), branch.Id.ToString()));
+        Assert.Empty(firstStage.BranchRules);
+        Assert.IsType<NotFoundResult>(await context.Page.OnPostDeleteCompensationBranchAsync(
+            "orch-1", plan.OrchestrationVersionId.ToString(), Id.New().ToString()));
+
+        AssertCompensationRedirect(await context.Page.OnPostDeleteCompensationRelationAsync(
+            "orch-1", plan.OrchestrationVersionId.ToString(), plan.Relations[0].Id.ToString()));
+        Assert.Single(plan.Relations);
+
+        AssertCompensationRedirect(await context.Page.OnPostDeleteCompensationTaskAsync(
+            "orch-1", plan.OrchestrationVersionId.ToString(), task.Id.ToString()));
+        Assert.Empty(firstStage.TaskDefinitions);
+        Assert.Empty(plan.Relations);
+
+        var secondTask = CreateCompensationTask(secondStage, "release-stock");
+        plan.Relations.Add(new CompensationRelation
+        {
+            Id = Id.New(),
+            CompensationPlanId = plan.Id,
+            CompensationTaskId = secondTask.Id,
+            ForwardElementType = ForwardElementType.Task,
+            ForwardElementId = forwardTaskId
+        });
+        firstStage.BranchRules.Add(new CompensationBranchRuleDefinition
+        {
+            Id = Id.New(),
+            CompensationStageDefinitionId = firstStage.Id,
+            FromType = ElementType.Stage,
+            FromId = firstStage.Id,
+            Condition = CreateCondition("true"),
+            NavigateToType = ElementType.Stage,
+            NavigateToId = secondStage.Id
+        });
+
+        AssertCompensationRedirect(await context.Page.OnPostDeleteCompensationStageAsync(
+            "orch-1", plan.OrchestrationVersionId.ToString(), secondStage.Id.ToString()));
+        Assert.Single(plan.StageDefinitions);
+        Assert.Empty(firstStage.BranchRules);
+        Assert.Empty(plan.Relations);
+        Assert.Equal(0, firstStage.Order);
+    }
+
+    [Fact]
+    public async Task CompensationDesignerCreatesAndDeletesPlanOnlyForEditableVersion()
+    {
+        var missingPlanContext = CreateCompensationContext(null);
+        var versionId = missingPlanContext.CompensationVersionId;
+
+        AssertCompensationRedirect(await missingPlanContext.Page.OnPostCreateCompensationStageAsync(
+            "orch-1", versionId, "rollback", "Rollback", ""));
+        var createdPlan = missingPlanContext.CompensationPlanRepository.ReceivedCalls()
+            .Select(call => call.GetArguments().FirstOrDefault())
+            .OfType<CompensationPlanDefinition>()
+            .Single();
+        Assert.Equal(versionId, createdPlan.OrchestrationVersionId.ToString());
+        Assert.Single(createdPlan.StageDefinitions);
+
+        AssertCompensationRedirect(await missingPlanContext.Page.OnPostDeleteCompensationPlanAsync("orch-1", versionId));
+        await missingPlanContext.CompensationPlanRepository.Received(1)
+            .DeleteByVersionId(createdPlan.OrchestrationVersionId, Arg.Any<CancellationToken>());
+
+        var deployedContext = CreateCompensationContext(CreateCompensationPlan(), OrchestrationVersionStatus.Deployed);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => deployedContext.Page.OnPostCreateCompensationStageAsync(
+            "orch-1", deployedContext.CompensationVersionId, "blocked", "Blocked", ""));
+
+        var draftContext = CreateCompensationContext(CreateCompensationPlan());
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => draftContext.Page.OnPostCreateCompensationStageAsync(
+            "another-orchestration", draftContext.CompensationVersionId, "blocked", "Blocked", ""));
+
+        var noRepositoryContext = CreateContext();
+        var noRepositoryPage = new VersionDetailsModel(
+            noRepositoryContext.OrchestrationService,
+            noRepositoryContext.VersionService,
+            noRepositoryContext.ReviewService,
+            noRepositoryContext.StageService,
+            noRepositoryContext.TaskService,
+            noRepositoryContext.TriggerService,
+            noRepositoryContext.SchemaContractCatalog,
+            Options.Create(new OrchestratorDesignWebUIOptions()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => noRepositoryPage.OnPostCreateCompensationStageAsync(
+            "orch-1", "version-1", "blocked", "Blocked", ""));
+    }
+
     private static TestContext CreateContext()
     {
         var orchestrationService = Substitute.For<IOrchestrationApplicationService>();
@@ -1478,6 +1712,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         var taskService = Substitute.For<ITaskApplicationService>();
         var triggerService = Substitute.For<ITriggerBindingApplicationService>();
         var schemaContractCatalog = Substitute.For<ISchemaContractCatalog>();
+        var compensationPlanRepository = Substitute.For<ICompensationPlanRepository>();
         var stages = new[] { CreateStage("stage-1", 1), CreateStage("stage-0", 0) };
         var trigger = CreateTrigger();
 
@@ -1569,9 +1804,114 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
             taskService,
             triggerService,
             schemaContractCatalog,
-            Options.Create(new OrchestratorDesignWebUIOptions { DefaultSchemaRegistryProviderKey = "knowl" }));
+            Options.Create(new OrchestratorDesignWebUIOptions { DefaultSchemaRegistryProviderKey = "knowl" }),
+            compensationPlanRepository);
 
-        return new TestContext(page, orchestrationService, versionService, reviewService, stageService, triggerService, schemaContractCatalog);
+        return new TestContext(
+            page,
+            orchestrationService,
+            versionService,
+            reviewService,
+            stageService,
+            taskService,
+            triggerService,
+            schemaContractCatalog,
+            compensationPlanRepository,
+            string.Empty);
+    }
+
+    private static TestContext CreateCompensationContext(
+        CompensationPlanDefinition plan,
+        OrchestrationVersionStatus status = OrchestrationVersionStatus.Draft)
+    {
+        var context = CreateContext();
+        var versionId = plan?.OrchestrationVersionId ?? Id.New();
+        context.VersionService.GetById(Arg.Any<GetOrchestrationVersionByIdQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(new OrchestrationVersionModel
+            {
+                Id = versionId.ToString(),
+                OrchestrationDefinitionId = "orch-1",
+                Version = "2.0.0",
+                VersionLabel = "v2",
+                Status = status
+            }));
+        context.CompensationPlanRepository
+            .GetByVersionId(versionId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(plan));
+        context.CompensationPlanRepository
+            .Upsert(Arg.Any<CompensationPlanDefinition>(), Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask);
+        context.CompensationPlanRepository
+            .DeleteByVersionId(Arg.Any<Id>(), Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask);
+        return context with { CompensationVersionId = versionId.ToString() };
+    }
+
+    private static CompensationPlanDefinition CreateCompensationPlan()
+        => new()
+        {
+            Id = Id.New(),
+            OrchestrationVersionId = Id.New()
+        };
+
+    private static CompensationStageDefinition CreateCompensationStage(
+        CompensationPlanDefinition plan,
+        string key,
+        int order)
+    {
+        var stage = new CompensationStageDefinition
+        {
+            Id = Id.New(),
+            CompensationPlanId = plan.Id,
+            Key = key,
+            Name = key,
+            Order = order,
+            IsEnabled = true
+        };
+        plan.StageDefinitions.Add(stage);
+        return stage;
+    }
+
+    private static CompensationTaskDefinition CreateCompensationTask(
+        CompensationStageDefinition stage,
+        string key,
+        Id? groupId = null)
+    {
+        var task = new CompensationTaskDefinition
+        {
+            Id = Id.New(),
+            CompensationStageDefinitionId = stage.Id,
+            Key = key,
+            Name = key,
+            Order = stage.TaskDefinitions.Count,
+            Kind = TaskKind.Messaging,
+            ExecutionMode = groupId.HasValue ? TaskExecutionMode.Parallel : TaskExecutionMode.Sequential,
+            ParallelGroupId = groupId,
+            Configuration = new MessagingTaskConfiguration
+            {
+                Topic = $"commands.{key}",
+                Version = new SemanticVersion(1, 0, 0)
+            },
+            DispatchType = TaskDispatchType.FireAndForget,
+            IsEnabled = true
+        };
+        stage.TaskDefinitions.Add(task);
+        return task;
+    }
+
+    private static ExecutionCondition CreateCondition(string expression)
+        => new()
+        {
+            Engine = EngineType.DSL,
+            Configuration = new DslConditionConfiguration { Expression = new Expression(expression) }
+        };
+
+    private static void AssertCompensationRedirect(IActionResult result)
+    {
+        var redirect = Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal("/OrchestrationVersions/Details", redirect.PageName);
+        Assert.Equal("compensation-designer", redirect.Fragment);
+        Assert.Equal("compensation", redirect.RouteValues!["designView"]);
     }
 
     private static OrchestrationDefinitionModel CreateOrchestration()
@@ -1752,8 +2092,11 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         IOrchestrationVersionApplicationService VersionService,
         IOrchestrationVersionReviewApplicationService ReviewService,
         IStageApplicationService StageService,
+        ITaskApplicationService TaskService,
         ITriggerBindingApplicationService TriggerService,
-        ISchemaContractCatalog SchemaContractCatalog);
+        ISchemaContractCatalog SchemaContractCatalog,
+        ICompensationPlanRepository CompensationPlanRepository,
+        string CompensationVersionId);
 
     private sealed class ModelLevelInvalidInput : IValidatableObject
     {
@@ -1785,5 +2128,9 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
     {
         var json = Assert.IsType<JsonResult>(result);
         return System.Text.Json.JsonSerializer.SerializeToDocument(json.Value);
+    }
+    private sealed class NonDslConditionConfiguration : IConditionConfiguration
+    {
+        public EngineType Engine => EngineType.DSL;
     }
 }

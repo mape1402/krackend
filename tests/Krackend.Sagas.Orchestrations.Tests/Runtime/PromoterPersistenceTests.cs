@@ -119,6 +119,36 @@ public sealed class PromoterPersistenceTests
         Assert.Equal("InstancePromoted", transition.TransitionType);
     }
 
+    [Theory]
+    [InlineData("trigger:binding-1", "binding-1")]
+    [InlineData("backchannel:binding-1", null)]
+    public async Task PromotionPersistsTriggerIdentityOnlyForTriggerIngressKeys(
+        string ingressConfigurationKey,
+        string? expectedTriggerBindingId)
+    {
+        var fixture = new PromotionFixture();
+
+        var result = await fixture.Promoter.PromoteToInstanceAsync(new PromotionRequest
+        {
+            ArtifactId = fixture.ResolvedArtifact.RuntimeArtifact.Id.ToString(),
+            IngressConfigurationKey = ingressConfigurationKey,
+            Payload = JsonNode.Parse("{\"orderId\":\"order-1\"}")
+        });
+
+        Assert.True(result.Success);
+        var instance = Assert.Single(fixture.Instances);
+        if (expectedTriggerBindingId is null)
+        {
+            Assert.False(instance.Metadata.ContainsKey("TriggerBindingId"));
+        }
+        else
+        {
+            Assert.Equal(
+                expectedTriggerBindingId,
+                instance.Metadata["TriggerBindingId"]!.GetValue<string>());
+        }
+    }
+
     private sealed class PromotionFixture
     {
         public PromotionFixture(bool atomicStartIdempotency = false)

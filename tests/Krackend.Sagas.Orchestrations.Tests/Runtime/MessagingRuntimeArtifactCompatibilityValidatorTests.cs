@@ -1259,6 +1259,354 @@ public sealed class MessagingRuntimeArtifactCompatibilityValidatorTests
     }
 
     [Fact]
+    public async Task ValidateAsync_AcceptsAStandaloneExplicitCompensationTask()
+    {
+        var compensationTask = CompensationTask("release");
+        var artifact = CreateArtifact() with
+        {
+            CompensationPlan = new CompensationPlanArtifact(
+                Id.New(),
+                [new CompensationStageArtifact(
+                    Id.New(), "rollback", "Rollback", 0, true, DisabledCondition(),
+                    [compensationTask], [], [])],
+                [])
+        };
+
+        var result = await ValidateAsync(artifact);
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task ValidateAsync_RejectsAParallelCompensationTaskWithoutAGroup()
+    {
+        var compensationTask = CompensationTask("release") with { ExecutionMode = TaskExecutionMode.Parallel };
+        var artifact = CreateArtifact() with
+        {
+            CompensationPlan = new CompensationPlanArtifact(
+                Id.New(),
+                [new CompensationStageArtifact(
+                    Id.New(), "rollback", "Rollback", 0, true, DisabledCondition(),
+                    [compensationTask], [], [])],
+                [])
+        };
+
+        AssertFailure(await ValidateAsync(artifact), "CompensationParallelModeInvalid");
+    }
+
+    [Fact]
+    public async Task ValidateAsync_RejectsANonPositiveCompensationParallelismCeiling()
+    {
+        var groupId = Id.New();
+        var compensationTask = CompensationTask("release") with
+        {
+            ExecutionMode = TaskExecutionMode.Parallel,
+            ParallelGroupId = groupId
+        };
+        var artifact = CreateArtifact() with
+        {
+            CompensationPlan = new CompensationPlanArtifact(
+                Id.New(),
+                [new CompensationStageArtifact(
+                    Id.New(), "rollback", "Rollback", 0, true, DisabledCondition(),
+                    [compensationTask], [new ParallelGroupArtifact(groupId, ParallelJoinPolicy.WaitAll, 0)], [])],
+                [])
+        };
+
+        AssertFailure(await ValidateAsync(artifact), "CompensationParallelismInvalid");
+    }
+
+    [Fact]
+    public async Task ValidateAsync_RejectsEveryExplicitCompensationIdentityConflict()
+    {
+        var task = CompensationTask("undo");
+        var stage = CompensationStage("rollback", 1, [task]);
+
+        var duplicateStageId = stage with { Key = "other" };
+        AssertFailure(await ValidateAsync(WithCompensation([stage, duplicateStageId])),
+            "CompensationGraphIdentityConflict");
+
+        var duplicateStageKey = CompensationStage("ROLLBACK", 2, [CompensationTask("other")]);
+        AssertFailure(await ValidateAsync(WithCompensation([stage, duplicateStageKey])),
+            "CompensationGraphIdentityConflict");
+
+        var duplicateTask = CompensationTask("other") with { Id = task.Id };
+        AssertFailure(await ValidateAsync(WithCompensation([
+            stage,
+            CompensationStage("cleanup", 2, [duplicateTask])
+        ])), "CompensationGraphIdentityConflict");
+    }
+
+    [Fact]
+    public async Task ValidateAsync_RejectsDanglingAndUnsupportedCompensationRelations()
+    {
+        var trigger = EventTrigger("events.sales.created");
+        var forwardTask = MessagingTask("forward");
+        var compensationTask = CompensationTask("undo");
+        var stage = CompensationStage("rollback", 1, [compensationTask]);
+        var artifact = CreateArtifact(
+            stages: [Stage("forward", 1, tasks: [forwardTask])],
+            triggers: [trigger]);
+
+        async Task AssertRelationFailure(CompensationRelationArtifact relation)
+        {
+            var candidate = artifact with
+            {
+                CompensationPlan = CompensationPlan([stage], [relation])
+            };
+            AssertFailure(await ValidateAsync(candidate), "CompensationRelationTargetNotFound");
+        }
+
+        await AssertRelationFailure(new CompensationRelationArtifact(
+            Id.New(), ForwardElementType.Task, forwardTask.Id, Id.New()));
+        await AssertRelationFailure(new CompensationRelationArtifact(
+            Id.New(), ForwardElementType.Task, Id.New(), compensationTask.Id));
+        await AssertRelationFailure(new CompensationRelationArtifact(
+            Id.New(), ForwardElementType.Trigger, Id.New(), compensationTask.Id));
+        await AssertRelationFailure(new CompensationRelationArtifact(
+            Id.New(), (ForwardElementType)int.MaxValue, trigger.Id, compensationTask.Id));
+    }
+
+    [Fact]
+    public async Task ValidateAsync_RejectsMixedActivationPoliciesForTheSameCompensationTask()
+    {
+        var trigger = EventTrigger("events.sales.created");
+        var forwardTask = MessagingTask("forward");
+        var compensationTask = CompensationTask("undo");
+        var artifact = CreateArtifact(
+            stages: [Stage("forward", 1, tasks: [forwardTask])],
+            triggers: [trigger]) with
+        {
+            CompensationPlan = CompensationPlan(
+                [CompensationStage("rollback", 1, [compensationTask])],
+                [
+                    new CompensationRelationArtifact(
+                        Id.New(), ForwardElementType.Task, forwardTask.Id, compensationTask.Id,
+                        CompensationActivationPolicy.AnyCompleted),
+                    new CompensationRelationArtifact(
+                        Id.New(), ForwardElementType.Trigger, trigger.Id, compensationTask.Id,
+                        CompensationActivationPolicy.AllCompleted)
+                ])
+        };
+
+        AssertFailure(await ValidateAsync(artifact), "CompensationActivationPolicyConflict");
+    }
+
+    [Fact]
+    public async Task ValidateAsync_RejectsInvalidCompensationStageAndBranchConditions()
+    {
+        var invalidStage = CompensationStage("rollback", 1, [CompensationTask("undo")]) with
+        {
+            ExecutionCondition = EnabledCondition(string.Empty)
+        };
+        AssertFailure(await ValidateAsync(WithCompensation([invalidStage])), "ConditionExpressionMissing");
+
+        var first = CompensationStage("rollback", 1, [CompensationTask("undo")]);
+        var second = CompensationStage("cleanup", 2, [CompensationTask("cleanup")]);
+        first = first with
+        {
+            BranchRules =
+            [
+                new BranchRuleArtifact(
+                    Id.New(), ElementType.Stage, first.Id, EnabledCondition(string.Empty),
+                    ElementType.Stage, second.Id)
+            ]
+        };
+        AssertFailure(await ValidateAsync(WithCompensation([first, second])), "ConditionExpressionMissing");
+    }
+
+    [Fact]
+    public async Task ValidateAsync_RejectsInvalidCompensationBranchSourcesAndTargets()
+    {
+        var task = CompensationTask("undo");
+        var first = CompensationStage("rollback", 1, [task]);
+        var second = CompensationStage("cleanup", 2, [CompensationTask("cleanup")]);
+
+        async Task AssertBranchFailure(BranchRuleArtifact branch, string code, bool reverseStages = false)
+        {
+            var source = first with { BranchRules = [branch] };
+            var stages = reverseStages ? new[] { second, source } : new[] { source, second };
+            AssertFailure(await ValidateAsync(WithCompensation(stages)), code);
+        }
+
+        await AssertBranchFailure(
+            BranchRule(ElementType.Stage, Id.New(), ElementType.Stage, second.Id),
+            "CompensationBranchSourceNotFound");
+        await AssertBranchFailure(
+            BranchRule(ElementType.Orchestration, first.Id, ElementType.Stage, second.Id),
+            "CompensationBranchSourceNotFound");
+        await AssertBranchFailure(
+            BranchRule(ElementType.Task, task.Id, ElementType.Task, second.Id),
+            "CompensationBranchTargetInvalid");
+        await AssertBranchFailure(
+            BranchRule(ElementType.Task, task.Id, ElementType.Stage, Id.New()),
+            "CompensationBranchTargetInvalid");
+
+        var backwards = second with
+        {
+            BranchRules = [BranchRule(ElementType.Stage, second.Id, ElementType.Stage, first.Id)]
+        };
+        AssertFailure(await ValidateAsync(WithCompensation([first, backwards])),
+            "CompensationBranchTargetInvalid");
+    }
+
+    [Fact]
+    public async Task ValidateAsync_RejectsInvalidCompensationGroupAssignmentsAndAdapters()
+    {
+        var groupId = Id.New();
+        var parallel = CompensationTask("undo") with
+        {
+            ExecutionMode = TaskExecutionMode.Parallel,
+            ParallelGroupId = groupId
+        };
+        var group = new ParallelGroupArtifact(groupId, ParallelJoinPolicy.WaitAll, 2);
+        AssertFailure(await ValidateAsync(WithCompensation([
+            CompensationStage("rollback", 1, [parallel], [group, group])
+        ])), "CompensationParallelGroupIdentityConflict");
+
+        AssertFailure(await ValidateAsync(WithCompensation([
+            CompensationStage("rollback", 1, [parallel])
+        ])), "CompensationParallelGroupNotFound");
+
+        var sequentialInGroup = CompensationTask("undo") with { ParallelGroupId = groupId };
+        AssertFailure(await ValidateAsync(WithCompensation([
+            CompensationStage("rollback", 1, [sequentialInGroup], [group])
+        ])), "CompensationParallelModeInvalid");
+
+        var unsupported = CompensationTask("undo") with { Kind = TaskKind.Http };
+        AssertFailure(await ValidateAsync(WithCompensation([
+            CompensationStage("rollback", 1, [unsupported])
+        ])), "CompensationTaskRuntimeAdapterNotConfigured");
+
+        var invalidAdapterPayload = CompensationTask("undo") with
+        {
+            Configuration = MessagingConfiguration(string.Empty)
+        };
+        AssertFailure(await ValidateAsync(WithCompensation([
+            CompensationStage("rollback", 1, [invalidAdapterPayload])
+        ])), "CompensationMessagingTopicMissing");
+    }
+
+    [Fact]
+    public async Task ValidateAsync_AppliesPoliciesConditionsAndTransformationsToCompensationTasks()
+    {
+        var retry = CompensationTask("retry") with
+        {
+            RetryPolicy = new RetryPolicyArtifact(
+                -1,
+                RetryStrategyType.Fixed,
+                new FixedRetryStrategyArtifact(Duration.FromSeconds(1)),
+                [],
+                true)
+        };
+        AssertFailure(await ValidateAsync(WithCompensation([
+            CompensationStage("rollback", 1, [retry])
+        ])), "RetryMaxRetriesInvalid");
+
+        var timeout = CompensationTask("timeout") with
+        {
+            TimeoutPolicy = new TimeoutPolicyArtifact(
+                Duration.FromSeconds(0),
+                TimeoutBehavior.Fail,
+                new FailTimeoutBehaviorPolicyArtifact("TIMEOUT"))
+        };
+        AssertFailure(await ValidateAsync(WithCompensation([
+            CompensationStage("rollback", 1, [timeout])
+        ])), "TimeoutDurationInvalid");
+
+        var condition = CompensationTask("condition") with
+        {
+            ExecutionCondition = EnabledCondition(string.Empty)
+        };
+        AssertFailure(await ValidateAsync(WithCompensation([
+            CompensationStage("rollback", 1, [condition])
+        ])), "ConditionExpressionMissing");
+
+        var transformation = CompensationTask("transform") with
+        {
+            Transformation = EnabledTransformation(string.Empty)
+        };
+        AssertFailure(await ValidateAsync(WithCompensation([
+            CompensationStage("rollback", 1, [transformation])
+        ])), "TransformationDslMissing");
+    }
+
+    [Fact]
+    public async Task ValidateAsync_AcceptsACompleteParallelBranchedCompensationGraph()
+    {
+        var groupId = Id.New();
+        var parallel = CompensationTask("undo") with
+        {
+            ExecutionMode = TaskExecutionMode.Parallel,
+            ParallelGroupId = groupId
+        };
+        var first = CompensationStage(
+            "rollback",
+            1,
+            [parallel],
+            [new ParallelGroupArtifact(groupId, ParallelJoinPolicy.WaitAll, 2)]);
+        var second = CompensationStage("cleanup", 2, [CompensationTask("cleanup")]);
+        first = first with
+        {
+            BranchRules = [BranchRule(ElementType.Task, parallel.Id, ElementType.Stage, second.Id)]
+        };
+
+        var result = await ValidateAsync(WithCompensation([first, second]));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task ValidateAsync_AcceptsNullOptionalCompensationCollectionsAndConsistentRelations()
+    {
+        var empty = CreateArtifact() with
+        {
+            TriggerBindings = null!,
+            StageDefinitions = null!,
+            CompensationPlan = new CompensationPlanArtifact(Id.New(), null!, null!)
+        };
+        Assert.True((await ValidateAsync(empty)).Succeeded);
+
+        var sparseStage = CompensationStage("rollback", 1) with
+        {
+            TaskDefinitions = null!,
+            ParallelGroups = null!,
+            BranchRules = null!,
+        };
+        Assert.True((await ValidateAsync(WithCompensation([sparseStage]))).Succeeded);
+
+        var standalone = WithCompensation([
+            CompensationStage("standalone", 1, tasks: [CompensationTask("undo-standalone")])
+        ]) with
+        {
+            StageDefinitions = null!
+        };
+        Assert.True((await ValidateAsync(standalone)).Succeeded);
+
+        var trigger = EventTrigger("events.sales.created");
+        var forwardTask = MessagingTask("forward");
+        var compensationTask = CompensationTask("undo") with { OnErrorPolicy = OnErrorPolicy.Continue };
+        var disabledTask = CompensationTask("disabled") with { IsEnabled = false };
+        var artifact = CreateArtifact(
+            stages: [Stage("forward", 1, tasks: [forwardTask])],
+            triggers: [trigger]) with
+        {
+            CompensationPlan = CompensationPlan(
+                [CompensationStage("rollback", 1, [compensationTask, disabledTask])],
+                [
+                    new CompensationRelationArtifact(
+                        Id.New(), ForwardElementType.Task, forwardTask.Id, compensationTask.Id),
+                    new CompensationRelationArtifact(
+                        Id.New(), ForwardElementType.Trigger, trigger.Id, compensationTask.Id)
+                ])
+        };
+
+        var result = await ValidateAsync(artifact);
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+    }
+
+    [Fact]
     public void PrivateValidationHelpersCoverNonMessagingAndNullOptionalBranches()
     {
         Assert.True(InvokePrivate<RuntimeArtifactCompatibilityValidationResult>(
@@ -1455,6 +1803,32 @@ public sealed class MessagingRuntimeArtifactCompatibilityValidatorTests
             null,
             TaskDispatchType.FireAndWaitCallback,
             true);
+
+    private static CompensationTaskArtifact CompensationTask(string key)
+        => new(
+            Id.New(), key, key, 0, string.Empty, TaskKind.Messaging,
+            TaskExecutionMode.Sequential, null, DisabledCondition(), DisabledTransformation(),
+            MessagingConfiguration($"commands.{key}"), null, null, OnErrorPolicy.Stop,
+            TaskDispatchType.FireAndForget, true);
+
+    private static CompensationStageArtifact CompensationStage(
+        string key,
+        int order,
+        IReadOnlyList<CompensationTaskArtifact>? tasks = null,
+        IReadOnlyList<ParallelGroupArtifact>? groups = null)
+        => new(
+            Id.New(), key, key, order, true, DisabledCondition(),
+            tasks ?? [], groups ?? [], []);
+
+    private static CompensationPlanArtifact CompensationPlan(
+        IReadOnlyList<CompensationStageArtifact> stages,
+        IReadOnlyList<CompensationRelationArtifact>? relations = null)
+        => new(Id.New(), stages, relations ?? []);
+
+    private static OrchestrationArtifact WithCompensation(
+        IReadOnlyList<CompensationStageArtifact> stages,
+        IReadOnlyList<CompensationRelationArtifact>? relations = null)
+        => CreateArtifact() with { CompensationPlan = CompensationPlan(stages, relations) };
 
     private static TaskArtifact HttpTask(string key)
         => MessagingTask(key) with

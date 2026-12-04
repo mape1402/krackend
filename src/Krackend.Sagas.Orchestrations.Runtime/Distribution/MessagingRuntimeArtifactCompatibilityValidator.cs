@@ -181,6 +181,192 @@ public sealed class MessagingRuntimeArtifactCompatibilityValidator : IRuntimeArt
             }
         }
 
+        var compensationPlanResult = ValidateCompensationPlan(artifact);
+        if (!compensationPlanResult.Succeeded)
+        {
+            return compensationPlanResult;
+        }
+
+        return RuntimeArtifactCompatibilityValidationResult.Success();
+    }
+
+    private RuntimeArtifactCompatibilityValidationResult ValidateCompensationPlan(OrchestrationArtifact artifact)
+    {
+        var plan = artifact.CompensationPlan;
+        if (plan is null)
+        {
+            return RuntimeArtifactCompatibilityValidationResult.Success();
+        }
+
+        var stages = (plan.StageDefinitions ?? []).OrderBy(stage => stage.Order).ToArray();
+        var tasks = stages.SelectMany(stage => stage.TaskDefinitions ?? []).ToArray();
+        if (stages.Select(stage => stage.Id).Distinct().Count() != stages.Length ||
+            stages.Select(stage => stage.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count() != stages.Length ||
+            tasks.Select(task => task.Id).Distinct().Count() != tasks.Length)
+        {
+            return Failure(
+                "CompensationGraphIdentityConflict",
+                "The explicit compensation graph contains duplicate stage or task identities.");
+        }
+
+        var forwardTaskIds = (artifact.StageDefinitions ?? [])
+            .SelectMany(stage => stage.TaskDefinitions ?? [])
+            .Select(task => task.Id)
+            .ToHashSet();
+        var triggerIds = (artifact.TriggerBindings ?? []).Select(trigger => trigger.Id).ToHashSet();
+        var taskIds = tasks.Select(task => task.Id).ToHashSet();
+        foreach (var relation in plan.Relations ?? [])
+        {
+            if (!taskIds.Contains(relation.CompensationTaskId) ||
+                relation.ForwardElementType is not (ForwardElementType.Task or ForwardElementType.Trigger) ||
+                relation.ForwardElementType == ForwardElementType.Task && !forwardTaskIds.Contains(relation.ForwardElementId) ||
+                relation.ForwardElementType == ForwardElementType.Trigger && !triggerIds.Contains(relation.ForwardElementId))
+            {
+                return Failure(
+                    "CompensationRelationTargetNotFound",
+                    $"Compensation relation '{relation.Id}' contains a forward or compensation element that does not exist.");
+            }
+        }
+
+        foreach (var relationGroup in (plan.Relations ?? []).GroupBy(relation => relation.CompensationTaskId))
+        {
+            if (relationGroup.Select(relation => relation.ActivationPolicy).Distinct().Count() > 1)
+            {
+                return Failure(
+                    "CompensationActivationPolicyConflict",
+                    $"Compensation task '{relationGroup.Key}' mixes activation policies across its forward relations.");
+            }
+        }
+
+        foreach (var stage in stages)
+        {
+            var stageCondition = ValidateCondition(stage.ExecutionCondition, $"compensation stage '{stage.Key}'");
+            if (!stageCondition.Succeeded)
+            {
+                return stageCondition;
+            }
+
+            var branchResult = ValidateCompensationBranches(stage, stages);
+            if (!branchResult.Succeeded)
+            {
+                return branchResult;
+            }
+
+            var stageGroups = stage.ParallelGroups ?? [];
+            if (stageGroups.Select(group => group.Id).Distinct().Count() != stageGroups.Count)
+            {
+                return Failure(
+                    "CompensationParallelGroupIdentityConflict",
+                    $"Compensation stage '{stage.Key}' contains duplicate parallel group identities.");
+            }
+            if (stageGroups.Any(group => group.MaxParallelAgents is <= 0))
+            {
+                return Failure(
+                    "CompensationParallelismInvalid",
+                    $"Compensation stage '{stage.Key}' contains a parallelism ceiling that is not greater than zero.");
+            }
+
+            var groups = stageGroups.Select(group => group.Id).ToHashSet();
+            foreach (var task in stage.TaskDefinitions?.Where(task => task.IsEnabled) ?? [])
+            {
+                if (task.ParallelGroupId.HasValue && !groups.Contains(task.ParallelGroupId.Value))
+                {
+                    return Failure(
+                        "CompensationParallelGroupNotFound",
+                        $"Compensation task '{task.Key}' references a parallel group that does not exist in stage '{stage.Key}'.");
+                }
+                if (task.ExecutionMode == TaskExecutionMode.Parallel && !task.ParallelGroupId.HasValue ||
+                    task.ExecutionMode != TaskExecutionMode.Parallel && task.ParallelGroupId.HasValue)
+                {
+                    return Failure(
+                        "CompensationParallelModeInvalid",
+                        $"Compensation task '{task.Key}' must use parallel execution exactly when it belongs to a parallel group.");
+                }
+
+                if (!_adapterRegistry.TryGet(task.Kind, out var adapter))
+                {
+                    return Failure(
+                        "CompensationTaskRuntimeAdapterNotConfigured",
+                        $"Compensation task '{task.Key}' in stage '{stage.Key}' uses '{task.Kind}', but no runtime task adapter is configured.");
+                }
+
+                var compensation = new CompensationArtifact(
+                    task.Kind,
+                    task.Transformation,
+                    task.ExecutionCondition,
+                    task.Configuration,
+                    task.RetryPolicy,
+                    task.TimeoutPolicy,
+                    task.DispatchType,
+                    task.OnErrorPolicy);
+                var syntheticTask = new TaskArtifact(
+                    task.Id,
+                    task.Key,
+                    task.Name,
+                    task.Order,
+                    task.Notes,
+                    task.Kind,
+                    task.ExecutionMode,
+                    task.ParallelGroupId,
+                    task.ExecutionCondition,
+                    task.Transformation,
+                    task.Configuration,
+                    task.RetryPolicy,
+                    task.TimeoutPolicy,
+                    task.OnErrorPolicy,
+                    compensation,
+                    task.DispatchType,
+                    task.IsEnabled);
+                var adapterResult = adapter.ValidateCompensation(syntheticTask, stage.Key);
+                if (!adapterResult.Succeeded)
+                {
+                    return adapterResult;
+                }
+
+                var retryResult = ValidateRetryPolicy(task.RetryPolicy, $"compensation task '{task.Key}'");
+                if (!retryResult.Succeeded) return retryResult;
+                var timeoutResult = ValidateTimeoutPolicy(task.TimeoutPolicy, $"compensation task '{task.Key}'");
+                if (!timeoutResult.Succeeded) return timeoutResult;
+                var conditionResult = ValidateCondition(task.ExecutionCondition, $"compensation task '{task.Key}'");
+                if (!conditionResult.Succeeded) return conditionResult;
+                var transformationResult = ValidateTransformation(task.Transformation, $"compensation task '{task.Key}'");
+                if (!transformationResult.Succeeded) return transformationResult;
+            }
+        }
+
+        return RuntimeArtifactCompatibilityValidationResult.Success();
+    }
+
+    private static RuntimeArtifactCompatibilityValidationResult ValidateCompensationBranches(
+        CompensationStageArtifact stage,
+        IReadOnlyCollection<CompensationStageArtifact> stages)
+    {
+        var sourceIds = (stage.TaskDefinitions ?? []).Select(task => task.Id).Append(stage.Id).ToHashSet();
+        foreach (var rule in stage.BranchRules ?? [])
+        {
+            if (!sourceIds.Contains(rule.FromId) ||
+                rule.FromType is not (ElementType.Stage or ElementType.Task))
+            {
+                return Failure(
+                    "CompensationBranchSourceNotFound",
+                    $"Compensation branch '{rule.Id}' in stage '{stage.Key}' has an invalid source.");
+            }
+
+            var target = stages.FirstOrDefault(candidate => candidate.Id == rule.NavigateToId);
+            if (rule.NavigateToType != ElementType.Stage || target is null || target.Order <= stage.Order)
+            {
+                return Failure(
+                    "CompensationBranchTargetInvalid",
+                    $"Compensation branch '{rule.Id}' in stage '{stage.Key}' must target an existing later stage.");
+            }
+
+            var conditionResult = ValidateCondition(rule.Condition, $"compensation branch '{rule.Id}'");
+            if (!conditionResult.Succeeded)
+            {
+                return conditionResult;
+            }
+        }
+
         return RuntimeArtifactCompatibilityValidationResult.Success();
     }
 

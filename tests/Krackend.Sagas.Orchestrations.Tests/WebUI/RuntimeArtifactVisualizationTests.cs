@@ -22,6 +22,31 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class RuntimeArtifactVisualizationTests
 {
     [Fact]
+    public void RoadmapRejectsArtifactsWithoutRequiredGraphCollections()
+    {
+        var builder = new ArtifactRoadmapBuilder();
+        var artifact = Artifact([]);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            builder.Build(artifact with { TriggerBindings = null! }));
+        Assert.Throws<InvalidOperationException>(() =>
+            builder.Build(artifact with { StageDefinitions = null! }));
+    }
+
+    [Fact]
+    public void RuntimeArtifactRoadmapIsNullBeforeTheArtifactIsLoaded()
+    {
+        var page = new DetailModel(
+            Substitute.For<IRuntimeArtifactRepository>(),
+            Substitute.For<IRuntimeIngressConfigurationRepository>(),
+            Substitute.For<IRuntimeArtifactSerializer>(),
+            new ArtifactRoadmapBuilder(),
+            []);
+
+        Assert.Null(page.Roadmap);
+    }
+
+    [Fact]
     public void RoadmapBuildsOneValidReadOnlyFlowForMultipleTriggersParallelTasksAndBranches()
     {
         var groupId = Id.New();

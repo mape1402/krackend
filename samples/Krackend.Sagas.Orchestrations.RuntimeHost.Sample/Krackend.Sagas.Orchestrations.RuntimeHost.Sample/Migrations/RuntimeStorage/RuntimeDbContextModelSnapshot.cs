@@ -30,6 +30,12 @@ namespace Krackend.Sagas.Orchestrations.RuntimeHost.Sample.Migrations.RuntimeSto
                     b.Property<byte[]>("Id")
                         .HasColumnType("binary(16)");
 
+                    b.Property<byte[]>("CompensationPlanExecutionId")
+                        .HasColumnType("binary(16)");
+
+                    b.Property<byte[]>("CompensationTaskDefinitionId")
+                        .HasColumnType("binary(16)");
+
                     b.Property<string>("CompensationTaskKey")
                         .IsRequired()
                         .HasMaxLength(256)
@@ -59,7 +65,6 @@ namespace Krackend.Sagas.Orchestrations.RuntimeHost.Sample.Migrations.RuntimeSto
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<byte[]>("SourceTaskExecutionId")
-                        .IsRequired()
                         .HasColumnType("binary(16)");
 
                     b.Property<DateTime?>("StartedOnUtc")
@@ -74,11 +79,60 @@ namespace Krackend.Sagas.Orchestrations.RuntimeHost.Sample.Migrations.RuntimeSto
 
                     b.HasIndex("OrchestrationInstanceId");
 
+                    b.HasIndex("CompensationPlanExecutionId", "CompensationTaskDefinitionId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_CompensationExecutions_PlanExecution_TaskDefinition")
+                        .HasFilter("[CompensationPlanExecutionId] IS NOT NULL AND [CompensationTaskDefinitionId] IS NOT NULL");
+
                     b.HasIndex("OrchestrationInstanceId", "SourceTaskExecutionId", "CompensationTaskKey")
                         .IsUnique()
-                        .HasDatabaseName("IX_CompensationExecutions_Instance_SourceTask_CompensationTask");
+                        .HasDatabaseName("IX_CompensationExecutions_Instance_SourceTask_CompensationTask")
+                        .HasFilter("[SourceTaskExecutionId] IS NOT NULL");
 
                     b.ToTable("CompensationExecutions", "Runtime");
+                });
+
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.Abstractions.Runtime.CompensationPlanExecution", b =>
+                {
+                    b.Property<byte[]>("Id")
+                        .HasColumnType("binary(16)");
+
+                    b.Property<byte[]>("CompensationPlanId")
+                        .IsRequired()
+                        .HasColumnType("binary(16)");
+
+                    b.Property<DateTime?>("CompletedOnUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ErrorMessage")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)");
+
+                    b.Property<DateTime>("LastUpdatedOnUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<byte[]>("OrchestrationInstanceId")
+                        .IsRequired()
+                        .HasColumnType("binary(16)");
+
+                    b.Property<byte[]>("RuntimeArtifactId")
+                        .IsRequired()
+                        .HasColumnType("binary(16)");
+
+                    b.Property<DateTime>("StartedOnUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrchestrationInstanceId")
+                        .IsUnique();
+
+                    b.ToTable("CompensationPlanExecutions", "Runtime");
                 });
 
             modelBuilder.Entity("Krackend.Sagas.Orchestrations.Abstractions.Runtime.EnvironmentVariableValue", b =>
@@ -1308,6 +1362,157 @@ namespace Krackend.Sagas.Orchestrations.RuntimeHost.Sample.Migrations.RuntimeSto
                     b.ToTable("RuntimeIngressConfigurations", "Runtime");
                 });
 
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.Health.RuntimeHealthHistoryObservation", b =>
+                {
+                    b.Property<string>("ReplicaId")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("ReplicaBootId")
+                        .HasMaxLength(320)
+                        .HasColumnType("nvarchar(320)");
+
+                    b.Property<DateTime>("ObservedOnUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("AvailableIo")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("AvailableWorkers")
+                        .HasColumnType("int");
+
+                    b.Property<long>("BackchannelMessages")
+                        .HasColumnType("bigint");
+
+                    b.Property<double?>("CpuPercent")
+                        .HasColumnType("float");
+
+                    b.Property<long>("EventsPublished")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("ManagedHeapBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("MaximumIo")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("MaximumWorkers")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("MemoryCeilingBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("PendingWorkItems")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("PrivateMemoryBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("SignalsJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<long>("TaskRetries")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("TasksDispatched")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("TasksFailed")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("TasksProcessed")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("TriggerMessages")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("WorkingSetBytes")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("ReplicaId", "ReplicaBootId", "ObservedOnUtc");
+
+                    b.HasIndex("ObservedOnUtc");
+
+                    b.HasIndex("ReplicaId", "ObservedOnUtc");
+
+                    b.ToTable("RuntimeHealthHistory", "Runtime");
+                });
+
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.Health.RuntimeLogIncidentObservation", b =>
+                {
+                    b.Property<string>("ReplicaBootId")
+                        .HasMaxLength(320)
+                        .HasColumnType("nvarchar(320)");
+
+                    b.Property<DateTime>("BucketOnUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Fingerprint")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
+                    b.Property<int>("EventId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("EventName")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("ExceptionType")
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
+                    b.Property<DateTime>("FirstSeenOnUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("LastSeenOnUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasMaxLength(16384)
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("MessageTemplate")
+                        .IsRequired()
+                        .HasMaxLength(16384)
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<long>("Occurrences")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ReplicaId")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("Severity")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.HasKey("ReplicaBootId", "BucketOnUtc", "Fingerprint");
+
+                    b.HasIndex("LastSeenOnUtc");
+
+                    b.HasIndex("Severity", "LastSeenOnUtc");
+
+                    b.HasIndex("Fingerprint", "ReplicaId", "LastSeenOnUtc");
+
+                    b.ToTable("RuntimeLogIncidents", "Runtime");
+                });
+
             modelBuilder.Entity("Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.Infrastructure.RuntimeDataProtectionKeyEntity", b =>
                 {
                     b.Property<int>("Id")
@@ -1724,6 +1929,23 @@ namespace Krackend.Sagas.Orchestrations.RuntimeHost.Sample.Migrations.RuntimeSto
                     b.HasIndex("Status", "ScheduleOnUtc", "NextAttemptOnUtc");
 
                     b.ToTable("MuleReplay", "Runtime");
+                });
+
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.Abstractions.Runtime.CompensationExecution", b =>
+                {
+                    b.HasOne("Krackend.Sagas.Orchestrations.Abstractions.Runtime.CompensationPlanExecution", null)
+                        .WithMany()
+                        .HasForeignKey("CompensationPlanExecutionId")
+                        .OnDelete(DeleteBehavior.Cascade);
+                });
+
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.Abstractions.Runtime.CompensationPlanExecution", b =>
+                {
+                    b.HasOne("Krackend.Sagas.Orchestrations.Abstractions.Runtime.OrchestrationInstance", null)
+                        .WithMany()
+                        .HasForeignKey("OrchestrationInstanceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 #pragma warning restore 612, 618
         }

@@ -29,6 +29,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Buffering.Mule
             {
                 WaitForInstanceLease = false,
                 ArtifactId = workItem.ArtifactId,
+                IngressConfigurationKey = workItem.IngressConfigurationKey,
                 MessageMetadata = workItem.MessageMetadata,
                 StartIdempotencyKey = BuildStartIdempotencyKey(context.Action),
                 PropagationMetadata = workItem.PropagationMetadata,

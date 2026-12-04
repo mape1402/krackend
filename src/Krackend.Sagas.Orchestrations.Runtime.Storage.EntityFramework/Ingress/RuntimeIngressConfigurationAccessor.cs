@@ -38,6 +38,7 @@ internal sealed class RuntimeIngressConfigurationAccessor :
         return rows.Select(x => new IngressConfiguration
         {
             Id = x.Configuration.Id.ToString(), ArtifactId = x.Artifact.Id.ToString(),
+            ConfigurationKey = x.Configuration.ConfigurationKey,
             OrchestrationDefinitionKey = x.Artifact.OrchestrationDefinitionKey,
             OrchestrationVersion = x.Artifact.Version.ToString(), DeployedOnUtc = x.Artifact.DeployedOnUtc,
             IngressKind = x.Configuration.IngressKind, MessageDisposition = x.Configuration.MessageDisposition,
@@ -66,6 +67,7 @@ internal sealed class RuntimeIngressConfigurationAccessor :
             {
                 Id = x.Configuration.Id.ToString(),
                 ArtifactId = x.Configuration.RuntimeOrchestrationArtifactId.ToString(),
+                ConfigurationKey = x.Configuration.ConfigurationKey,
                 OrchestrationDefinitionKey = x.Artifact.OrchestrationDefinitionKey,
                 OrchestrationVersion = x.Artifact.Version.ToString(),
                 DeployedOnUtc = x.Artifact.DeployedOnUtc,
@@ -113,6 +115,7 @@ internal sealed class RuntimeIngressConfigurationAccessor :
         return rows.Select(x => new IngressConfiguration
         {
             Id = x.Configuration.Id.ToString(), ArtifactId = x.Artifact.Id.ToString(), IsStaged = true,
+            ConfigurationKey = x.Configuration.ConfigurationKey,
             OrchestrationDefinitionKey = x.Artifact.OrchestrationDefinitionKey,
             OrchestrationVersion = x.Artifact.Version.ToString(), DeployedOnUtc = x.Artifact.DeployedOnUtc,
             IngressKind = x.Configuration.IngressKind, MessageDisposition = x.Configuration.MessageDisposition,
@@ -141,6 +144,7 @@ internal sealed class RuntimeIngressConfigurationAccessor :
         return rows.Select(x => new IngressConfiguration
         {
             Id = x.Configuration.Id.ToString(), ArtifactId = x.Artifact.Id.ToString(), IsStaged = true,
+            ConfigurationKey = x.Configuration.ConfigurationKey,
             OrchestrationDefinitionKey = x.Artifact.OrchestrationDefinitionKey,
             OrchestrationVersion = x.Artifact.Version.ToString(), DeployedOnUtc = x.Artifact.DeployedOnUtc,
             IngressKind = x.Configuration.IngressKind, MessageDisposition = x.Configuration.MessageDisposition,
@@ -173,6 +177,7 @@ internal sealed class RuntimeIngressConfigurationAccessor :
             {
                 Id = x.Configuration.Id.ToString(),
                 ArtifactId = x.Configuration.RuntimeOrchestrationArtifactId.ToString(),
+                ConfigurationKey = x.Configuration.ConfigurationKey,
                 IsStaged = stagedGeneration.HasValue,
                 OrchestrationDefinitionKey = x.Artifact.OrchestrationDefinitionKey,
                 OrchestrationVersion = x.Artifact.Version.ToString(),

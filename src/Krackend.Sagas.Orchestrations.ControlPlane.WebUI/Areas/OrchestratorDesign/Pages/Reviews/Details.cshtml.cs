@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
 using Krackend.Sagas.Orchestrations.WebUI.Roadmaps;
 
@@ -21,6 +22,9 @@ public sealed class DetailsModel : PageModel
     private readonly ITaskApplicationService _taskService;
     private readonly ITriggerBindingApplicationService _triggerService;
     private readonly ReviewRoadmapBuilder _roadmapBuilder;
+    private readonly ICompensationPlanRepository _compensationPlans;
+    private readonly IOrchestrationArtifactPayloadFactory _artifactPayloads;
+    private readonly ArtifactRoadmapSetBuilder _roadmapSets;
 
     public DetailsModel(
         IOrchestrationVersionReviewApplicationService reviewService,
@@ -29,7 +33,10 @@ public sealed class DetailsModel : PageModel
         IStageApplicationService stageService,
         ITaskApplicationService taskService,
         ITriggerBindingApplicationService triggerService,
-        ReviewRoadmapBuilder roadmapBuilder)
+        ReviewRoadmapBuilder roadmapBuilder,
+        ICompensationPlanRepository compensationPlans = null,
+        IOrchestrationArtifactPayloadFactory artifactPayloads = null,
+        ArtifactRoadmapSetBuilder roadmapSets = null)
     {
         _reviewService = reviewService ?? throw new ArgumentNullException(nameof(reviewService));
         _versionService = versionService ?? throw new ArgumentNullException(nameof(versionService));
@@ -38,6 +45,9 @@ public sealed class DetailsModel : PageModel
         _taskService = taskService ?? throw new ArgumentNullException(nameof(taskService));
         _triggerService = triggerService ?? throw new ArgumentNullException(nameof(triggerService));
         _roadmapBuilder = roadmapBuilder ?? throw new ArgumentNullException(nameof(roadmapBuilder));
+        _compensationPlans = compensationPlans;
+        _artifactPayloads = artifactPayloads;
+        _roadmapSets = roadmapSets;
     }
 
     [BindProperty(SupportsGet = true)]
@@ -50,6 +60,8 @@ public sealed class DetailsModel : PageModel
     public OrchestrationDefinitionModel Orchestration { get; private set; }
 
     public OrchestrationRoadmap Roadmap { get; private set; }
+
+    public OrchestrationRoadmapSet Roadmaps { get; private set; }
 
     public string OrchestrationId { get; private set; } = string.Empty;
 
@@ -196,6 +208,18 @@ public sealed class DetailsModel : PageModel
                 var triggers = (await _triggerService.GetAll(new GetTriggerBindingsQuery(Version.Id), cancellationToken)).ToArray();
                 Roadmap = _roadmapBuilder.Build(Version.Version, Orchestration?.Name ?? "Lifecycle review",
                     triggers, stages, tasksByStage);
+                if (_compensationPlans is not null && _artifactPayloads is not null && _roadmapSets is not null)
+                {
+                    var plan = await _compensationPlans.GetByVersionId(
+                        new Krackend.Sagas.Orchestrations.Abstractions.Primitives.Id(Ulid.Parse(Version.Id)),
+                        cancellationToken);
+                    Roadmaps = _roadmapSets.Build(
+                        Roadmap,
+                        _artifactPayloads.CreateCompensationPlanArtifact(plan),
+                        Version.Version,
+                        Orchestration?.Name ?? "Lifecycle review");
+                    Roadmap = Roadmaps.Forward;
+                }
             }
         }
         catch (Exception exception)

@@ -18,6 +18,11 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Buffering
         public string ArtifactId { get; init; }
 
         /// <summary>
+        /// Gets the projected ingress configuration key that accepted the input.
+        /// </summary>
+        public string IngressConfigurationKey { get; init; }
+
+        /// <summary>
         /// Gets the business payload received by the ingress.
         /// </summary>
         public JsonNode Payload { get; init; }

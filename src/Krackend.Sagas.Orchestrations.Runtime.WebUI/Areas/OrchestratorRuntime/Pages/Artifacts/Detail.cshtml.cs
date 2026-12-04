@@ -20,14 +20,15 @@ public sealed class DetailModel : PageModel
     private readonly IRuntimeArtifactRepository _artifacts;
     private readonly IRuntimeIngressConfigurationRepository _ingresses;
     private readonly IRuntimeArtifactSerializer _serializer;
-    private readonly ArtifactRoadmapBuilder _roadmapBuilder;
+    private readonly ArtifactRoadmapSetBuilder _roadmapBuilder;
     private readonly IReadOnlyCollection<IRuntimeIngressPresentationDescriptor> _descriptors;
 
+    [Microsoft.Extensions.DependencyInjection.ActivatorUtilitiesConstructor]
     public DetailModel(
         IRuntimeArtifactRepository artifacts,
         IRuntimeIngressConfigurationRepository ingresses,
         IRuntimeArtifactSerializer serializer,
-        ArtifactRoadmapBuilder roadmapBuilder,
+        ArtifactRoadmapSetBuilder roadmapBuilder,
         IEnumerable<IRuntimeIngressPresentationDescriptor> descriptors)
     {
         _artifacts = artifacts ?? throw new ArgumentNullException(nameof(artifacts));
@@ -37,9 +38,20 @@ public sealed class DetailModel : PageModel
         _descriptors = (descriptors ?? []).OrderByDescending(x => x.Priority).ToArray();
     }
 
+    public DetailModel(
+        IRuntimeArtifactRepository artifacts,
+        IRuntimeIngressConfigurationRepository ingresses,
+        IRuntimeArtifactSerializer serializer,
+        ArtifactRoadmapBuilder roadmapBuilder,
+        IEnumerable<IRuntimeIngressPresentationDescriptor> descriptors)
+        : this(artifacts, ingresses, serializer, new ArtifactRoadmapSetBuilder(roadmapBuilder), descriptors)
+    {
+    }
+
     public RuntimeOrchestrationArtifact Artifact { get; private set; } = null!;
     public string View { get; private set; } = "roadmap";
-    public OrchestrationRoadmap? Roadmap { get; private set; }
+    public OrchestrationRoadmapSet? Roadmaps { get; private set; }
+    public OrchestrationRoadmap? Roadmap => Roadmaps?.Forward;
     public IReadOnlyCollection<ArtifactVersionChoice> Versions { get; private set; } = [];
     public string RuntimeState { get; private set; } = string.Empty;
     public string LifecycleState { get; private set; } = string.Empty;
@@ -97,7 +109,7 @@ public sealed class DetailModel : PageModel
                     return StatusCode(StatusCodes.Status304NotModified);
 
                 var definition = _serializer.Deserialize(Artifact.ArtifactPayload.ToJsonString());
-                Roadmap = _roadmapBuilder.Build(definition);
+                Roadmaps = _roadmapBuilder.Build(definition);
             }
             return Page();
         }

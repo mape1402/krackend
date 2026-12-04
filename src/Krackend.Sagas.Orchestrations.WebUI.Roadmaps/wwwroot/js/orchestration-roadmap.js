@@ -14,8 +14,17 @@
         const drawerTitle = root.querySelector('[data-roadmap-node-title]');
         const drawerKind = root.querySelector('[data-roadmap-node-kind]');
         const drawerFields = root.querySelector('[data-roadmap-node-fields]');
+        const relatedLinks = root.querySelector('[data-roadmap-related-links]');
         const payload = root.querySelector('[data-roadmap-payload]');
         if (!viewport || !drawer || !drawerFields) return;
+
+        // Keep overlays outside the roadmap stacking context. In focus mode the
+        // roadmap becomes a fixed, clipped surface; a fixed drawer nested inside
+        // it can otherwise be clipped or painted without its scrollable content.
+        // The controller retains the element references, so moving the overlay to
+        // the document body does not change its behavior or require another page.
+        if (backdrop) document.body.append(backdrop);
+        document.body.append(drawer);
 
         const nodes = new Map((payload ? JSON.parse(payload.textContent || '[]') : []).map(node => [node.id ?? node.Id, node]));
         let scale = clamp(Number(root.dataset.initialZoom) || 1, minimumScale, maximumScale);
@@ -27,6 +36,7 @@
         let originX = 0;
         let originY = 0;
         let returnFocus = null;
+        let focusReturnState = null;
 
         const applyTransform = () => {
             if (canvas) {
@@ -82,6 +92,10 @@
         });
         root.querySelector('[data-roadmap-fit]')?.addEventListener('click', fit);
         focusButton?.addEventListener('click', () => {
+            const enteringFocusMode = !root.classList.contains('is-focus-mode');
+            if (enteringFocusMode) {
+                focusReturnState = { scale, translateX, translateY };
+            }
             root.classList.toggle('is-focus-mode');
             const focused = root.classList.contains('is-focus-mode');
             focusButton.setAttribute('aria-label', focused ? 'Minimize roadmap' : 'Maximize roadmap');
@@ -90,8 +104,19 @@
             icon?.classList.toggle('bi-arrows-fullscreen', !focused);
             icon?.classList.toggle('bi-fullscreen-exit', focused);
             window.setTimeout(() => {
-                centerCanvas();
-                applyTransform();
+                if (focused) {
+                    fit();
+                    return;
+                }
+
+                if (focusReturnState) {
+                    ({ scale, translateX, translateY } = focusReturnState);
+                    focusReturnState = null;
+                    applyTransform();
+                    return;
+                }
+
+                fit();
             }, 30);
         });
         viewport.addEventListener('wheel', event => {
@@ -118,12 +143,13 @@
             window.setTimeout(() => returnFocus?.focus?.({ preventScroll: true }), 0);
         };
         const value = (node, camel, pascal) => node?.[camel] ?? node?.[pascal];
-        root.querySelector('[data-roadmap-drawer-close]')?.addEventListener('click', closeDrawer);
+        drawer.querySelector('[data-roadmap-drawer-close]')?.addEventListener('click', closeDrawer);
         backdrop?.addEventListener('click', closeDrawer);
-        root.querySelectorAll('[data-roadmap-node]').forEach(button => button.addEventListener('click', () => {
-            const node = nodes.get(button.dataset.roadmapNode);
+        const openNode = (nodeId, focusButtonElement = null) => {
+            const button = focusButtonElement || root.querySelector(`[data-roadmap-node="${CSS.escape(nodeId)}"]`);
+            const node = nodes.get(nodeId);
             if (!node) return;
-            returnFocus = button;
+            returnFocus = button || returnFocus;
             const data = value(node, 'data', 'Data') || {};
             drawerTitle.textContent = value(node, 'title', 'Title') || 'Details';
             drawerKind.textContent = data.Element || value(node, 'kind', 'Kind') || 'Roadmap node';
@@ -141,10 +167,39 @@
                 const detail = document.createElement('dd'); detail.textContent = description;
                 drawerFields.append(term, detail);
             }
+            if (relatedLinks) {
+                relatedLinks.replaceChildren();
+                const set = root.closest('[data-roadmap-set]');
+                const view = root.closest('[data-roadmap-view-panel]')?.dataset.roadmapViewPanel || 'forward';
+                const relations = set?.roadmapRelations || [];
+                relations.forEach(relation => {
+                    const forwardNodeId = relation.forwardNodeId ?? relation.ForwardNodeId;
+                    const compensationNodeId = relation.compensationNodeId ?? relation.CompensationNodeId;
+                    const matches = view === 'forward' ? forwardNodeId === nodeId : compensationNodeId === nodeId;
+                    if (!matches) return;
+                    const targetView = view === 'forward' ? 'compensation' : 'forward';
+                    const targetNodeId = view === 'forward' ? compensationNodeId : forwardNodeId;
+                    const targetLabel = view === 'forward'
+                        ? (relation.compensationLabel ?? relation.CompensationLabel)
+                        : (relation.forwardLabel ?? relation.ForwardLabel);
+                    const link = document.createElement('button');
+                    link.type = 'button';
+                    link.className = 'ko-roadmap-related-link';
+                    link.innerHTML = `<i class="bi bi-arrow-left-right" aria-hidden="true"></i><span>${view === 'forward' ? 'View compensation' : 'View forward task'}<strong></strong></span>`;
+                    link.querySelector('strong').textContent = targetLabel || targetNodeId;
+                    link.addEventListener('click', () => set?.dispatchEvent(new CustomEvent('roadmap:navigate-related', {
+                        detail: { view: targetView, nodeId: targetNodeId }
+                    })));
+                    relatedLinks.append(link);
+                });
+                relatedLinks.hidden = relatedLinks.childElementCount === 0;
+            }
             drawer.hidden = false;
             if (backdrop) backdrop.hidden = false;
             drawer.querySelector('button')?.focus({ preventScroll: true });
-        }));
+        };
+        root.querySelectorAll('[data-roadmap-node]').forEach(button => button.addEventListener('click', () =>
+            openNode(button.dataset.roadmapNode, button)));
         document.addEventListener('keydown', event => {
             if (event.key !== 'Escape') return;
             if (!drawer.hidden) { closeDrawer(); return; }
@@ -154,6 +209,33 @@
             centerCanvas();
             applyTransform();
         }, 0);
+        root.roadmapController = { openNode, fit, closeDrawer };
     };
+    const initializeSet = set => {
+        if (set.dataset.roadmapSetInitialized === 'true') return;
+        set.dataset.roadmapSetInitialized = 'true';
+        const payload = set.querySelector('[data-roadmap-relations]');
+        set.roadmapRelations = payload ? JSON.parse(payload.textContent || '[]') : [];
+        const panels = [...set.querySelectorAll(':scope > [data-roadmap-view-panel]')];
+        const switches = [...set.querySelectorAll(':scope > [data-roadmap-show-view], :scope > .ko-roadmap-view-switcher [data-roadmap-show-view]')];
+        const show = (view, nodeId = null) => {
+            panels.forEach(panel => panel.querySelector('[data-orchestration-roadmap]')?.roadmapController?.closeDrawer());
+            panels.forEach(panel => { panel.hidden = panel.dataset.roadmapViewPanel !== view; });
+            switches.forEach(button => {
+                const active = button.dataset.roadmapShowView === view;
+                button.classList.toggle('is-active', active);
+                button.setAttribute('aria-pressed', String(active));
+            });
+            const panel = panels.find(item => item.dataset.roadmapViewPanel === view);
+            const controller = panel?.querySelector('[data-orchestration-roadmap]')?.roadmapController;
+            window.setTimeout(() => {
+                if (nodeId) controller?.openNode(nodeId);
+                else controller?.fit();
+            }, 0);
+        };
+        switches.forEach(button => button.addEventListener('click', () => show(button.dataset.roadmapShowView)));
+        set.addEventListener('roadmap:navigate-related', event => show(event.detail.view, event.detail.nodeId));
+    };
+    document.querySelectorAll('[data-roadmap-set]').forEach(initializeSet);
     document.querySelectorAll('[data-orchestration-roadmap]').forEach(initialize);
 })();

@@ -10,6 +10,7 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ValidationConfigura
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework;
 using Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Infrastructure;
+using Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Repositories;
 using Krackend.Sagas.Orchestrations.SchemaRegistry;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -1325,6 +1326,349 @@ public sealed class ControlPlaneEntityFrameworkDesignRepositoryTests
             TriggerChannel = new EventTriggerChannel { Topic = "missing", Version = new SemanticVersion(1, 0, 0) }
         }));
         await Assert.ThrowsAsync<KeyNotFoundException>(() => parallelRepository.Update(new ParallelGroupDefinition { Id = Id.New() }));
+    }
+
+    [Fact]
+    public async Task CompensationPlanRepositoryRoundTripsTheCompleteIndependentGraph()
+    {
+        await using var provider = CreateProvider();
+        using var scope = provider.CreateScope();
+        var services = scope.ServiceProvider;
+        var versionRepository = services.GetRequiredService<IOrchestrationVersionRepository>();
+        var repository = services.GetRequiredService<ICompensationPlanRepository>();
+        var version = Version(Id.New(), 1);
+        await versionRepository.Create(version);
+
+        var planId = Id.New();
+        var firstStageId = Id.New();
+        var secondStageId = Id.New();
+        var groupId = Id.New();
+        var taskId = Id.New();
+        var plan = new CompensationPlanDefinition
+        {
+            Id = planId,
+            OrchestrationVersionId = version.Id,
+            StageDefinitions =
+            [
+                new CompensationStageDefinition
+                {
+                    Id = firstStageId,
+                    CompensationPlanId = planId,
+                    Key = "release-reservation",
+                    Name = "Release reservation",
+                    Order = 0,
+                    IsEnabled = false,
+                    HasExecutionCondition = true,
+                    ExecutionCondition = DslCondition("$trigger.release == true"),
+                    ParallelGroups =
+                    [
+                        new CompensationParallelGroupDefinition
+                        {
+                            Id = groupId,
+                            CompensationStageDefinitionId = firstStageId,
+                            Name = "Release concurrently",
+                            JoinPolicy = ParallelJoinPolicy.WaitAll,
+                            MaxParallelAgents = 2
+                        }
+                    ],
+                    TaskDefinitions =
+                    [
+                        new CompensationTaskDefinition
+                        {
+                            Id = taskId,
+                            CompensationStageDefinitionId = firstStageId,
+                            Key = "release-stock",
+                            Name = "Release stock",
+                            Order = 0,
+                            Kind = TaskKind.Messaging,
+                            ExecutionMode = TaskExecutionMode.Parallel,
+                            ParallelGroupId = groupId,
+                            HasExecutionCondition = true,
+                            ExecutionCondition = DslCondition("$tasks.reserve.Completed"),
+                            Configuration = new MessagingTaskConfiguration
+                            {
+                                Topic = "commands.stock.release",
+                                Version = new SemanticVersion(1, 0, 0)
+                            },
+                            DispatchType = TaskDispatchType.FireAndForget,
+                            OnErrorPolicy = OnErrorPolicy.Continue,
+                            IsEnabled = false
+                        }
+                    ],
+                    BranchRules =
+                    [
+                        new CompensationBranchRuleDefinition
+                        {
+                            Id = Id.New(),
+                            CompensationStageDefinitionId = firstStageId,
+                            FromType = ElementType.Task,
+                            FromId = taskId,
+                            Condition = DslCondition("true"),
+                            NavigateToType = ElementType.Stage,
+                            NavigateToId = secondStageId
+                        }
+                    ]
+                },
+                new CompensationStageDefinition
+                {
+                    Id = secondStageId,
+                    CompensationPlanId = planId,
+                    Key = "notify",
+                    Name = "Notify",
+                    Order = 1,
+                    IsEnabled = true
+                }
+            ],
+            Relations =
+            [
+                new CompensationRelation
+                {
+                    Id = Id.New(),
+                    CompensationPlanId = planId,
+                    ForwardElementType = ForwardElementType.Task,
+                    ForwardElementId = Id.New(),
+                    CompensationTaskId = taskId,
+                    ActivationPolicy = CompensationActivationPolicy.AllCompleted
+                }
+            ]
+        };
+
+        await repository.Upsert(plan);
+        var persisted = await repository.GetByVersionId(version.Id);
+
+        Assert.Equal(planId, persisted.Id);
+        Assert.Equal(2, persisted.StageDefinitions.Count);
+        var persistedStage = persisted.StageDefinitions[0];
+        Assert.False(persistedStage.IsEnabled);
+        Assert.True(persistedStage.HasExecutionCondition);
+        Assert.Equal(2, Assert.Single(persistedStage.ParallelGroups).MaxParallelAgents);
+        var persistedTask = Assert.Single(persistedStage.TaskDefinitions);
+        Assert.False(persistedTask.IsEnabled);
+        Assert.Equal(groupId, persistedTask.ParallelGroupId);
+        Assert.Equal("commands.stock.release", Assert.IsType<MessagingTaskConfiguration>(persistedTask.Configuration).Topic);
+        Assert.Equal(secondStageId, Assert.Single(persistedStage.BranchRules).NavigateToId);
+        Assert.Equal(CompensationActivationPolicy.AllCompleted, Assert.Single(persisted.Relations).ActivationPolicy);
+
+        persistedStage.Name = "Release reservation updated";
+        await repository.Upsert(persisted);
+        Assert.Equal("Release reservation updated", (await repository.GetByVersionId(version.Id)).StageDefinitions[0].Name);
+
+        await repository.DeleteByVersionId(version.Id);
+        Assert.Null(await repository.GetByVersionId(version.Id));
+    }
+
+    [Fact]
+    public async Task CompensationPlanRepositoryRejectsInvalidOwnershipTopologyAndRelations()
+    {
+        await using var provider = CreateProvider();
+        using var scope = provider.CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<ICompensationPlanRepository>();
+
+        CompensationPlanDefinition ValidPlan()
+        {
+            var planId = Id.New();
+            var firstStageId = Id.New();
+            var secondStageId = Id.New();
+            var taskId = Id.New();
+            return new CompensationPlanDefinition
+            {
+                Id = planId,
+                OrchestrationVersionId = Id.New(),
+                StageDefinitions =
+                [
+                    new CompensationStageDefinition
+                    {
+                        Id = firstStageId,
+                        CompensationPlanId = planId,
+                        Key = "rollback",
+                        Name = "Rollback",
+                        Order = 0,
+                        TaskDefinitions =
+                        [
+                            new CompensationTaskDefinition
+                            {
+                                Id = taskId,
+                                CompensationStageDefinitionId = firstStageId,
+                                Key = "undo",
+                                Name = "Undo",
+                                Kind = TaskKind.Messaging,
+                                ExecutionMode = TaskExecutionMode.Sequential,
+                                Configuration = new MessagingTaskConfiguration { Topic = "commands.undo" },
+                                DispatchType = TaskDispatchType.FireAndForget,
+                            }
+                        ],
+                        BranchRules =
+                        [
+                            new CompensationBranchRuleDefinition
+                            {
+                                Id = Id.New(),
+                                CompensationStageDefinitionId = firstStageId,
+                                FromType = ElementType.Task,
+                                FromId = taskId,
+                                Condition = DslCondition("true"),
+                                NavigateToType = ElementType.Stage,
+                                NavigateToId = secondStageId,
+                            }
+                        ]
+                    },
+                    new CompensationStageDefinition
+                    {
+                        Id = secondStageId,
+                        CompensationPlanId = planId,
+                        Key = "cleanup",
+                        Name = "Cleanup",
+                        Order = 1,
+                    }
+                ],
+                Relations =
+                [
+                    new CompensationRelation
+                    {
+                        Id = Id.New(),
+                        CompensationPlanId = planId,
+                        ForwardElementType = ForwardElementType.Task,
+                        ForwardElementId = Id.New(),
+                        CompensationTaskId = taskId,
+                    }
+                ]
+            };
+        }
+
+        async Task AssertInvalid(Action<CompensationPlanDefinition> mutate)
+        {
+            var plan = ValidPlan();
+            mutate(plan);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => repository.Upsert(plan));
+        }
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() => repository.Upsert(null!));
+        await AssertInvalid(plan => plan.Id = default);
+        await AssertInvalid(plan => plan.OrchestrationVersionId = default);
+        await AssertInvalid(plan => plan.StageDefinitions[0].CompensationPlanId = Id.New());
+        await AssertInvalid(plan => plan.StageDefinitions[0].TaskDefinitions[0].CompensationStageDefinitionId = Id.New());
+        await AssertInvalid(plan => plan.Relations[0].CompensationPlanId = Id.New());
+        await AssertInvalid(plan => plan.Relations[0].CompensationTaskId = Id.New());
+        await AssertInvalid(plan => plan.StageDefinitions[1].Id = plan.StageDefinitions[0].Id);
+        await AssertInvalid(plan => plan.StageDefinitions[1].Key = "ROLLBACK");
+        await AssertInvalid(plan => plan.StageDefinitions[1].TaskDefinitions.Add(
+            new CompensationTaskDefinition
+            {
+                Id = plan.StageDefinitions[0].TaskDefinitions[0].Id,
+                CompensationStageDefinitionId = plan.StageDefinitions[1].Id,
+                Key = "duplicate-id",
+                Name = "Duplicate",
+                Configuration = new MessagingTaskConfiguration { Topic = "commands.duplicate" },
+            }));
+
+        await AssertInvalid(plan => plan.StageDefinitions[0].ParallelGroups.Add(
+            new CompensationParallelGroupDefinition
+            {
+                Id = Id.New(),
+                CompensationStageDefinitionId = Id.New(),
+                MaxParallelAgents = 1,
+            }));
+        await AssertInvalid(plan => plan.StageDefinitions[0].ParallelGroups.Add(
+            new CompensationParallelGroupDefinition
+            {
+                Id = Id.New(),
+                CompensationStageDefinitionId = plan.StageDefinitions[0].Id,
+                MaxParallelAgents = 0,
+            }));
+        await AssertInvalid(plan =>
+        {
+            var group = new CompensationParallelGroupDefinition
+            {
+                Id = Id.New(),
+                CompensationStageDefinitionId = plan.StageDefinitions[0].Id,
+                MaxParallelAgents = 1,
+            };
+            plan.StageDefinitions[0].ParallelGroups.AddRange([group, group]);
+        });
+        await AssertInvalid(plan => plan.StageDefinitions[0].TaskDefinitions[0].ParallelGroupId = Id.New());
+        await AssertInvalid(plan => plan.StageDefinitions[0].TaskDefinitions[0].ExecutionMode = TaskExecutionMode.Parallel);
+        await AssertInvalid(plan =>
+        {
+            var stage = plan.StageDefinitions[0];
+            var group = new CompensationParallelGroupDefinition
+            {
+                Id = Id.New(),
+                CompensationStageDefinitionId = stage.Id,
+                MaxParallelAgents = 1,
+            };
+            stage.ParallelGroups.Add(group);
+            stage.TaskDefinitions[0].ParallelGroupId = group.Id;
+        });
+
+        await AssertInvalid(plan => plan.StageDefinitions[0].BranchRules[0].CompensationStageDefinitionId = Id.New());
+        await AssertInvalid(plan => plan.StageDefinitions[0].BranchRules[0].FromType = ElementType.Orchestration);
+        await AssertInvalid(plan => plan.StageDefinitions[0].BranchRules[0].FromId = Id.New());
+        await AssertInvalid(plan => plan.StageDefinitions[0].BranchRules[0].NavigateToType = ElementType.Task);
+        await AssertInvalid(plan => plan.StageDefinitions[0].BranchRules[0].NavigateToId = Id.New());
+        await AssertInvalid(plan =>
+        {
+            var branch = plan.StageDefinitions[0].BranchRules[0];
+            branch.NavigateToId = plan.StageDefinitions[0].Id;
+        });
+        await AssertInvalid(plan => plan.Relations[0].ForwardElementId = default);
+        await AssertInvalid(plan => plan.Relations.Add(new CompensationRelation
+        {
+            Id = Id.New(),
+            CompensationPlanId = plan.Id,
+            ForwardElementType = ForwardElementType.Trigger,
+            ForwardElementId = Id.New(),
+            CompensationTaskId = plan.Relations[0].CompensationTaskId,
+            ActivationPolicy = CompensationActivationPolicy.AllCompleted,
+        }));
+
+        await repository.DeleteByVersionId(Id.New());
+    }
+
+    [Fact]
+    public async Task CompensationPlanRepositoryAcceptsNullOptionalCollectionsAndRejectsANullContext()
+    {
+        await using var provider = CreateProvider();
+        using var scope = provider.CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<ICompensationPlanRepository>();
+        var planId = Id.New();
+        var stageId = Id.New();
+        var plan = new CompensationPlanDefinition
+        {
+            Id = planId,
+            OrchestrationVersionId = Id.New(),
+            StageDefinitions =
+            [
+                new CompensationStageDefinition
+                {
+                    Id = stageId,
+                    CompensationPlanId = planId,
+                    Key = "empty",
+                    Name = "Empty",
+                    TaskDefinitions = null!,
+                    ParallelGroups = null!,
+                    BranchRules = null!,
+                }
+            ],
+            Relations = null!,
+        };
+
+        await repository.Upsert(plan);
+        var persisted = await repository.GetByVersionId(plan.OrchestrationVersionId);
+
+        Assert.Single(persisted.StageDefinitions);
+        Assert.Empty(persisted.StageDefinitions[0].TaskDefinitions);
+        Assert.Empty(persisted.Relations);
+
+        var emptyPlan = new CompensationPlanDefinition
+        {
+            Id = Id.New(),
+            OrchestrationVersionId = Id.New(),
+            StageDefinitions = null!,
+            Relations = null!,
+        };
+        await repository.Upsert(emptyPlan);
+        Assert.Empty((await repository.GetByVersionId(emptyPlan.OrchestrationVersionId)).StageDefinitions);
+
+        Assert.Throws<ArgumentNullException>(() => new CompensationPlanRepository(null!));
     }
 
     private static ServiceProvider CreateProvider()

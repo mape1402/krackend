@@ -31,7 +31,7 @@
         </div>
     </header>
 
-    @if (Model.Roadmap is not null)
+    @if (Model.Roadmaps is not null)
     {
         @await Component.InvokeAsync("OrchestrationRoadmap", new OrchestrationRoadmapOptions
         {
@@ -43,7 +43,9 @@
             AriaLabel = "Artifact roadmap preview",
             Size = OrchestrationRoadmapSize.Fill,
             InitialZoom = .8m,
-            Roadmap = Model.Roadmap
+            Roadmap = Model.Roadmaps.Forward,
+            CompensationRoadmap = Model.Roadmaps.Compensation,
+            Relations = Model.Roadmaps.Relations
         })
     }
     else

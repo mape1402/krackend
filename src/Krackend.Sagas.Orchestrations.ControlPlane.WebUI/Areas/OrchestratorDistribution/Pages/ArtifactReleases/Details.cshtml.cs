@@ -10,16 +10,23 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Distribution.Areas.Or
 public sealed class DetailsModel : PageModel
 {
     private readonly IArtifactApplicationService _artifacts;
-    private readonly ArtifactRoadmapBuilder _roadmaps;
+    private readonly ArtifactRoadmapSetBuilder _roadmaps;
 
-    public DetailsModel(IArtifactApplicationService artifacts, ArtifactRoadmapBuilder roadmaps)
+    [Microsoft.Extensions.DependencyInjection.ActivatorUtilitiesConstructor]
+    public DetailsModel(IArtifactApplicationService artifacts, ArtifactRoadmapSetBuilder roadmaps)
     {
         _artifacts = artifacts ?? throw new ArgumentNullException(nameof(artifacts));
         _roadmaps = roadmaps ?? throw new ArgumentNullException(nameof(roadmaps));
     }
 
+    public DetailsModel(IArtifactApplicationService artifacts, ArtifactRoadmapBuilder roadmap)
+        : this(artifacts, new ArtifactRoadmapSetBuilder(roadmap))
+    {
+    }
+
     public ArtifactModel Artifact { get; private set; } = null!;
-    public OrchestrationRoadmap? Roadmap { get; private set; }
+    public OrchestrationRoadmapSet Roadmaps { get; private set; }
+    public OrchestrationRoadmap Roadmap => Roadmaps?.Forward;
     public string PrettyPayload { get; private set; } = "{}";
     public string PreviewMessage { get; private set; } = string.Empty;
 
@@ -31,7 +38,7 @@ public sealed class DetailsModel : PageModel
         PrettyPayload = PrettyPrint(Artifact.Payload);
         try
         {
-            Roadmap = _roadmaps.Build(Artifact.Payload);
+            Roadmaps = _roadmaps.Build(Artifact.Payload);
         }
         catch (Exception exception) when (exception is JsonException or NotSupportedException or InvalidOperationException)
         {

@@ -78,6 +78,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IOrchestrationVersionRepository, OrchestrationVersionRepository>();
         services.AddScoped<IOrchestrationVersionReviewRepository, OrchestrationVersionReviewRepository>();
         services.AddScoped<IStageRepository, StageRepository>();
+        services.AddScoped<ICompensationPlanRepository, CompensationPlanRepository>();
         services.AddScoped<ITaskRepository, TaskRepository>();
         services.AddScoped<ITriggerBindingRepository, TriggerBindingRepository>();
         services.AddScoped<IVariableDefinitionRepository, VariableDefinitionRepository>();

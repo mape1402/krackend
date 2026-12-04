@@ -142,6 +142,80 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
     }
 
     [Fact]
+    public void CreatePayloadJson_EmitsTheIndependentCompensationGraphAndForwardRelations()
+    {
+        var definition = CreateDefinition();
+        var version = CreateVersionWithoutOptionalTaskPolicies(definition.Id);
+        var planId = Id.New();
+        var stageId = Id.New();
+        var compensationTaskId = Id.New();
+        version.CompensationPlan = new CompensationPlanDefinition
+        {
+            Id = planId,
+            OrchestrationVersionId = version.Id,
+            StageDefinitions =
+            [
+                new CompensationStageDefinition
+                {
+                    Id = stageId,
+                    CompensationPlanId = planId,
+                    Key = "release",
+                    Name = "Release",
+                    Order = 0,
+                    IsEnabled = true,
+                    TaskDefinitions =
+                    [
+                        new CompensationTaskDefinition
+                        {
+                            Id = compensationTaskId,
+                            CompensationStageDefinitionId = stageId,
+                            Key = "release-stock",
+                            Name = "Release stock",
+                            Order = 0,
+                            Kind = TaskKind.Messaging,
+                            ExecutionMode = TaskExecutionMode.Sequential,
+                            Configuration = new MessagingTaskConfiguration
+                            {
+                                Topic = "commands.stock.release",
+                                Version = new SemanticVersion(1, 0, 0)
+                            },
+                            DispatchType = TaskDispatchType.FireAndForget,
+                            IsEnabled = true
+                        }
+                    ]
+                }
+            ],
+            Relations =
+            [
+                new CompensationRelation
+                {
+                    Id = Id.New(),
+                    CompensationPlanId = planId,
+                    ForwardElementType = ForwardElementType.Task,
+                    ForwardElementId = version.StageDefinitions[0].TaskDefinitions[0].Id,
+                    CompensationTaskId = compensationTaskId,
+                    ActivationPolicy = CompensationActivationPolicy.AnyCompleted
+                }
+            ]
+        };
+
+        var payload = JsonNode.Parse(new OrchestrationArtifactPayloadFactory()
+            .CreatePayloadJson(definition, version))!.AsObject();
+
+        Assert.Equal(OrchestrationArtifactSchemaVersions.CompensationGraphV3,
+            payload["ArtifactSchemaVersion"]!.GetValue<int>());
+        var plan = payload["CompensationPlan"]!.AsObject();
+        Assert.Contains(planId.ToString(), plan["Id"]!.ToJsonString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("release", plan["StageDefinitions"]![0]!["Key"]!.GetValue<string>());
+        Assert.Equal("commands.stock.release",
+            plan["StageDefinitions"]![0]!["TaskDefinitions"]![0]!["Configuration"]!["Topic"]!.GetValue<string>());
+        Assert.Contains(version.StageDefinitions[0].TaskDefinitions[0].Id.ToString(),
+            plan["Relations"]![0]!["ForwardElementId"]!.ToJsonString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(compensationTaskId.ToString(),
+            plan["Relations"]![0]!["CompensationTaskId"]!.ToJsonString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void CreatePayloadJson_RejectsUnsupportedTriggerChannels()
     {
         var definition = CreateDefinition();

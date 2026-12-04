@@ -46,7 +46,9 @@
                 DiagramSummary = "Read-only roadmap for the exact version under review.",
                 AriaLabel = "Version roadmap",
                 Size = OrchestrationRoadmapSize.Fill,
-                Roadmap = Model.Roadmap
+                Roadmap = Model.Roadmap,
+                CompensationRoadmap = Model.Roadmaps?.Compensation,
+                Relations = Model.Roadmaps?.Relations ?? Array.Empty<OrchestrationRoadmapRelation>()
             })
         }
 

@@ -1,0 +1,109 @@
+@using System.Globalization
+@using System.Text.Json
+@model OrchestrationRoadmapViewModel
+@{
+    var options = Model.Options;
+    var roadmap = options.Roadmap;
+    var sizeClass = options.Size == OrchestrationRoadmapSize.Fill ? "ko-roadmap--fill" : "ko-roadmap--standard";
+    var drawerTitleId = $"{options.Id}-node-title";
+    var number = (decimal value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+    var payload = JsonSerializer.Serialize(roadmap.Document.Nodes);
+}
+<section id="@options.Id" class="ko-roadmap @sizeClass @options.CssClass" data-orchestration-roadmap data-initial-zoom="@number(options.InitialZoom)" aria-label="@options.AriaLabel">
+    <header class="ko-roadmap-header">
+        <div class="ko-roadmap-heading">
+            <div>
+                <h2>@options.Heading</h2>
+                @if (!string.IsNullOrWhiteSpace(options.Description)) { <p>@options.Description</p> }
+            </div>
+            @if (options.ShowLegend)
+            {
+                <div class="ko-roadmap-legend" aria-label="Roadmap legend">
+                    <span class="is-trigger">Trigger</span><span class="is-stage">Stage</span><span class="is-task">Task</span><span class="is-condition">Decision</span><span class="is-parallel">Parallel</span><span class="is-disabled">Disabled</span>
+                </div>
+            }
+        </div>
+        <div class="ko-roadmap-counts" aria-label="Roadmap totals">
+            @if (roadmap.TriggerCount > 0) { <span><strong>@roadmap.TriggerCount</strong> triggers</span> }
+            <span><strong>@roadmap.StageCount</strong> stages</span>
+            <span><strong>@roadmap.TaskCount</strong> tasks</span>
+            @if (roadmap.ParallelGroupCount > 0) { <span><strong>@roadmap.ParallelGroupCount</strong> parallel groups</span> }
+            @if (roadmap.BranchCount > 0) { <span><strong>@roadmap.BranchCount</strong> branches</span> }
+        </div>
+    </header>
+    <div class="ko-roadmap-surface">
+        <div class="ko-roadmap-toolbar" role="toolbar" aria-label="Roadmap controls">
+            <button type="button" data-roadmap-zoom-out aria-label="Zoom out" title="Zoom out"><i class="bi bi-dash-lg" aria-hidden="true"></i></button>
+            <output data-roadmap-zoom aria-label="Current zoom">100%</output>
+            <button type="button" data-roadmap-zoom-in aria-label="Zoom in" title="Zoom in"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
+            <button type="button" data-roadmap-fit aria-label="Fit roadmap" title="Fit roadmap"><i class="bi bi-aspect-ratio" aria-hidden="true"></i></button>
+            <button type="button" data-roadmap-focus aria-label="Maximize roadmap" title="Maximize roadmap"><i class="bi bi-arrows-fullscreen" aria-hidden="true"></i></button>
+        </div>
+        <div class="ko-roadmap-viewport" data-roadmap-viewport tabindex="0" aria-label="@options.DiagramTitle. @options.DiagramSummary">
+            @if (Model.Nodes.Count == 0)
+            {
+                <div class="ko-roadmap-empty"><i class="bi bi-diagram-3" aria-hidden="true"></i><strong>No executable path</strong><span>This roadmap has no stages or tasks to display.</span></div>
+            }
+            else
+            {
+                <div class="ko-roadmap-canvas" data-roadmap-canvas style="width:@number(Model.CanvasWidth)px;height:@number(Model.CanvasHeight)px">
+                    @foreach (var group in Model.Groups)
+                    {
+                        <div class="ko-roadmap-stage-frame" style="left:@number(group.X)px;top:@number(group.Y)px;width:@number(group.Width)px;height:@number(group.Height)px">
+                            <span>@group.Label</span>
+                        </div>
+                    }
+                    <svg class="ko-roadmap-edges" width="@number(Model.CanvasWidth)" height="@number(Model.CanvasHeight)" viewBox="0 0 @number(Model.CanvasWidth) @number(Model.CanvasHeight)" aria-hidden="true">
+                        @foreach (var edge in Model.Edges)
+                        {
+                            <g class="ko-roadmap-edge @(edge.Edge.IsBranch ? "is-branch" : null)">
+                                <path d="@edge.Path"></path>
+                                <path class="ko-roadmap-edge-arrow" d="@edge.ArrowPath"></path>
+                                @if (!string.IsNullOrWhiteSpace(edge.Edge.Label))
+                                {
+                                    <svg:text x="@number(edge.LabelX)" y="@number(edge.LabelY)" text-anchor="middle">@edge.Edge.Label</svg:text>
+                                }
+                            </g>
+                        }
+                    </svg>
+                    @foreach (var node in Model.Nodes)
+                    {
+                        var nodeStyle = $"left:{number(node.X)}px;top:{number(node.Y)}px;width:{number(node.Width)}px;height:{number(node.Height)}px";
+                        var icon = node.Node.Kind switch
+                        {
+                            OrchestrationRoadmapNodeKind.Trigger => "bi-lightning-charge-fill",
+                            OrchestrationRoadmapNodeKind.Stage => "bi-layers-fill",
+                            OrchestrationRoadmapNodeKind.Task => "bi-check2-square",
+                            OrchestrationRoadmapNodeKind.Condition => "bi-signpost-split-fill",
+                            OrchestrationRoadmapNodeKind.ParallelSplit => "bi-distribute-horizontal",
+                            OrchestrationRoadmapNodeKind.ParallelJoin => "bi-sign-merge-right",
+                            _ => "bi-circle"
+                        };
+                        <button type="button"
+                                class="ko-roadmap-node is-@node.CssKind.Replace(' ', '-') @(!node.Node.IsEnabled ? "is-disabled" : null)"
+                                style="@nodeStyle"
+                                data-roadmap-node="@node.Node.Id" aria-label="View @node.Eyebrow @node.Node.Title details">
+                            <span class="ko-roadmap-node-icon"><i class="bi @icon" aria-hidden="true"></i></span>
+                            <span class="ko-roadmap-node-copy">
+                                <span class="ko-roadmap-node-eyebrow">@node.Eyebrow</span>
+                                <strong>@node.Node.Title</strong>
+                                @if (!string.IsNullOrWhiteSpace(node.Meta)) { <small>@node.Meta</small> }
+                            </span>
+                            <i class="bi bi-chevron-right ko-roadmap-node-open" aria-hidden="true"></i>
+                        </button>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+    <script type="application/json" data-roadmap-payload>@Html.Raw(payload)</script>
+    <div class="ko-roadmap-drawer-backdrop" data-roadmap-drawer-backdrop hidden></div>
+    <aside class="ko-roadmap-node-drawer" data-roadmap-node-drawer hidden role="dialog" aria-modal="true" aria-labelledby="@drawerTitleId">
+        <header>
+            <div><p data-roadmap-node-kind>Roadmap node</p><h2 id="@drawerTitleId" data-roadmap-node-title>Details</h2></div>
+            <button type="button" class="ko-roadmap-drawer-close" data-roadmap-drawer-close aria-label="Close node details" title="Close"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+        </header>
+        <dl data-roadmap-node-fields></dl>
+        <div class="ko-roadmap-related-links" data-roadmap-related-links hidden></div>
+    </aside>
+</section>

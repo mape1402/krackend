@@ -60,6 +60,255 @@ namespace Krackend.Sagas.Orchestrations.ControlPlaneHost.Sample.Migrations.Contr
                     b.ToTable("BranchRuleDefinitions", "Design");
                 });
 
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationBranchRuleDefinitionEntity", b =>
+                {
+                    b.Property<byte[]>("Id")
+                        .HasColumnType("binary(16)");
+
+                    b.Property<byte[]>("CompensationStageDefinitionId")
+                        .IsRequired()
+                        .HasColumnType("binary(16)");
+
+                    b.Property<string>("Condition")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("ConditionJson");
+
+                    b.Property<byte[]>("FromId")
+                        .IsRequired()
+                        .HasColumnType("binary(16)");
+
+                    b.Property<string>("FromType")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<byte[]>("NavigateToId")
+                        .IsRequired()
+                        .HasColumnType("binary(16)");
+
+                    b.Property<string>("NavigateToType")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompensationStageDefinitionId");
+
+                    b.ToTable("CompensationBranchRules", "Design");
+                });
+
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationParallelGroupDefinitionEntity", b =>
+                {
+                    b.Property<byte[]>("Id")
+                        .HasColumnType("binary(16)");
+
+                    b.Property<byte[]>("CompensationStageDefinitionId")
+                        .IsRequired()
+                        .HasColumnType("binary(16)");
+
+                    b.Property<string>("JoinPolicy")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<int?>("MaxParallelAgents")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompensationStageDefinitionId");
+
+                    b.ToTable("CompensationParallelGroups", "Design");
+                });
+
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationPlanEntity", b =>
+                {
+                    b.Property<byte[]>("Id")
+                        .HasColumnType("binary(16)");
+
+                    b.Property<byte[]>("OrchestrationVersionId")
+                        .IsRequired()
+                        .HasColumnType("binary(16)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrchestrationVersionId")
+                        .IsUnique();
+
+                    b.ToTable("CompensationPlans", "Design");
+                });
+
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationRelationEntity", b =>
+                {
+                    b.Property<byte[]>("Id")
+                        .HasColumnType("binary(16)");
+
+                    b.Property<string>("ActivationPolicy")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<byte[]>("CompensationPlanId")
+                        .IsRequired()
+                        .HasColumnType("binary(16)");
+
+                    b.Property<byte[]>("CompensationTaskId")
+                        .IsRequired()
+                        .HasColumnType("binary(16)");
+
+                    b.Property<byte[]>("ForwardElementId")
+                        .IsRequired()
+                        .HasColumnType("binary(16)");
+
+                    b.Property<string>("ForwardElementType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompensationTaskId");
+
+                    b.HasIndex("CompensationPlanId", "ForwardElementType", "ForwardElementId");
+
+                    b.HasIndex("CompensationPlanId", "ForwardElementType", "ForwardElementId", "CompensationTaskId")
+                        .IsUnique();
+
+                    b.ToTable("CompensationRelations", "Design");
+                });
+
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationStageDefinitionEntity", b =>
+                {
+                    b.Property<byte[]>("Id")
+                        .HasColumnType("binary(16)");
+
+                    b.Property<byte[]>("CompensationPlanId")
+                        .IsRequired()
+                        .HasColumnType("binary(16)");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<string>("ExecutionCondition")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("ExecutionConditionJson");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<int>("Order")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompensationPlanId", "Key")
+                        .IsUnique();
+
+                    b.HasIndex("CompensationPlanId", "Order");
+
+                    b.ToTable("CompensationStageDefinitions", "Design");
+                });
+
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationTaskDefinitionEntity", b =>
+                {
+                    b.Property<byte[]>("Id")
+                        .HasColumnType("binary(16)");
+
+                    b.Property<byte[]>("CompensationStageDefinitionId")
+                        .IsRequired()
+                        .HasColumnType("binary(16)");
+
+                    b.Property<string>("Configuration")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("ConfigurationJson");
+
+                    b.Property<string>("DispatchType")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("ExecutionCondition")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("ExecutionConditionJson");
+
+                    b.Property<string>("ExecutionMode")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<string>("OnErrorPolicy")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<int>("Order")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("ParallelGroupId")
+                        .HasColumnType("binary(16)");
+
+                    b.Property<string>("RetryPolicy")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("RetryPolicyJson");
+
+                    b.Property<string>("TimeoutPolicy")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("TimeoutPolicyJson");
+
+                    b.Property<string>("Transformation")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("TransformationJson");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ParallelGroupId");
+
+                    b.HasIndex("CompensationStageDefinitionId", "Key")
+                        .IsUnique();
+
+                    b.HasIndex("CompensationStageDefinitionId", "Order");
+
+                    b.ToTable("CompensationTaskDefinitions", "Design");
+                });
+
             modelBuilder.Entity("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.DomainEntity", b =>
                 {
                     b.Property<byte[]>("Id")
@@ -1274,6 +1523,71 @@ namespace Krackend.Sagas.Orchestrations.ControlPlaneHost.Sample.Migrations.Contr
                         .IsUnique();
 
                     b.ToTable("TeamMembers", "Security");
+                });
+
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationBranchRuleDefinitionEntity", b =>
+                {
+                    b.HasOne("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationStageDefinitionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CompensationStageDefinitionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationParallelGroupDefinitionEntity", b =>
+                {
+                    b.HasOne("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationStageDefinitionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CompensationStageDefinitionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationPlanEntity", b =>
+                {
+                    b.HasOne("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.OrchestrationVersionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("OrchestrationVersionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationRelationEntity", b =>
+                {
+                    b.HasOne("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationPlanEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CompensationPlanId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationTaskDefinitionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CompensationTaskId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationStageDefinitionEntity", b =>
+                {
+                    b.HasOne("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationPlanEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CompensationPlanId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationTaskDefinitionEntity", b =>
+                {
+                    b.HasOne("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationStageDefinitionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CompensationStageDefinitionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.CompensationParallelGroupDefinitionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ParallelGroupId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities.OrchestrationDefinitionEntity", b =>

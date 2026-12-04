@@ -20,6 +20,7 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
     private readonly IVariableDefinitionRepository _variableDefinitionRepository;
     private readonly IOrchestrationVersionArtifactSnapshotBuilder _snapshotBuilder;
     private readonly IControlPlaneUnitOfWork _unitOfWork;
+    private readonly ICompensationPlanRepository _compensationPlanRepository;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CreateOrchestrationVersionCommandHandler"/> class.
@@ -34,7 +35,8 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
         ITriggerBindingRepository triggerBindingRepository,
         IVariableDefinitionRepository variableDefinitionRepository,
         IOrchestrationVersionArtifactSnapshotBuilder snapshotBuilder,
-        IControlPlaneUnitOfWork unitOfWork)
+        IControlPlaneUnitOfWork unitOfWork,
+        ICompensationPlanRepository compensationPlanRepository = null)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _stageRepository = stageRepository ?? throw new ArgumentNullException(nameof(stageRepository));
@@ -45,6 +47,7 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
         _variableDefinitionRepository = variableDefinitionRepository ?? throw new ArgumentNullException(nameof(variableDefinitionRepository));
         _snapshotBuilder = snapshotBuilder ?? throw new ArgumentNullException(nameof(snapshotBuilder));
         _unitOfWork = unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
+        _compensationPlanRepository = compensationPlanRepository;
     }
 
     /// <summary>
@@ -97,10 +100,11 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
         targetVersion.IdleDurationSeconds = source.IdleDurationSeconds;
         await _repository.Update(targetVersion, cancellationToken);
 
-        await CloneTriggers(targetVersion.Id, source, cancellationToken);
+        var triggerIdMap = await CloneTriggers(targetVersion.Id, source, cancellationToken);
         await CloneVariables(targetVersion.Id, source, cancellationToken);
         var idMaps = await CloneStagesGroupsAndTasks(targetVersion.Id, source, cancellationToken);
         await CloneBranchRules(source, idMaps, cancellationToken);
+        await CloneCompensationPlan(targetVersion.Id, source, triggerIdMap, idMaps, cancellationToken);
     }
 
     private async Task<OrchestrationVersion> GetSourceVersionSnapshot(OrchestrationVersion targetVersion, CancellationToken cancellationToken)
@@ -115,21 +119,30 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
             : await _snapshotBuilder.Build(previousVersion, cancellationToken);
     }
 
-    private async Task CloneTriggers(Id targetVersionId, OrchestrationVersion source, CancellationToken cancellationToken)
+    private async Task<IReadOnlyDictionary<Id, Id>> CloneTriggers(
+        Id targetVersionId,
+        OrchestrationVersion source,
+        CancellationToken cancellationToken)
     {
+        var triggerIdMap = new Dictionary<Id, Id>();
         foreach (var trigger in source.TriggerBindings ?? Enumerable.Empty<TriggerBinding>())
         {
+            var triggerId = Id.New();
+            triggerIdMap[trigger.Id] = triggerId;
             await _triggerBindingRepository.Create(new TriggerBinding
             {
-                Id = Id.New(),
+                Id = triggerId,
                 OrchestrationVersionId = targetVersionId,
                 Key = trigger.Key,
                 TriggerType = trigger.TriggerType,
                 TriggerChannel = trigger.TriggerChannel,
                 IsEnabled = trigger.IsEnabled,
                 Description = trigger.Description,
+                CompensationDefinition = trigger.CompensationDefinition,
             }, cancellationToken);
         }
+
+        return triggerIdMap;
     }
 
     private async Task CloneVariables(Id targetVersionId, OrchestrationVersion source, CancellationToken cancellationToken)
@@ -262,6 +275,100 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
                 }, cancellationToken);
             }
         }
+    }
+
+    private async Task CloneCompensationPlan(
+        Id targetVersionId,
+        OrchestrationVersion source,
+        IReadOnlyDictionary<Id, Id> triggerIdMap,
+        IdMaps forwardIdMaps,
+        CancellationToken cancellationToken)
+    {
+        if (_compensationPlanRepository is null || source.CompensationPlan is null)
+        {
+            return;
+        }
+
+        var sourcePlan = source.CompensationPlan;
+        var planId = Id.New();
+        var stageIdMap = sourcePlan.StageDefinitions.ToDictionary(stage => stage.Id, _ => Id.New());
+        var taskIdMap = sourcePlan.StageDefinitions
+            .SelectMany(stage => stage.TaskDefinitions)
+            .ToDictionary(task => task.Id, _ => Id.New());
+        var groupIdMap = sourcePlan.StageDefinitions
+            .SelectMany(stage => stage.ParallelGroups)
+            .ToDictionary(group => group.Id, _ => Id.New());
+        var plan = new CompensationPlanDefinition
+        {
+            Id = planId,
+            OrchestrationVersionId = targetVersionId,
+            StageDefinitions = sourcePlan.StageDefinitions.Select(stage => new CompensationStageDefinition
+            {
+                Id = stageIdMap[stage.Id],
+                CompensationPlanId = planId,
+                Key = stage.Key,
+                Name = stage.Name,
+                Description = stage.Description,
+                Order = stage.Order,
+                IsEnabled = stage.IsEnabled,
+                ExecutionCondition = stage.ExecutionCondition,
+                HasExecutionCondition = stage.HasExecutionCondition,
+                ParallelGroups = stage.ParallelGroups.Select(group => new CompensationParallelGroupDefinition
+                {
+                    Id = groupIdMap[group.Id],
+                    CompensationStageDefinitionId = stageIdMap[stage.Id],
+                    Name = group.Name,
+                    JoinPolicy = group.JoinPolicy,
+                    MaxParallelAgents = group.MaxParallelAgents
+                }).ToList(),
+                TaskDefinitions = stage.TaskDefinitions.Select(task => new CompensationTaskDefinition
+                {
+                    Id = taskIdMap[task.Id],
+                    CompensationStageDefinitionId = stageIdMap[stage.Id],
+                    Key = task.Key,
+                    Name = task.Name,
+                    Order = task.Order,
+                    Notes = task.Notes,
+                    Kind = task.Kind,
+                    ExecutionMode = task.ExecutionMode,
+                    ParallelGroupId = task.ParallelGroupId.HasValue
+                        ? groupIdMap.GetValueOrDefault(task.ParallelGroupId.Value)
+                        : null,
+                    ExecutionCondition = task.ExecutionCondition,
+                    HasExecutionCondition = task.HasExecutionCondition,
+                    Transformation = task.Transformation,
+                    HasTransformation = task.HasTransformation,
+                    Configuration = task.Configuration,
+                    RetryPolicy = task.RetryPolicy,
+                    TimeoutPolicy = task.TimeoutPolicy,
+                    OnErrorPolicy = task.OnErrorPolicy,
+                    DispatchType = task.DispatchType,
+                    IsEnabled = task.IsEnabled
+                }).ToList(),
+                BranchRules = stage.BranchRules.Select(rule => new CompensationBranchRuleDefinition
+                {
+                    Id = Id.New(),
+                    CompensationStageDefinitionId = stageIdMap[stage.Id],
+                    FromType = rule.FromType,
+                    FromId = RemapElementId(rule.FromType, rule.FromId, stageIdMap, taskIdMap),
+                    Condition = rule.Condition,
+                    NavigateToType = rule.NavigateToType,
+                    NavigateToId = RemapElementId(rule.NavigateToType, rule.NavigateToId, stageIdMap, taskIdMap)
+                }).ToList()
+            }).ToList(),
+            Relations = sourcePlan.Relations.Select(relation => new CompensationRelation
+            {
+                Id = Id.New(),
+                CompensationPlanId = planId,
+                ForwardElementType = relation.ForwardElementType,
+                ForwardElementId = relation.ForwardElementType == ForwardElementType.Trigger
+                    ? triggerIdMap.GetValueOrDefault(relation.ForwardElementId)
+                    : forwardIdMaps.TaskIds.GetValueOrDefault(relation.ForwardElementId),
+                CompensationTaskId = taskIdMap[relation.CompensationTaskId],
+                ActivationPolicy = relation.ActivationPolicy
+            }).ToList()
+        };
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
     }
 
     private static Id RemapElementId(
