@@ -44,6 +44,20 @@ public interface IOrchestrationSchemaContextBuilder
         Id taskDefinitionId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Builds the schema context for an independently authored compensation task.</summary>
+    Task<OrchestrationSchemaContext> BuildForCompensationPlanTask(
+        OrchestrationVersion version,
+        CompensationPlanDefinition plan,
+        Id compensationTaskDefinitionId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Builds the source catalog visible before one explicit compensation stage.</summary>
+    Task<OrchestrationSchemaContext> BuildForCompensationPlanStage(
+        OrchestrationVersion version,
+        CompensationPlanDefinition plan,
+        Id compensationStageDefinitionId,
+        CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Builds the schema context available before trigger compensation is dispatched.
     /// </summary>

@@ -173,6 +173,135 @@ public sealed class OrchestrationSchemaContextBuilder : IOrchestrationSchemaCont
     }
 
     /// <inheritdoc />
+    public async Task<OrchestrationSchemaContext> BuildForCompensationPlanTask(
+        OrchestrationVersion version,
+        CompensationPlanDefinition plan,
+        Id compensationTaskDefinitionId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+        ArgumentNullException.ThrowIfNull(plan);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var stages = plan.StageDefinitions.Where(stage => stage.IsEnabled)
+            .OrderBy(stage => stage.Order).ThenBy(stage => stage.Key, StringComparer.Ordinal).ToArray();
+        var targetStage = stages.FirstOrDefault(stage => stage.TaskDefinitions.Any(task =>
+            task.IsEnabled && task.Id == compensationTaskDefinitionId));
+        var targetTask = targetStage?.TaskDefinitions.FirstOrDefault(task => task.Id == compensationTaskDefinitionId);
+        if (targetStage is null || targetTask is null)
+            throw new InvalidOperationException($"Compensation task '{compensationTaskDefinitionId}' was not found in orchestration version '{version.Id}'.");
+
+        var sources = new List<OrchestrationSchemaSource>();
+        AddTriggerSources(version, sources);
+        AddTriggerMetadataSource(sources);
+        await AddMetadataSources(sources, cancellationToken);
+
+        // Compensation may start from any linked forward checkpoint. Expose the durable
+        // request/reply snapshots of the forward path, then add earlier compensation output.
+        foreach (var stage in GetEnabledStages(version))
+        foreach (var task in GetEnabledTasks(stage))
+        {
+            AddTaskRequestSource(stage, task, sources);
+            AddTaskResponseSource(stage, task, sources);
+        }
+
+        foreach (var stage in stages)
+        {
+            foreach (var task in stage.TaskDefinitions.Where(task => task.IsEnabled).OrderBy(task => task.Order))
+            {
+                if (task.Id == targetTask.Id) break;
+                var responseBinding = GetResponseSchemaBinding(task.Configuration);
+                if (!HasUsableSnapshot(responseBinding)) continue;
+                AddSource(sources, new OrchestrationSchemaSource
+                {
+                    Alias = BuildTaskReplyAlias($"compensation_{task.Key}"),
+                    SourceKind = OrchestrationSchemaContextSourceKind.TaskResponse,
+                    StageKey = stage.Key,
+                    TaskKey = task.Key,
+                    SchemaBinding = responseBinding
+                });
+            }
+            if (stage.Id == targetStage.Id) break;
+        }
+
+        var target = new OrchestrationSchemaTarget
+        {
+            Alias = BuildCompensationRequestAlias(targetTask.Key),
+            StageKey = targetStage.Key,
+            TaskKey = targetTask.Key,
+            SchemaBinding = GetRequestSchemaBinding(targetTask.Configuration)
+        };
+        return new OrchestrationSchemaContext
+        {
+            OrchestrationVersionId = version.Id.ToString(),
+            OrchestrationVersion = version.Version.ToString(),
+            StageKey = targetStage.Key,
+            TaskKey = targetTask.Key,
+            Sources = sources,
+            Target = target,
+            Signature = BuildSignature(sources, target)
+        };
+    }
+
+    /// <inheritdoc />
+    public async Task<OrchestrationSchemaContext> BuildForCompensationPlanStage(
+        OrchestrationVersion version,
+        CompensationPlanDefinition plan,
+        Id compensationStageDefinitionId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+        ArgumentNullException.ThrowIfNull(plan);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var stages = plan.StageDefinitions.Where(stage => stage.IsEnabled)
+            .OrderBy(stage => stage.Order).ThenBy(stage => stage.Key, StringComparer.Ordinal).ToArray();
+        var targetStage = stages.FirstOrDefault(stage => stage.Id == compensationStageDefinitionId)
+            ?? throw new InvalidOperationException($"Compensation stage '{compensationStageDefinitionId}' was not found in orchestration version '{version.Id}'.");
+
+        var sources = new List<OrchestrationSchemaSource>();
+        AddTriggerSources(version, sources);
+        AddTriggerMetadataSource(sources);
+        await AddMetadataSources(sources, cancellationToken);
+
+        foreach (var stage in GetEnabledStages(version))
+        foreach (var task in GetEnabledTasks(stage))
+        {
+            AddTaskRequestSource(stage, task, sources);
+            AddTaskResponseSource(stage, task, sources);
+        }
+
+        foreach (var stage in stages)
+        {
+            if (stage.Id == targetStage.Id) break;
+            foreach (var task in stage.TaskDefinitions.Where(task => task.IsEnabled).OrderBy(task => task.Order))
+            {
+                var responseBinding = GetResponseSchemaBinding(task.Configuration);
+                if (!HasUsableSnapshot(responseBinding)) continue;
+                AddSource(sources, new OrchestrationSchemaSource
+                {
+                    Alias = BuildTaskReplyAlias($"compensation_{task.Key}"),
+                    SourceKind = OrchestrationSchemaContextSourceKind.TaskResponse,
+                    StageKey = stage.Key,
+                    TaskKey = task.Key,
+                    SchemaBinding = responseBinding
+                });
+            }
+        }
+
+        return new OrchestrationSchemaContext
+        {
+            OrchestrationVersionId = version.Id.ToString(),
+            OrchestrationVersion = version.Version.ToString(),
+            StageKey = targetStage.Key,
+            TaskKey = string.Empty,
+            Sources = sources,
+            Target = null,
+            Signature = BuildSignature(sources, null)
+        };
+    }
+
+    /// <inheritdoc />
     public async Task<OrchestrationSchemaContext> BuildForTriggerCompensation(
         OrchestrationVersion version,
         Id triggerBindingId,

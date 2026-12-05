@@ -11,6 +11,7 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.RetryStrategies;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TimeoutBehaviorPolicies;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TransformationConfigurations;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ValidationConfigurations;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Infrastructure;
@@ -30,6 +31,7 @@ public sealed class DetailsModel : PageModel
     private readonly IOrchestrationSchemaContextApplicationService _schemaContextService;
     private readonly ISchemaContractCatalog _schemaContractCatalog;
     private readonly string _defaultSchemaRegistryProviderKey;
+    private readonly ICompensationPlanRepository _compensationPlanRepository;
 
     public DetailsModel(
         IStageApplicationService stageService,
@@ -38,7 +40,8 @@ public sealed class DetailsModel : PageModel
         IOrchestrationVersionApplicationService versionService,
         IOrchestrationSchemaContextApplicationService schemaContextService,
         ISchemaContractCatalog schemaContractCatalog,
-        IOptions<OrchestratorDesignWebUIOptions> uiOptions)
+        IOptions<OrchestratorDesignWebUIOptions> uiOptions,
+        ICompensationPlanRepository compensationPlanRepository = null)
     {
         _stageService = stageService ?? throw new ArgumentNullException(nameof(stageService));
         _taskService = taskService ?? throw new ArgumentNullException(nameof(taskService));
@@ -47,6 +50,7 @@ public sealed class DetailsModel : PageModel
         _schemaContextService = schemaContextService ?? throw new ArgumentNullException(nameof(schemaContextService));
         _schemaContractCatalog = schemaContractCatalog ?? throw new ArgumentNullException(nameof(schemaContractCatalog));
         _defaultSchemaRegistryProviderKey = NormalizeProviderKey(uiOptions?.Value?.DefaultSchemaRegistryProviderKey);
+        _compensationPlanRepository = compensationPlanRepository;
     }
 
     [BindProperty(SupportsGet = true)]
@@ -229,6 +233,7 @@ public sealed class DetailsModel : PageModel
                     NewTask.HasTransformation),
                 cancellationToken);
 
+            if (WantsJson()) return new JsonResult(new { success = true, id = current.Id });
             return RedirectToPage("/OrchestrationStages/Details", new { area = "OrchestratorDesign", orchestrationId, versionId, stageId = NewTask.StageId });
         }
 
@@ -240,7 +245,7 @@ public sealed class DetailsModel : PageModel
 
         var currentTasks = (await _taskService.GetAll(new GetTaskDefinitionsQuery(NewTask.StageId), cancellationToken)).ToArray();
 
-        await _taskService.Create(
+        var createdId = await _taskService.Create(
             new CreateTaskDefinitionCommand(
                 NewTask.StageId,
                 NewTask.Key,
@@ -284,7 +289,16 @@ public sealed class DetailsModel : PageModel
                 true),
             cancellationToken);
 
+        if (WantsJson()) return new JsonResult(new { success = true, id = createdId });
         return RedirectToPage("/OrchestrationStages/Details", new { area = "OrchestratorDesign", orchestrationId, versionId, stageId = NewTask.StageId });
+    }
+
+    private bool WantsJson()
+    {
+        var request = PageContext?.HttpContext?.Request;
+        return request is not null &&
+            (request.Headers.Accept.Any(value => value.Contains("application/json", StringComparison.OrdinalIgnoreCase)) ||
+             string.Equals(request.Headers["X-Requested-With"], "XMLHttpRequest", StringComparison.OrdinalIgnoreCase));
     }
 
     public async Task<IActionResult> OnPostDeleteTaskAsync(string orchestrationId, string versionId, string stageId, string taskId, CancellationToken cancellationToken = default)
@@ -441,28 +455,51 @@ public sealed class DetailsModel : PageModel
                 ? TaskExecutionMode.Sequential
                 : TaskExecutionMode.Parallel;
 
-            await _taskService.Update(
-                new UpdateTaskDefinitionCommand(
-                    task.Id,
-                    task.Key,
-                    task.Name,
-                    index,
-                    task.Notes,
-                    task.Kind,
-                    executionMode,
-                    parallelGroupId,
-                    task.ExecutionCondition,
-                    task.Transformation,
-                    task.Configuration,
-                    task.RetryPolicy,
-                    task.TimeoutPolicy,
-                    task.OnErrorPolicy,
-                    task.CompensationDefinition,
-                    task.DispatchType,
-                    task.IsEnabled,
-                    task.HasExecutionCondition,
-                    task.HasTransformation),
+            await _taskService.Reorder(
+                new ReorderTaskDefinitionCommand(task.Id, index, executionMode, parallelGroupId),
                 cancellationToken);
+        }
+
+        foreach (var placement in request.Groups.OrderBy(item => item.Order))
+        {
+            if (string.IsNullOrWhiteSpace(placement.GroupId)) continue;
+            var group = await _parallelGroupService.GetById(
+                new GetParallelGroupDefinitionByIdQuery(placement.GroupId), cancellationToken);
+            if (group is null || !string.Equals(group.StageDefinitionId, request.StageId, StringComparison.Ordinal)) continue;
+            await _parallelGroupService.Update(new UpdateParallelGroupDefinitionCommand(
+                group.Id, group.Name, group.JoinPolicy, group.MaxParallelAgents) { Order = placement.Order }, cancellationToken);
+        }
+
+        if (_compensationPlanRepository is not null)
+        {
+            var stage = await _stageService.GetById(new GetStageDefinitionByIdQuery(request.StageId), cancellationToken);
+            if (stage is not null)
+            {
+                var plan = await _compensationPlanRepository.GetByVersionId(ParseId(stage.OrchestrationVersionId), cancellationToken);
+                var compensationStage = plan?.StageDefinitions.SingleOrDefault(candidate =>
+                    candidate.ForwardStageId == ParseId(stage.Id));
+                if (plan is not null && compensationStage is not null)
+                {
+                    var forwardOrder = ordered.Select((item, index) => (ParseId(item.TaskId), index))
+                        .ToDictionary(item => item.Item1, item => item.index);
+                    var forwardByCompensation = plan.Relations
+                        .Where(relation => relation.ForwardElementType == ForwardElementType.Task &&
+                                           forwardOrder.ContainsKey(relation.ForwardElementId))
+                        .GroupBy(relation => relation.CompensationTaskId)
+                        .ToDictionary(group => group.Key, group => group.First().ForwardElementId);
+                    var slots = compensationStage.TaskDefinitions.Select((task, index) => (task, index))
+                        .Where(item => forwardByCompensation.ContainsKey(item.task.Id))
+                        .Select(item => item.index)
+                        .ToArray();
+                    var anchors = slots.Select(index => compensationStage.TaskDefinitions[index])
+                        .OrderByDescending(task => forwardOrder[forwardByCompensation[task.Id]])
+                        .ToArray();
+                    for (var index = 0; index < slots.Length; index++) compensationStage.TaskDefinitions[slots[index]] = anchors[index];
+                    for (var index = 0; index < compensationStage.TaskDefinitions.Count; index++)
+                        compensationStage.TaskDefinitions[index].Order = index;
+                    await _compensationPlanRepository.Upsert(plan, cancellationToken);
+                }
+            }
         }
 
         return new JsonResult(new { success = true });
@@ -488,7 +525,7 @@ public sealed class DetailsModel : PageModel
                 request.StageId,
                 normalizedName,
                 ParallelJoinPolicy.WaitAll,
-                null),
+                null) { Order = request.Order },
             cancellationToken);
 
         var created = await _parallelGroupService.GetById(new GetParallelGroupDefinitionByIdQuery(createdId), cancellationToken);
@@ -533,6 +570,24 @@ public sealed class DetailsModel : PageModel
             joinPolicy = group.JoinPolicy.ToString(),
             maxParallelAgents = group.MaxParallelAgents
         });
+    }
+
+    /// <summary>Returns all parallel lanes for the unified roadmap editor.</summary>
+    public async Task<IActionResult> OnGetParallelGroupsAsync(string stageId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(stageId)) return BadRequest();
+        var groups = await _parallelGroupService.GetAll(
+            new GetParallelGroupDefinitionsQuery(stageId), cancellationToken);
+        var tasks = (await _taskService.GetAll(
+            new GetTaskDefinitionsQuery(stageId), cancellationToken)).ToArray();
+        return new JsonResult(groups.Select(group => new
+        {
+            id = group.Id,
+            name = group.Name,
+            joinPolicy = group.JoinPolicy.ToString(),
+            maxParallelAgents = group.MaxParallelAgents,
+            taskCount = tasks.Count(task => string.Equals(task.ParallelGroupId, group.Id, StringComparison.Ordinal))
+        }));
     }
 
     /// <summary>
@@ -1158,27 +1213,12 @@ public sealed class DetailsModel : PageModel
                 continue;
             }
 
-            await _taskService.Update(
-                new UpdateTaskDefinitionCommand(
+            await _taskService.Reorder(
+                new ReorderTaskDefinitionCommand(
                     task.Id,
-                    task.Key,
-                    task.Name,
                     index,
-                    task.Notes,
-                    task.Kind,
                     task.ExecutionMode,
-                    task.ParallelGroupId,
-                    task.ExecutionCondition,
-                    task.Transformation,
-                    task.Configuration,
-                    task.RetryPolicy,
-                    task.TimeoutPolicy,
-                    task.OnErrorPolicy,
-                    task.CompensationDefinition,
-                    task.DispatchType,
-                    task.IsEnabled,
-                    task.HasExecutionCondition,
-                    task.HasTransformation),
+                    task.ParallelGroupId),
                 cancellationToken);
         }
     }
@@ -1956,6 +1996,16 @@ public sealed class DetailsModel : PageModel
         /// Gets or sets ordered task placements.
         /// </summary>
         public List<ReorderTaskPlacementRequest> Items { get; set; } = new();
+
+        /// <summary>Gets or sets ordered parallel-group blocks, including empty groups.</summary>
+        public List<ReorderParallelGroupPlacementRequest> Groups { get; set; } = new();
+    }
+
+    /// <summary>Represents one parallel-group block placement.</summary>
+    public sealed class ReorderParallelGroupPlacementRequest
+    {
+        public string GroupId { get; set; } = string.Empty;
+        public int Order { get; set; }
     }
 
     /// <summary>
@@ -1988,6 +2038,9 @@ public sealed class DetailsModel : PageModel
         /// Gets or sets requested group name.
         /// </summary>
         public string Name { get; set; } = string.Empty;
+
+        /// <summary>Gets or sets the requested flow-block order.</summary>
+        public int? Order { get; set; }
     }
 
     /// <summary>

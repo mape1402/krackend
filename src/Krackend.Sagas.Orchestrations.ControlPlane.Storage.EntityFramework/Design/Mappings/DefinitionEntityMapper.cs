@@ -309,6 +309,8 @@ internal static class DefinitionEntityMapper
         {
             Id = definition.Id,
             CompensationPlanId = definition.CompensationPlanId,
+            ForwardStageId = definition.ForwardStageId,
+            InsertBeforeForwardStageId = definition.InsertBeforeForwardStageId,
             Key = definition.Key,
             Name = definition.Name,
             Description = definition.Description,
@@ -330,6 +332,7 @@ internal static class DefinitionEntityMapper
             Kind = definition.Kind,
             ExecutionMode = definition.ExecutionMode,
             ParallelGroupId = definition.ParallelGroupId,
+            InsertBeforeForwardTaskId = definition.InsertBeforeForwardTaskId,
             ExecutionCondition = ToOptionalJson(definition.ExecutionCondition, definition.HasExecutionCondition),
             Transformation = ToOptionalJson(definition.Transformation, definition.HasTransformation),
             Configuration = ToJson(definition.Configuration),
@@ -346,6 +349,9 @@ internal static class DefinitionEntityMapper
         {
             Id = definition.Id,
             CompensationStageDefinitionId = definition.CompensationStageDefinitionId,
+            Order = definition.Order,
+            ForwardParallelGroupId = definition.ForwardParallelGroupId,
+            InsertBeforeForwardTaskId = definition.InsertBeforeForwardTaskId,
             Name = definition.Name,
             JoinPolicy = definition.JoinPolicy,
             MaxParallelAgents = definition.MaxParallelAgents,
@@ -382,6 +388,8 @@ internal static class DefinitionEntityMapper
         {
             Id = entity.Id,
             CompensationPlanId = entity.CompensationPlanId,
+            ForwardStageId = entity.ForwardStageId,
+            InsertBeforeForwardStageId = entity.InsertBeforeForwardStageId,
             Key = entity.Key,
             Name = entity.Name,
             Description = entity.Description,
@@ -404,6 +412,7 @@ internal static class DefinitionEntityMapper
             Kind = entity.Kind,
             ExecutionMode = entity.ExecutionMode,
             ParallelGroupId = entity.ParallelGroupId,
+            InsertBeforeForwardTaskId = entity.InsertBeforeForwardTaskId,
             ExecutionCondition = ToStoredModel(entity.ExecutionCondition),
             HasExecutionCondition = IsExecutionConditionEnabled(entity.ExecutionCondition),
             Transformation = ToStoredModel(entity.Transformation),
@@ -422,6 +431,9 @@ internal static class DefinitionEntityMapper
         {
             Id = entity.Id,
             CompensationStageDefinitionId = entity.CompensationStageDefinitionId,
+            Order = entity.Order,
+            ForwardParallelGroupId = entity.ForwardParallelGroupId,
+            InsertBeforeForwardTaskId = entity.InsertBeforeForwardTaskId,
             Name = entity.Name,
             JoinPolicy = entity.JoinPolicy,
             MaxParallelAgents = entity.MaxParallelAgents,
@@ -538,6 +550,7 @@ internal static class DefinitionEntityMapper
             Id = definition.Id,
             StageDefinitionId = definition.StageDefinitionId,
             Name = definition.Name,
+            Order = definition.Order,
             JoinPolicy = definition.JoinPolicy,
             MaxParallelAgents = definition.MaxParallelAgents,
         };
@@ -553,6 +566,7 @@ internal static class DefinitionEntityMapper
             Id = entity.Id,
             StageDefinitionId = entity.StageDefinitionId,
             Name = entity.Name,
+            Order = entity.Order,
             JoinPolicy = entity.JoinPolicy,
             MaxParallelAgents = entity.MaxParallelAgents,
         };

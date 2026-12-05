@@ -21,8 +21,9 @@ internal sealed class ParallelGroupDefinitionEntityConfiguration : IEntityTypeCo
         builder.Property(x => x.Id).HasConversion(new IdToBytesConverter());
         builder.Property(x => x.StageDefinitionId).HasConversion(new IdToBytesConverter());
         builder.Property(x => x.Name).HasMaxLength(128).IsRequired();
+        builder.Property(x => x.Order).IsRequired();
         builder.Property(x => x.JoinPolicy).HasConversion<string>().HasMaxLength(64).IsRequired();
 
-        builder.HasIndex(x => x.StageDefinitionId);
+        builder.HasIndex(x => new { x.StageDefinitionId, x.Order });
     }
 }

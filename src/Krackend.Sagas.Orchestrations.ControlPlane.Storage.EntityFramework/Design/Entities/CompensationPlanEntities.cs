@@ -15,6 +15,8 @@ public sealed class CompensationStageDefinitionEntity
 {
     public Id Id { get; set; }
     public Id CompensationPlanId { get; set; }
+    public Id? ForwardStageId { get; set; }
+    public Id? InsertBeforeForwardStageId { get; set; }
     public string Key { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
@@ -35,6 +37,7 @@ public sealed class CompensationTaskDefinitionEntity
     public TaskKind Kind { get; set; }
     public TaskExecutionMode ExecutionMode { get; set; }
     public Id? ParallelGroupId { get; set; }
+    public Id? InsertBeforeForwardTaskId { get; set; }
     public ExecutionConditionJsonModel ExecutionCondition { get; set; }
     public TransformationDefinitionJsonModel Transformation { get; set; }
     public TaskConfigurationEnvelopeJsonModel Configuration { get; set; }
@@ -50,6 +53,9 @@ public sealed class CompensationParallelGroupDefinitionEntity
 {
     public Id Id { get; set; }
     public Id CompensationStageDefinitionId { get; set; }
+    public int Order { get; set; }
+    public Id? ForwardParallelGroupId { get; set; }
+    public Id? InsertBeforeForwardTaskId { get; set; }
     public string Name { get; set; } = string.Empty;
     public ParallelJoinPolicy JoinPolicy { get; set; }
     public int? MaxParallelAgents { get; set; }

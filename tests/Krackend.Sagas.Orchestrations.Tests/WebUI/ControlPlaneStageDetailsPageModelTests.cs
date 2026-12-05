@@ -272,7 +272,7 @@ public sealed class ControlPlaneStageDetailsPageModelTests
         var second = TaskModel(stageId, "task.second", 20);
         fixture.TaskService.GetAll(Arg.Any<GetTaskDefinitionsQuery>(), Arg.Any<CancellationToken>())
             .Returns([first, second]);
-        fixture.TaskService.Update(Arg.Any<UpdateTaskDefinitionCommand>(), Arg.Any<CancellationToken>())
+        fixture.TaskService.Reorder(Arg.Any<ReorderTaskDefinitionCommand>(), Arg.Any<CancellationToken>())
             .Returns(true);
         var model = fixture.CreateModel();
 
@@ -290,15 +290,15 @@ public sealed class ControlPlaneStageDetailsPageModelTests
             CancellationToken.None);
 
         AssertJsonBoolean(result, "success", true);
-        await fixture.TaskService.Received(1).Update(
-            Arg.Is<UpdateTaskDefinitionCommand>(command =>
+        await fixture.TaskService.Received(1).Reorder(
+            Arg.Is<ReorderTaskDefinitionCommand>(command =>
                 command.Id == second.Id &&
                 command.Order == 0 &&
                 command.ExecutionMode == TaskExecutionMode.Parallel &&
                 command.ParallelGroupId == parallelGroupId),
             Arg.Any<CancellationToken>());
-        await fixture.TaskService.Received(1).Update(
-            Arg.Is<UpdateTaskDefinitionCommand>(command =>
+        await fixture.TaskService.Received(1).Reorder(
+            Arg.Is<ReorderTaskDefinitionCommand>(command =>
                 command.Id == first.Id &&
                 command.Order == 1 &&
                 command.ExecutionMode == TaskExecutionMode.Sequential &&
@@ -307,6 +307,11 @@ public sealed class ControlPlaneStageDetailsPageModelTests
         Assert.IsType<BadRequestResult>(await model.OnPostReorderTasksAsync(
             new DetailsModel.ReorderTasksRequest { StageId = stageId },
             CancellationToken.None));
+        Assert.Equal("group-contract", new DetailsModel.ReorderParallelGroupPlacementRequest
+        {
+            GroupId = "group-contract",
+            Order = 2
+        }.GroupId);
     }
 
     [Fact]
@@ -1692,7 +1697,7 @@ public sealed class ControlPlaneStageDetailsPageModelTests
         };
         fixture.ParallelGroupService.GetAll(Arg.Any<GetParallelGroupDefinitionsQuery>(), Arg.Any<CancellationToken>())
             .Returns([
-                new ParallelGroupDefinitionModel { Id = Id.New().ToString(), StageDefinitionId = stageId, Name = "Group1", JoinPolicy = ParallelJoinPolicy.WaitAll },
+                new ParallelGroupDefinitionModel { Id = groupId, StageDefinitionId = stageId, Name = "Group1", JoinPolicy = ParallelJoinPolicy.WaitAll },
                 new ParallelGroupDefinitionModel { Id = Id.New().ToString(), StageDefinitionId = stageId, Name = "Group2", JoinPolicy = ParallelJoinPolicy.WaitAll }
             ]);
         fixture.ParallelGroupService.Create(Arg.Any<CreateParallelGroupDefinitionCommand>(), Arg.Any<CancellationToken>())
@@ -1705,7 +1710,7 @@ public sealed class ControlPlaneStageDetailsPageModelTests
             .Returns(true);
         fixture.TaskService.GetAll(Arg.Any<GetTaskDefinitionsQuery>(), Arg.Any<CancellationToken>())
             .Returns([TaskModel(stageId, "task.in.group", 0, groupId)]);
-        fixture.TaskService.Update(Arg.Any<UpdateTaskDefinitionCommand>(), Arg.Any<CancellationToken>())
+        fixture.TaskService.Reorder(Arg.Any<ReorderTaskDefinitionCommand>(), Arg.Any<CancellationToken>())
             .Returns(true);
         var model = fixture.CreateModel();
 
@@ -1722,12 +1727,16 @@ public sealed class ControlPlaneStageDetailsPageModelTests
                 MaxParallelAgents = -1
             },
             CancellationToken.None);
+        var listResult = SerializeJsonResult(await model.OnGetParallelGroupsAsync(stageId, CancellationToken.None));
         var deleteResult = await model.OnPostDeleteParallelGroupAsync(
             new DetailsModel.DeleteParallelGroupRequest { StageId = stageId, GroupId = groupId },
             CancellationToken.None);
 
         AssertJsonBoolean(createResult, "success", true);
         AssertJsonString(editResult, "name", "Group3");
+        Assert.Equal(2, listResult.RootElement.GetArrayLength());
+        Assert.Equal(1, listResult.RootElement[0].GetProperty("taskCount").GetInt32() +
+                        listResult.RootElement[1].GetProperty("taskCount").GetInt32());
         AssertJsonBoolean(updateResult, "success", true);
         AssertJsonBoolean(deleteResult, "success", true);
         await fixture.ParallelGroupService.Received(1).Create(
@@ -1749,6 +1758,7 @@ public sealed class ControlPlaneStageDetailsPageModelTests
         await fixture.ParallelGroupService.Received(1).Delete(
             Arg.Is<DeleteParallelGroupDefinitionCommand>(command => command.Id == groupId),
             Arg.Any<CancellationToken>());
+        Assert.IsType<BadRequestResult>(await model.OnGetParallelGroupsAsync(string.Empty, CancellationToken.None));
     }
 
     [Fact]
@@ -2097,8 +2107,8 @@ public sealed class ControlPlaneStageDetailsPageModelTests
         await fixture.TaskService.Received(1).Delete(
             Arg.Is<DeleteTaskDefinitionCommand>(command => command.Id == "task-deleted"),
             Arg.Any<CancellationToken>());
-        await fixture.TaskService.Received(1).Update(
-            Arg.Is<UpdateTaskDefinitionCommand>(command => command.Id == task.Id && command.Order == 0),
+        await fixture.TaskService.Received(1).Reorder(
+            Arg.Is<ReorderTaskDefinitionCommand>(command => command.Id == task.Id && command.Order == 0),
             Arg.Any<CancellationToken>());
         await fixture.StageService.Received(1).Delete(
             Arg.Is<DeleteStageDefinitionCommand>(command => command.Id == stageId),
@@ -2120,7 +2130,7 @@ public sealed class ControlPlaneStageDetailsPageModelTests
         var result = await model.OnPostDeleteTaskAsync("orch-1", "version-1", stageId, "task-deleted", CancellationToken.None);
 
         Assert.Equal("/OrchestrationStages/Details", Assert.IsType<RedirectToPageResult>(result).PageName);
-        await fixture.TaskService.DidNotReceive().Update(Arg.Any<UpdateTaskDefinitionCommand>(), Arg.Any<CancellationToken>());
+        await fixture.TaskService.DidNotReceive().Reorder(Arg.Any<ReorderTaskDefinitionCommand>(), Arg.Any<CancellationToken>());
     }
 
     private static TaskDefinitionModel TaskModel(

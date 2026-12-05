@@ -19,6 +19,7 @@ public sealed class ParallelGroupDefinitionApplicationMapper : IParallelGroupDef
             Id = source.Id.ToString(),
             StageDefinitionId = source.StageDefinitionId.ToString(),
             Name = source.Name ?? string.Empty,
+            Order = source.Order,
             JoinPolicy = source.JoinPolicy,
             MaxParallelAgents = source.MaxParallelAgents,
         };

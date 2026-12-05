@@ -6,18 +6,30 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.ButterMorph;
 public sealed class OrchestrationButterMorphDesignerContextParser : IOrchestrationButterMorphDesignerContextParser
 {
     private const string TaskTransformationPrefix = "orchestration-task-transform";
+    private const string CompensationPlanTaskTransformationPrefix = "orchestration-compensation-task-transform";
     private const string TaskCompensationTransformationPrefix = "orchestration-task-compensation-transform";
     private const string TriggerCompensationTransformationPrefix = "orchestration-trigger-compensation-transform";
     private const string TaskExecutionConditionPrefix = "orchestration-task-execution-condition";
+    private const string CompensationPlanTaskExecutionConditionPrefix = "orchestration-compensation-task-execution-condition";
+    private const string CompensationPlanStageExecutionConditionPrefix = "orchestration-compensation-stage-execution-condition";
     private const string TaskCompensationExecutionConditionPrefix = "orchestration-task-compensation-execution-condition";
     private const string TriggerCompensationExecutionConditionPrefix = "orchestration-trigger-compensation-execution-condition";
     private const string StageExecutionConditionPrefix = "orchestration-stage-execution-condition";
+    private const string TaskRequestValidationPrefix = "orchestration-task-request-validation";
+    private const string TaskResponseValidationPrefix = "orchestration-task-response-validation";
+    private const string TriggerInputValidationPrefix = "orchestration-trigger-input-validation";
+    private const string CompensationPlanTaskRequestValidationPrefix = "orchestration-compensation-task-request-validation";
+    private const string CompensationPlanTaskResponseValidationPrefix = "orchestration-compensation-task-response-validation";
 
     /// <inheritdoc />
     public string FormatTaskTransformation(string orchestrationVersionId, string taskDefinitionId)
     {
         return Format(TaskTransformationPrefix, orchestrationVersionId, taskDefinitionId, nameof(taskDefinitionId));
     }
+
+    public string FormatCompensationPlanTaskTransformation(string orchestrationVersionId, string compensationTaskDefinitionId)
+        => Format(CompensationPlanTaskTransformationPrefix, orchestrationVersionId,
+            compensationTaskDefinitionId, nameof(compensationTaskDefinitionId));
 
     /// <inheritdoc />
     public string FormatTaskCompensationTransformation(string orchestrationVersionId, string taskDefinitionId)
@@ -36,6 +48,14 @@ public sealed class OrchestrationButterMorphDesignerContextParser : IOrchestrati
     {
         return Format(TaskExecutionConditionPrefix, orchestrationVersionId, taskDefinitionId, nameof(taskDefinitionId));
     }
+
+    public string FormatCompensationPlanTaskExecutionCondition(string orchestrationVersionId, string compensationTaskDefinitionId)
+        => Format(CompensationPlanTaskExecutionConditionPrefix, orchestrationVersionId,
+            compensationTaskDefinitionId, nameof(compensationTaskDefinitionId));
+
+    public string FormatCompensationPlanStageExecutionCondition(string orchestrationVersionId, string compensationStageDefinitionId)
+        => Format(CompensationPlanStageExecutionConditionPrefix, orchestrationVersionId,
+            compensationStageDefinitionId, nameof(compensationStageDefinitionId));
 
     /// <inheritdoc />
     public string FormatTaskCompensationExecutionCondition(string orchestrationVersionId, string taskDefinitionId)
@@ -56,10 +76,33 @@ public sealed class OrchestrationButterMorphDesignerContextParser : IOrchestrati
     }
 
     /// <inheritdoc />
+    public string FormatTaskRequestValidation(string orchestrationVersionId, string taskDefinitionId)
+        => Format(TaskRequestValidationPrefix, orchestrationVersionId, taskDefinitionId, nameof(taskDefinitionId));
+
+    /// <inheritdoc />
+    public string FormatTaskResponseValidation(string orchestrationVersionId, string taskDefinitionId)
+        => Format(TaskResponseValidationPrefix, orchestrationVersionId, taskDefinitionId, nameof(taskDefinitionId));
+
+    public string FormatCompensationPlanTaskRequestValidation(string orchestrationVersionId, string compensationTaskDefinitionId)
+        => Format(CompensationPlanTaskRequestValidationPrefix, orchestrationVersionId,
+            compensationTaskDefinitionId, nameof(compensationTaskDefinitionId));
+
+    public string FormatCompensationPlanTaskResponseValidation(string orchestrationVersionId, string compensationTaskDefinitionId)
+        => Format(CompensationPlanTaskResponseValidationPrefix, orchestrationVersionId,
+            compensationTaskDefinitionId, nameof(compensationTaskDefinitionId));
+
+    /// <inheritdoc />
+    public string FormatTriggerInputValidation(string orchestrationVersionId, string triggerBindingId)
+        => Format(TriggerInputValidationPrefix, orchestrationVersionId, triggerBindingId, nameof(triggerBindingId));
+
+    /// <inheritdoc />
     public bool TryParseTaskTransformation(string contextKey, out OrchestrationButterMorphDesignerContext context)
     {
         return TryParseTaskContext(contextKey, TaskTransformationPrefix, out context);
     }
+
+    public bool TryParseCompensationPlanTaskTransformation(string contextKey, out OrchestrationButterMorphDesignerContext context)
+        => TryParseTaskContext(contextKey, CompensationPlanTaskTransformationPrefix, out context);
 
     /// <inheritdoc />
     public bool TryParseTaskCompensationTransformation(string contextKey, out OrchestrationButterMorphDesignerContext context)
@@ -77,6 +120,22 @@ public sealed class OrchestrationButterMorphDesignerContextParser : IOrchestrati
     public bool TryParseTaskExecutionCondition(string contextKey, out OrchestrationButterMorphDesignerContext context)
     {
         return TryParseTaskContext(contextKey, TaskExecutionConditionPrefix, out context);
+    }
+
+    public bool TryParseCompensationPlanTaskExecutionCondition(string contextKey, out OrchestrationButterMorphDesignerContext context)
+        => TryParseTaskContext(contextKey, CompensationPlanTaskExecutionConditionPrefix, out context);
+
+    public bool TryParseCompensationPlanStageExecutionCondition(string contextKey, out OrchestrationButterMorphDesignerContext context)
+    {
+        context = null;
+        if (!TryParse(contextKey, CompensationPlanStageExecutionConditionPrefix, out var versionId, out var stageId))
+            return false;
+        context = new OrchestrationButterMorphDesignerContext
+        {
+            OrchestrationVersionId = versionId,
+            StageDefinitionId = stageId
+        };
+        return true;
     }
 
     /// <inheritdoc />
@@ -107,6 +166,24 @@ public sealed class OrchestrationButterMorphDesignerContextParser : IOrchestrati
         };
         return true;
     }
+
+    /// <inheritdoc />
+    public bool TryParseTaskRequestValidation(string contextKey, out OrchestrationButterMorphDesignerContext context)
+        => TryParseTaskContext(contextKey, TaskRequestValidationPrefix, out context);
+
+    /// <inheritdoc />
+    public bool TryParseTaskResponseValidation(string contextKey, out OrchestrationButterMorphDesignerContext context)
+        => TryParseTaskContext(contextKey, TaskResponseValidationPrefix, out context);
+
+    public bool TryParseCompensationPlanTaskRequestValidation(string contextKey, out OrchestrationButterMorphDesignerContext context)
+        => TryParseTaskContext(contextKey, CompensationPlanTaskRequestValidationPrefix, out context);
+
+    public bool TryParseCompensationPlanTaskResponseValidation(string contextKey, out OrchestrationButterMorphDesignerContext context)
+        => TryParseTaskContext(contextKey, CompensationPlanTaskResponseValidationPrefix, out context);
+
+    /// <inheritdoc />
+    public bool TryParseTriggerInputValidation(string contextKey, out OrchestrationButterMorphDesignerContext context)
+        => TryParseTriggerContext(contextKey, TriggerInputValidationPrefix, out context);
 
     private static bool TryParseTriggerContext(
         string contextKey,

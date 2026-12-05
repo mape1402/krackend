@@ -8,4 +8,8 @@ using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 public sealed record ParallelGroupArtifact(
     Id Id,
     ParallelJoinPolicy JoinPolicy,
-    int? MaxParallelAgents);
+    int? MaxParallelAgents,
+    string Name = "",
+    int Order = 0,
+    Id? ForwardParallelGroupId = null,
+    Id? InsertBeforeForwardTaskId = null);

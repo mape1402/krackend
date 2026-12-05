@@ -107,6 +107,12 @@ namespace Krackend.Sagas.Orchestrations.ControlPlaneHost.Sample.Migrations.Contr
                         .IsRequired()
                         .HasColumnType("binary(16)");
 
+                    b.Property<byte[]>("ForwardParallelGroupId")
+                        .HasColumnType("binary(16)");
+
+                    b.Property<byte[]>("InsertBeforeForwardTaskId")
+                        .HasColumnType("binary(16)");
+
                     b.Property<string>("JoinPolicy")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -119,9 +125,18 @@ namespace Krackend.Sagas.Orchestrations.ControlPlaneHost.Sample.Migrations.Contr
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
 
+                    b.Property<int>("Order")
+                        .HasColumnType("int");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CompensationStageDefinitionId");
+
+                    b.HasIndex("CompensationStageDefinitionId", "ForwardParallelGroupId")
+                        .IsUnique()
+                        .HasFilter("[ForwardParallelGroupId] IS NOT NULL");
+
+                    b.HasIndex("CompensationStageDefinitionId", "Order");
 
                     b.ToTable("CompensationParallelGroups", "Design");
                 });
@@ -199,6 +214,12 @@ namespace Krackend.Sagas.Orchestrations.ControlPlaneHost.Sample.Migrations.Contr
                         .HasColumnType("nvarchar(max)")
                         .HasColumnName("ExecutionConditionJson");
 
+                    b.Property<byte[]>("ForwardStageId")
+                        .HasColumnType("binary(16)");
+
+                    b.Property<byte[]>("InsertBeforeForwardStageId")
+                        .HasColumnType("binary(16)");
+
                     b.Property<bool>("IsEnabled")
                         .HasColumnType("bit");
 
@@ -216,6 +237,10 @@ namespace Krackend.Sagas.Orchestrations.ControlPlaneHost.Sample.Migrations.Contr
                         .HasColumnType("int");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CompensationPlanId", "ForwardStageId")
+                        .IsUnique()
+                        .HasFilter("[ForwardStageId] IS NOT NULL");
 
                     b.HasIndex("CompensationPlanId", "Key")
                         .IsUnique();
@@ -251,6 +276,9 @@ namespace Krackend.Sagas.Orchestrations.ControlPlaneHost.Sample.Migrations.Contr
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)");
+
+                    b.Property<byte[]>("InsertBeforeForwardTaskId")
+                        .HasColumnType("binary(16)");
 
                     b.Property<bool>("IsEnabled")
                         .HasColumnType("bit");
@@ -673,13 +701,16 @@ namespace Krackend.Sagas.Orchestrations.ControlPlaneHost.Sample.Migrations.Contr
                         .HasMaxLength(128)
                         .HasColumnType("nvarchar(128)");
 
+                    b.Property<int>("Order")
+                        .HasColumnType("int");
+
                     b.Property<byte[]>("StageDefinitionId")
                         .IsRequired()
                         .HasColumnType("binary(16)");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("StageDefinitionId");
+                    b.HasIndex("StageDefinitionId", "Order");
 
                     b.ToTable("ParallelGroupDefinitions", "Design");
                 });

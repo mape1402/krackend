@@ -688,6 +688,93 @@ public sealed class OrchestrationSchemaBindingSnapshotResolverTests
         await Assert.ThrowsAsync<ArgumentNullException>(() => service.GetForTriggerCompensation(null!));
     }
 
+    [Fact]
+    public async Task SchemaContextApplicationServiceDelegatesIndependentCompensationPlanContexts()
+    {
+        var version = CreateVersion(CreateBinding("sales.sale.created", SchemaContractKind.Event));
+        var plan = new CompensationPlanDefinition
+        {
+            Id = Id.New(),
+            OrchestrationVersionId = version.Id
+        };
+        var stageId = Id.New();
+        var taskId = Id.New();
+        var repository = Substitute.For<IOrchestrationVersionRepository>();
+        var compensationPlans = Substitute.For<ICompensationPlanRepository>();
+        var builder = Substitute.For<IOrchestrationSchemaContextBuilder>();
+        repository.GetById(version.Id, Arg.Any<CancellationToken>()).Returns(version);
+        compensationPlans.GetByVersionId(version.Id, Arg.Any<CancellationToken>()).Returns(plan);
+        builder.BuildForCompensationPlanTask(version, plan, taskId, Arg.Any<CancellationToken>())
+            .Returns(new OrchestrationSchemaContext
+            {
+                OrchestrationVersionId = version.Id.ToString(),
+                OrchestrationVersion = version.Version.ToString(),
+                StageKey = "rollback",
+                TaskKey = "refund",
+                Signature = "task-plan"
+            });
+        builder.BuildForCompensationPlanStage(version, plan, stageId, Arg.Any<CancellationToken>())
+            .Returns(new OrchestrationSchemaContext
+            {
+                OrchestrationVersionId = version.Id.ToString(),
+                OrchestrationVersion = version.Version.ToString(),
+                StageKey = "rollback",
+                TaskKey = string.Empty,
+                Signature = "stage-plan"
+            });
+        var service = new OrchestrationSchemaContextApplicationService(
+            repository,
+            builder,
+            compensationPlanRepository: compensationPlans);
+
+        var taskContext = await service.GetForCompensationPlanTask(
+            new GetCompensationPlanTaskSchemaContextQuery(version.Id.ToString(), taskId.ToString()));
+        var stageContext = await service.GetForCompensationPlanStage(
+            new GetCompensationPlanStageSchemaContextQuery(version.Id.ToString(), stageId.ToString()));
+
+        Assert.Equal("task-plan", taskContext.Signature);
+        Assert.Equal("stage-plan", stageContext.Signature);
+        await compensationPlans.Received(2).GetByVersionId(version.Id, Arg.Any<CancellationToken>());
+        await builder.Received(1).BuildForCompensationPlanTask(
+            version, plan, taskId, Arg.Any<CancellationToken>());
+        await builder.Received(1).BuildForCompensationPlanStage(
+            version, plan, stageId, Arg.Any<CancellationToken>());
+        await Assert.ThrowsAsync<ArgumentNullException>(() => service.GetForCompensationPlanTask(null!));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => service.GetForCompensationPlanStage(null!));
+    }
+
+    [Fact]
+    public async Task SchemaContextApplicationServiceRequiresConfiguredAndExistingCompensationPlan()
+    {
+        var version = CreateVersion(CreateBinding("sales.sale.created", SchemaContractKind.Event));
+        var stageId = Id.New();
+        var taskId = Id.New();
+        var repository = Substitute.For<IOrchestrationVersionRepository>();
+        var builder = Substitute.For<IOrchestrationSchemaContextBuilder>();
+        repository.GetById(version.Id, Arg.Any<CancellationToken>()).Returns(version);
+        var withoutStorage = new OrchestrationSchemaContextApplicationService(repository, builder);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => withoutStorage.GetForCompensationPlanTask(
+            new GetCompensationPlanTaskSchemaContextQuery(version.Id.ToString(), taskId.ToString())));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => withoutStorage.GetForCompensationPlanStage(
+            new GetCompensationPlanStageSchemaContextQuery(version.Id.ToString(), stageId.ToString())));
+
+        var compensationPlans = Substitute.For<ICompensationPlanRepository>();
+        compensationPlans.GetByVersionId(version.Id, Arg.Any<CancellationToken>())
+            .Returns((CompensationPlanDefinition)null!);
+        var withoutPlan = new OrchestrationSchemaContextApplicationService(
+            repository,
+            builder,
+            compensationPlanRepository: compensationPlans);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => withoutPlan.GetForCompensationPlanTask(
+            new GetCompensationPlanTaskSchemaContextQuery(version.Id.ToString(), taskId.ToString())));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => withoutPlan.GetForCompensationPlanStage(
+            new GetCompensationPlanStageSchemaContextQuery(version.Id.ToString(), stageId.ToString())));
+        await builder.DidNotReceiveWithAnyArgs().BuildForCompensationPlanTask(default!, default!, default, default);
+        await builder.DidNotReceiveWithAnyArgs().BuildForCompensationPlanStage(default!, default!, default, default);
+    }
+
     private static OrchestrationVersion CreateVersion(SchemaBinding triggerBinding)
     {
         var versionId = Id.New();

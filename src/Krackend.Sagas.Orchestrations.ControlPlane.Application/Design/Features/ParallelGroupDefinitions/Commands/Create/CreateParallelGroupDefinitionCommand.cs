@@ -11,5 +11,9 @@ public sealed record CreateParallelGroupDefinitionCommand(
     string StageDefinitionId,
     string Name,
     ParallelJoinPolicy JoinPolicy,
-    int? MaxParallelAgents) : IRequest<string>;
+    int? MaxParallelAgents) : IRequest<string>
+{
+    /// <summary>Gets or initializes the requested flow-block order.</summary>
+    public int? Order { get; init; }
+}
 

@@ -3,13 +3,16 @@
 @model OrchestrationRoadmapViewModel
 @{
     var options = Model.Options;
+    var isCompensationView = options.Id.EndsWith("-compensation", StringComparison.OrdinalIgnoreCase);
     var roadmap = options.Roadmap;
     var sizeClass = options.Size == OrchestrationRoadmapSize.Fill ? "ko-roadmap--fill" : "ko-roadmap--standard";
+    var interactionClass = options.Interaction == OrchestrationRoadmapInteraction.Design ? "ko-roadmap--design" : "ko-roadmap--inspect";
     var drawerTitleId = $"{options.Id}-node-title";
     var number = (decimal value) => value.ToString("0.##", CultureInfo.InvariantCulture);
     var payload = JsonSerializer.Serialize(roadmap.Document.Nodes);
+    var renderedTriggers = Model.Nodes.Where(node => node.Node.Kind == OrchestrationRoadmapNodeKind.Trigger).ToArray();
 }
-<section id="@options.Id" class="ko-roadmap @sizeClass @options.CssClass" data-orchestration-roadmap data-initial-zoom="@number(options.InitialZoom)" aria-label="@options.AriaLabel">
+<section id="@options.Id" class="ko-roadmap @sizeClass @interactionClass @options.CssClass" data-orchestration-roadmap data-roadmap-interaction="@options.Interaction.ToString().ToLowerInvariant()" data-roadmap-editable="@options.CanEdit.ToString().ToLowerInvariant()" data-initial-zoom="@number(options.InitialZoom)" aria-label="@options.AriaLabel">
     <header class="ko-roadmap-header">
         <div class="ko-roadmap-heading">
             <div>
@@ -19,16 +22,19 @@
             @if (options.ShowLegend)
             {
                 <div class="ko-roadmap-legend" aria-label="Roadmap legend">
-                    <span class="is-trigger">Trigger</span><span class="is-stage">Stage</span><span class="is-task">Task</span><span class="is-condition">Decision</span><span class="is-parallel">Parallel</span><span class="is-disabled">Disabled</span>
+                    <span class="is-trigger">Trigger</span><span class="is-stage">Stage</span><span class="is-task">Task</span><span class="is-condition">Condition</span><span class="is-transformation">Transformation</span><span class="is-validation">Validation</span><span class="is-parallel">Parallel</span><span class="is-disabled">Disabled</span>
                 </div>
             }
         </div>
-        <div class="ko-roadmap-counts" aria-label="Roadmap totals">
-            @if (roadmap.TriggerCount > 0) { <span><strong>@roadmap.TriggerCount</strong> triggers</span> }
-            <span><strong>@roadmap.StageCount</strong> stages</span>
-            <span><strong>@roadmap.TaskCount</strong> tasks</span>
-            @if (roadmap.ParallelGroupCount > 0) { <span><strong>@roadmap.ParallelGroupCount</strong> parallel groups</span> }
-            @if (roadmap.BranchCount > 0) { <span><strong>@roadmap.BranchCount</strong> branches</span> }
+        <div class="ko-roadmap-header-tools">
+            <div class="ko-roadmap-context-tools" data-roadmap-context-tools></div>
+            <div class="ko-roadmap-counts" aria-label="Roadmap totals">
+                @if (roadmap.TriggerCount > 0) { <span><strong>@roadmap.TriggerCount</strong> triggers</span> }
+                <span><strong>@roadmap.StageCount</strong> stages</span>
+                <span><strong>@roadmap.TaskCount</strong> tasks</span>
+                @if (roadmap.ParallelGroupCount > 0) { <span><strong>@roadmap.ParallelGroupCount</strong> parallel groups</span> }
+                @if (roadmap.BranchCount > 0) { <span><strong>@roadmap.BranchCount</strong> branches</span> }
+            </div>
         </div>
     </header>
     <div class="ko-roadmap-surface">
@@ -40,18 +46,66 @@
             <button type="button" data-roadmap-focus aria-label="Maximize roadmap" title="Maximize roadmap"><i class="bi bi-arrows-fullscreen" aria-hidden="true"></i></button>
         </div>
         <div class="ko-roadmap-viewport" data-roadmap-viewport tabindex="0" aria-label="@options.DiagramTitle. @options.DiagramSummary">
-            @if (Model.Nodes.Count == 0)
+            @if (Model.Nodes.Count == 0 && options.Interaction != OrchestrationRoadmapInteraction.Design)
             {
                 <div class="ko-roadmap-empty"><i class="bi bi-diagram-3" aria-hidden="true"></i><strong>No executable path</strong><span>This roadmap has no stages or tasks to display.</span></div>
             }
             else
             {
                 <div class="ko-roadmap-canvas" data-roadmap-canvas style="width:@number(Model.CanvasWidth)px;height:@number(Model.CanvasHeight)px">
+                    @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && options.Id.EndsWith("compensation", StringComparison.OrdinalIgnoreCase) == false)
+                    {
+                        var triggerInsertX = renderedTriggers.Length == 0 ? 72m : renderedTriggers.Max(node => node.X + node.Width) + 34m;
+                        var triggerInsertY = renderedTriggers.Length == 0 ? 76m : renderedTriggers.Min(node => node.Y) + 18m;
+                        <button type="button" class="ko-roadmap-empty-insert is-trigger" data-roadmap-add-trigger style="left:@number(triggerInsertX)px;top:@number(triggerInsertY)px"><i class="bi bi-plus-lg" aria-hidden="true"></i><span>@(renderedTriggers.Length == 0 ? "Add first trigger" : "Add trigger")</span></button>
+                    }
+                    @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && Model.Groups.Count == 0)
+                    {
+                        <button type="button" class="ko-roadmap-empty-insert is-stage" data-roadmap-add-stage style="left:72px;top:210px"><i class="bi bi-plus-lg" aria-hidden="true"></i><span>Add first stage</span></button>
+                    }
                     @foreach (var group in Model.Groups)
                     {
-                        <div class="ko-roadmap-stage-frame" style="left:@number(group.X)px;top:@number(group.Y)px;width:@number(group.Width)px;height:@number(group.Height)px">
+                        var stageHasTasks = Model.Nodes.Any(node => node.Node.Kind == OrchestrationRoadmapNodeKind.Task && string.Equals(node.Node.ParentNodeId, group.StageNodeId, StringComparison.OrdinalIgnoreCase));
+                        var stageHasGroups = Model.ParallelGroups.Any(parallel => string.Equals(parallel.StageNodeId, group.StageNodeId, StringComparison.OrdinalIgnoreCase));
+                        var stageNode = Model.Nodes.First(node => string.Equals(node.Node.Id, group.StageNodeId, StringComparison.OrdinalIgnoreCase));
+                        var stageBackboneState = stageNode.Node.Data.GetValueOrDefault("Backbone");
+                        <div class="ko-roadmap-stage-frame @(string.IsNullOrWhiteSpace(stageBackboneState) ? null : $"is-backbone-{stageBackboneState.ToLowerInvariant()}")" data-roadmap-stage-frame="@group.StageNodeId" style="left:@number(group.X)px;top:@number(group.Y)px;width:@number(group.Width)px;height:@number(group.Height)px">
                             <span>@group.Label</span>
+                            @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && string.IsNullOrWhiteSpace(stageBackboneState) && !stageHasTasks && !stageHasGroups)
+                            {
+                                var firstFlowTop = stageNode.Y + stageNode.Height + 32m - group.Y;
+                                <button type="button" class="ko-roadmap-empty-flow" data-roadmap-add-flow data-roadmap-stage="@group.StageNodeId" style="top:@number(firstFlowTop)px"><i class="bi bi-plus-lg" aria-hidden="true"></i><span>Add first task or group</span></button>
+                            }
                         </div>
+                        @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit)
+                        {
+                            var stageInsertX = group.X + (group.Width / 2m) - 14m;
+                            var stageInsertY = group.Y + group.Height + 18m;
+                            <button type="button" class="ko-roadmap-stage-insert" data-roadmap-add-stage data-roadmap-after-stage="@group.StageNodeId" style="left:@number(stageInsertX)px;top:@number(stageInsertY)px" aria-label="Add stage after @group.Label" title="Add next stage"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
+                        }
+                    }
+                    @foreach (var parallel in Model.ParallelGroups)
+                    {
+                        var parallelAnchor = Model.Nodes.FirstOrDefault(node =>
+                            node.Node.Kind == OrchestrationRoadmapNodeKind.ParallelSplit &&
+                            string.Equals(node.Node.Data.GetValueOrDefault("Group"), parallel.Id, StringComparison.OrdinalIgnoreCase));
+                        var isBackboneParallel = parallel.Id.StartsWith("backbone-", StringComparison.OrdinalIgnoreCase) ||
+                            !string.IsNullOrWhiteSpace(parallelAnchor?.Node.Data.GetValueOrDefault("Backbone"));
+                        var parallelStyle = $"left:{number(parallel.X)}px;top:{number(parallel.Y)}px;width:{number(parallel.Width)}px;height:{number(parallel.Height)}px";
+                        <section class="ko-roadmap-parallel-group" style="@parallelStyle" data-roadmap-parallel-group="@parallel.Id" data-roadmap-stage="@parallel.StageNodeId" tabindex="0" aria-label="Parallel group @parallel.Name">
+                            <header data-roadmap-parallel-handle>
+                                <span><i class="bi bi-grip-vertical" aria-hidden="true"></i><strong>@parallel.Name</strong><small>@parallel.TaskCount @(parallel.TaskCount == 1 ? "task" : "tasks")</small></span>
+                                @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && !isBackboneParallel)
+                                {
+                                    <button type="button" data-roadmap-edit-parallel-group aria-label="Edit parallel group" title="Edit parallel group"><i class="bi bi-pencil-square" aria-hidden="true"></i></button>
+                                }
+                            </header>
+                            @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && !isBackboneParallel)
+                            {
+                                <button type="button" class="ko-roadmap-group-add-task" data-roadmap-add-group-task data-roadmap-stage="@parallel.StageNodeId" data-roadmap-group="@parallel.Id"><i class="bi bi-plus-lg" aria-hidden="true"></i><span>@(parallel.TaskCount == 0 ? "Add first task" : "Add task")</span></button>
+                                <button type="button" class="ko-roadmap-next-add is-group" data-roadmap-add-flow data-roadmap-stage="@parallel.StageNodeId" data-roadmap-after-group="@parallel.Id" aria-label="Add after parallel group" title="Add after parallel group"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
+                            }
+                        </section>
                     }
                     <svg class="ko-roadmap-edges" width="@number(Model.CanvasWidth)" height="@number(Model.CanvasHeight)" viewBox="0 0 @number(Model.CanvasWidth) @number(Model.CanvasHeight)" aria-hidden="true">
                         @foreach (var edge in Model.Edges)
@@ -69,28 +123,84 @@
                     @foreach (var node in Model.Nodes)
                     {
                         var nodeStyle = $"left:{number(node.X)}px;top:{number(node.Y)}px;width:{number(node.Width)}px;height:{number(node.Height)}px";
+                        var isEditableOwner = node.Node.Kind is OrchestrationRoadmapNodeKind.Trigger or OrchestrationRoadmapNodeKind.Stage or OrchestrationRoadmapNodeKind.Task;
+                        var isEditableGate = node.Node.Kind is OrchestrationRoadmapNodeKind.Condition or OrchestrationRoadmapNodeKind.Transformation or OrchestrationRoadmapNodeKind.Validation;
+                        var configuredParallelGroup = node.Node.Data.GetValueOrDefault("Parallel group");
+                        var nodeParallelGroup = string.Equals(configuredParallelGroup, "None", StringComparison.OrdinalIgnoreCase) ? string.Empty : configuredParallelGroup;
+                        var backboneState = node.Node.Data.GetValueOrDefault("Backbone");
+                        var isBackboneProjected = string.Equals(backboneState, "Projected", StringComparison.OrdinalIgnoreCase);
+                        var isBackboneAnchor = !string.IsNullOrWhiteSpace(backboneState);
                         var icon = node.Node.Kind switch
                         {
                             OrchestrationRoadmapNodeKind.Trigger => "bi-lightning-charge-fill",
                             OrchestrationRoadmapNodeKind.Stage => "bi-layers-fill",
                             OrchestrationRoadmapNodeKind.Task => "bi-check2-square",
                             OrchestrationRoadmapNodeKind.Condition => "bi-signpost-split-fill",
+                            OrchestrationRoadmapNodeKind.Transformation => "bi-bezier2",
+                            OrchestrationRoadmapNodeKind.Validation => "bi-shield-check",
                             OrchestrationRoadmapNodeKind.ParallelSplit => "bi-distribute-horizontal",
                             OrchestrationRoadmapNodeKind.ParallelJoin => "bi-sign-merge-right",
                             _ => "bi-circle"
                         };
-                        <button type="button"
-                                class="ko-roadmap-node is-@node.CssKind.Replace(' ', '-') @(!node.Node.IsEnabled ? "is-disabled" : null)"
-                                style="@nodeStyle"
-                                data-roadmap-node="@node.Node.Id" aria-label="View @node.Eyebrow @node.Node.Title details">
-                            <span class="ko-roadmap-node-icon"><i class="bi @icon" aria-hidden="true"></i></span>
-                            <span class="ko-roadmap-node-copy">
-                                <span class="ko-roadmap-node-eyebrow">@node.Eyebrow</span>
-                                <strong>@node.Node.Title</strong>
-                                @if (!string.IsNullOrWhiteSpace(node.Meta)) { <small>@node.Meta</small> }
-                            </span>
-                            <i class="bi bi-chevron-right ko-roadmap-node-open" aria-hidden="true"></i>
-                        </button>
+                        <div class="ko-roadmap-node-wrap" style="@nodeStyle">
+                            <div role="button" tabindex="0"
+                                    class="ko-roadmap-node is-@node.CssKind.Replace(' ', '-') @(!node.Node.IsEnabled ? "is-disabled" : null) @(isBackboneProjected ? "is-backbone-projected" : isBackboneAnchor ? "is-backbone-active" : null)"
+                                    data-roadmap-node="@node.Node.Id"
+                                    data-roadmap-kind="@node.Node.Kind.ToString().ToLowerInvariant()"
+                                    data-roadmap-parent="@node.Node.ParentNodeId"
+                                    data-roadmap-group="@nodeParallelGroup"
+                                    data-roadmap-backbone="@backboneState"
+                                    data-roadmap-forward-node="@node.Node.Data.GetValueOrDefault("Forward node")"
+                                    data-roadmap-key="@node.Node.Key"
+                                    draggable="@(options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && !isBackboneAnchor && node.Node.Kind is OrchestrationRoadmapNodeKind.Stage or OrchestrationRoadmapNodeKind.Task ? "true" : "false")"
+                                    aria-label="@(options.Interaction == OrchestrationRoadmapInteraction.Design ? "Select" : "View") @node.Eyebrow @node.Node.Title">
+                                @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && !isBackboneAnchor && node.Node.Kind is OrchestrationRoadmapNodeKind.Stage or OrchestrationRoadmapNodeKind.Task)
+                                {
+                                    <span class="ko-roadmap-node-drag" aria-hidden="true"><i class="bi bi-grip-vertical"></i></span>
+                                }
+                                <span class="ko-roadmap-node-icon"><i class="bi @icon" aria-hidden="true"></i></span>
+                                <span class="ko-roadmap-node-copy">
+                                    <span class="ko-roadmap-node-eyebrow">@node.Eyebrow</span>
+                                    <strong>@node.Node.Title</strong>
+                                    @if (!string.IsNullOrWhiteSpace(node.Meta)) { <small>@node.Meta</small> }
+                                </span>
+                                <i class="bi bi-chevron-right ko-roadmap-node-open" aria-hidden="true"></i>
+                            </div>
+                            @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && (isEditableOwner || isEditableGate))
+                            {
+                                <div class="ko-roadmap-node-actions" data-roadmap-node-actions aria-label="Actions for @node.Node.Title">
+                                    @if (isBackboneProjected)
+                                    {
+                                        <button type="button" data-roadmap-add-compensation title="Configure compensation" aria-label="Configure compensation"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i></button>
+                                    }
+                                    else if (!isCompensationView && isEditableOwner)
+                                    {
+                                        <button type="button" data-roadmap-add-compensation title="Add compensation" aria-label="Add compensation"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i></button>
+                                    }
+                                    else if (node.Node.Kind == OrchestrationRoadmapNodeKind.Stage)
+                                    {
+                                        <button type="button" data-roadmap-gate-action="condition" title="Add or edit execution condition" aria-label="Add or edit execution condition"><i class="bi bi-signpost-split" aria-hidden="true"></i></button>
+                                    }
+                                    @if (!isBackboneProjected && node.Node.Kind == OrchestrationRoadmapNodeKind.Task)
+                                    {
+                                        <button type="button" data-roadmap-gate-action="condition" title="Add or edit execution condition" aria-label="Add or edit execution condition"><i class="bi bi-signpost-split" aria-hidden="true"></i></button>
+                                        <button type="button" data-roadmap-gate-action="transformation" title="Add or edit request transformation" aria-label="Add or edit request transformation"><i class="bi bi-bezier2" aria-hidden="true"></i></button>
+                                    }
+                                    @if (!isBackboneProjected && isEditableOwner)
+                                    {
+                                        <button type="button" data-roadmap-context-menu title="More actions" aria-label="More actions"><i class="bi bi-three-dots" aria-hidden="true"></i></button>
+                                    }
+                                    @if (!isBackboneProjected)
+                                    {
+                                        <button type="button" class="is-danger" data-roadmap-delete-node title="Delete @node.Eyebrow.ToLowerInvariant()" aria-label="Delete @node.Eyebrow.ToLowerInvariant()"><i class="bi bi-trash3" aria-hidden="true"></i></button>
+                                    }
+                                </div>
+                            }
+                            @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && !isBackboneAnchor && node.Node.Kind == OrchestrationRoadmapNodeKind.Task)
+                            {
+                                <button type="button" class="ko-roadmap-next-add is-task" data-roadmap-add-flow data-roadmap-stage="@node.Node.ParentNodeId" data-roadmap-after-node="@node.Node.Id" data-roadmap-group="@nodeParallelGroup" aria-label="Add after @node.Node.Title" title="Add next item"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
+                            }
+                        </div>
                     }
                 </div>
             }
@@ -105,5 +215,11 @@
         </header>
         <dl data-roadmap-node-fields></dl>
         <div class="ko-roadmap-related-links" data-roadmap-related-links hidden></div>
+        @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit)
+        {
+            <footer class="ko-roadmap-drawer-actions">
+                <button type="button" class="ko-roadmap-edit-node" data-roadmap-edit-node><i class="bi bi-pencil-square" aria-hidden="true"></i> Edit configuration</button>
+            </footer>
+        }
     </aside>
 </section>

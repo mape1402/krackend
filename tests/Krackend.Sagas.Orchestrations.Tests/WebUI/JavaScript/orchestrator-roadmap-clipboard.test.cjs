@@ -74,11 +74,12 @@ test('dial paste targets the correct editable section', async () => {
     assert.equal(readOnly.requests.length, 0);
 });
 
-test('roadmap and task views provide their paste actions in a dial', () => {
+test('roadmap editor exposes its integrated import menu and task view keeps its paste action', () => {
     const pages = path.resolve(__dirname, '../../../../src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/Areas/OrchestratorDesign/Pages');
-    const roadmap = fs.readFileSync(path.join(pages, 'OrchestrationVersions/Details.cshtml'), 'utf8');
+    const designer = fs.readFileSync(path.resolve(__dirname, '../../../../src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/wwwroot/js/orchestration-designer.js'), 'utf8');
     const tasks = fs.readFileSync(path.join(pages, 'OrchestrationStages/Details.cshtml'), 'utf8');
-    assert.match(roadmap, /ZoorceSpeedDial[\s\S]*Value = "paste-trigger"[\s\S]*Value = "paste-stage"/);
+    assert.match(designer, /Paste trigger[\s\S]*Import trigger[\s\S]*Paste stage[\s\S]*Import stage/);
+    assert.match(designer, /Import or paste roadmap element/);
     assert.match(tasks, /ZoorceSpeedDial[\s\S]*Value = "paste-task"/);
 });
 

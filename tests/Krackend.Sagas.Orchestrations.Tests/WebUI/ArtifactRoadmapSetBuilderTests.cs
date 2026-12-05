@@ -75,6 +75,137 @@ public sealed class ArtifactRoadmapSetBuilderTests
     }
 
     [Fact]
+    public void ProjectedCompensationBackboneIsInverseAndOverlaysOnlyExplicitConfiguration()
+    {
+        var trigger = new TriggerBindingArtifact(
+            Id.New(), TriggerType.Event,
+            new EventTriggerChannelArtifact(null!, "events.orders.created", new SemanticVersion(1, 0, 0)),
+            true, "order-created", null!);
+        var first = MessagingTask("reserve", "Reserve inventory") with { Order = 0 };
+        var second = MessagingTask("charge", "Charge payment") with { Order = 1 };
+        var forwardStageId = Id.New();
+        var artifact = new OrchestrationArtifact(
+            Id.New(), Id.New(), "orders.flow", "Orders", "sales", new SemanticVersion(1, 0, 0),
+            new Checksum("checksum"), [trigger], [],
+            [new StageArtifact(forwardStageId, "execute", "Execute", 0, true, null!, [first, second], [], [])]);
+        var compensationTask = new CompensationTaskArtifact(
+            Id.New(), "refund", "Refund payment", 0, string.Empty,
+            TaskKind.Messaging, TaskExecutionMode.Sequential, null, null!, null!,
+            Messaging("commands.payments.refund"), null!, null!, OnErrorPolicy.Stop,
+            TaskDispatchType.FireAndForget, true);
+        var independentTask = new CompensationTaskArtifact(
+            Id.New(), "audit", "Audit rollback", 0, string.Empty,
+            TaskKind.Messaging, TaskExecutionMode.Sequential, null, null!, null!,
+            Messaging("commands.audit.rollback"), null!, null!, OnErrorPolicy.Stop,
+            TaskDispatchType.FireAndForget, true, InsertBeforeForwardTaskId: first.Id);
+        var emptyGroup = new ParallelGroupArtifact(
+            Id.New(), ParallelJoinPolicy.WaitAll, 2, "Optional cleanup", 1,
+            InsertBeforeForwardTaskId: first.Id);
+        var plan = new CompensationPlanArtifact(
+            Id.New(),
+            [new CompensationStageArtifact(
+                Id.New(), "rollback-execute", "Rollback execute", 0, true, null!,
+                [compensationTask, independentTask], [emptyGroup], [], ForwardStageId: forwardStageId)],
+            [new CompensationRelationArtifact(
+                Id.New(), ForwardElementType.Task, second.Id, compensationTask.Id)]);
+        var forward = new ArtifactRoadmapBuilder().Build(artifact);
+
+        var result = new ArtifactRoadmapSetBuilder().Build(
+            forward, plan, artifact.Version.ToString(), artifact.Name, projectForwardBackbone: true);
+
+        var compensationTasks = result.Compensation.Document.Nodes
+            .Where(node => node.Kind == OrchestrationRoadmapNodeKind.Task)
+            .ToArray();
+        Assert.Equal(3, compensationTasks.Length);
+        Assert.Equal($"task-{compensationTask.Id}", compensationTasks[0].Id);
+        Assert.Equal("Active", compensationTasks[0].Data["Backbone"]);
+        Assert.Equal($"task-{second.Id}", compensationTasks[0].Data["Forward node"]);
+        Assert.Equal($"task-{independentTask.Id}", compensationTasks[1].Id);
+        Assert.Equal($"backbone-task-{first.Id}", compensationTasks[2].Id);
+        Assert.Equal("Projected", compensationTasks[2].Data["Backbone"]);
+        var independentIndex = Array.FindIndex(result.Compensation.Document.Nodes.ToArray(), node =>
+            node.Id == $"task-{independentTask.Id}");
+        var groupIndex = Array.FindIndex(result.Compensation.Document.Nodes.ToArray(), node =>
+            node.Id == $"parallel-split-{emptyGroup.Id}");
+        var projectedIndex = Array.FindIndex(result.Compensation.Document.Nodes.ToArray(), node =>
+            node.Id == $"backbone-task-{first.Id}");
+        Assert.True(independentIndex < groupIndex && groupIndex < projectedIndex);
+        Assert.Contains(result.Compensation.Document.Nodes, node =>
+            node.Kind == OrchestrationRoadmapNodeKind.Trigger &&
+            node.Data["Backbone"] == "Projected" &&
+            node.Data["Forward node"] == $"trigger-{trigger.Id}");
+        Assert.Equal(2, result.Compensation.TaskCount);
+    }
+
+    [Fact]
+    public void ProjectedCompensationBackbonePlacesIndependentStagesAroundForwardAnchorsAndKeepsRoutes()
+    {
+        var trigger = new TriggerBindingArtifact(
+            Id.New(), TriggerType.Event,
+            new EventTriggerChannelArtifact(null!, "events.orders.created", new SemanticVersion(1, 0, 0)),
+            true, "order-created", null!);
+        var forwardTask = MessagingTask("reserve", "Reserve inventory");
+        var forwardStageId = Id.New();
+        var artifact = new OrchestrationArtifact(
+            Id.New(), Id.New(), "orders.flow", "Orders", "sales", new SemanticVersion(1, 0, 0),
+            new Checksum("checksum"), [trigger], [],
+            [new StageArtifact(forwardStageId, "execute", "Execute", 0, true, null!, [forwardTask], [], [])]);
+        var beforeStageId = Id.New();
+        var afterStageId = Id.New();
+        var beforeGroup = new ParallelGroupArtifact(
+            Id.New(), ParallelJoinPolicy.WaitAll, 2, "Rollback inventory", 0);
+        var beforeTask = new CompensationTaskArtifact(
+            Id.New(), "prepare-rollback", "Prepare rollback", 0, string.Empty,
+            TaskKind.Messaging, TaskExecutionMode.Sequential, beforeGroup.Id, null!, null!,
+            Messaging("commands.rollback.prepare"), null!, null!, OnErrorPolicy.Stop,
+            TaskDispatchType.FireAndForget, true);
+        var afterTask = new CompensationTaskArtifact(
+            Id.New(), "audit-rollback", "Audit rollback", 0, string.Empty,
+            TaskKind.Messaging, TaskExecutionMode.Sequential, null, null!, null!,
+            Messaging("commands.rollback.audit"), null!, null!, OnErrorPolicy.Stop,
+            TaskDispatchType.FireAndForget, true);
+        var branch = new BranchRuleArtifact(
+            Id.New(), ElementType.Stage, beforeStageId,
+            new ExecutionConditionArtifact(
+                EngineType.DSL,
+                new DslConditionConfigurationArtifact(new Expression("payload.audit"))),
+            ElementType.Stage, afterStageId);
+        var plan = new CompensationPlanArtifact(
+            Id.New(),
+            [
+                new CompensationStageArtifact(
+                    beforeStageId, "before", "Before forward rollback", 0, true, null!,
+                    [beforeTask], [beforeGroup], [branch], InsertBeforeForwardStageId: forwardStageId),
+                new CompensationStageArtifact(
+                    afterStageId, "after", "After forward rollback", 1, true, null!,
+                    [afterTask], [], [])
+            ],
+            [new CompensationRelationArtifact(
+                Id.New(), ForwardElementType.Task, forwardTask.Id, beforeTask.Id)]);
+
+        var result = new ArtifactRoadmapSetBuilder().Build(
+            new ArtifactRoadmapBuilder().Build(artifact),
+            plan,
+            artifact.Version.ToString(),
+            artifact.Name,
+            projectForwardBackbone: true);
+
+        var stageNodes = result.Compensation.Document.Nodes
+            .Where(node => node.Kind == OrchestrationRoadmapNodeKind.Stage)
+            .ToArray();
+        Assert.Equal($"stage-{beforeStageId}", stageNodes[0].Id);
+        Assert.Equal($"backbone-stage-{forwardStageId}", stageNodes[1].Id);
+        Assert.Equal($"stage-{afterStageId}", stageNodes[2].Id);
+        var anchoredTask = result.Compensation.Document.Nodes.Single(node => node.Id == $"task-{beforeTask.Id}");
+        Assert.Equal($"backbone-stage-{forwardStageId}", anchoredTask.ParentNodeId);
+        Assert.Equal("None", anchoredTask.Data["Parallel group"]);
+        Assert.DoesNotContain(result.Compensation.Document.Nodes, node =>
+            node.Id is var id && (id == $"parallel-split-{beforeGroup.Id}" || id == $"parallel-join-{beforeGroup.Id}"));
+        Assert.Contains(result.Compensation.Document.Edges, edge => edge.IsBranch &&
+            edge.ToNodeId == $"stage-{afterStageId}");
+    }
+
+    [Fact]
     public void BuildRejectsMissingPayloadAndDependencies()
     {
         Assert.Throws<ArgumentNullException>(() => new ArtifactRoadmapSetBuilder(null!));
@@ -168,6 +299,98 @@ public sealed class ArtifactRoadmapSetBuilderTests
         Assert.NotEmpty(model.CompensationView.Nodes);
     }
 
+    [Fact]
+    public void ViewComponentLaysOutLooseGatesAndIncompleteParallelGroupsWithoutClipping()
+    {
+        var stage = new OrchestrationRoadmapNode(
+            "stage-1",
+            OrchestrationRoadmapNodeKind.Stage,
+            "Stage",
+            new OrchestrationRoadmapPoint(0, 0),
+            true,
+            null,
+            new Dictionary<string, string?> { ["Order"] = "not-a-number" });
+        var split = new OrchestrationRoadmapNode(
+            "split-1",
+            OrchestrationRoadmapNodeKind.ParallelSplit,
+            "Parallel",
+            new OrchestrationRoadmapPoint(0, 0),
+            true,
+            null,
+            new Dictionary<string, string?>(),
+            null,
+            stage.Id);
+        var looseValidation = new OrchestrationRoadmapNode(
+            "validation-loose",
+            OrchestrationRoadmapNodeKind.Validation,
+            "Loose validation",
+            new OrchestrationRoadmapPoint(0, 0),
+            true,
+            null,
+            new Dictionary<string, string?>
+            {
+                ["Target node"] = "missing-task",
+                ["Gate position"] = "After"
+            },
+            null,
+            stage.Id);
+        var orphanJoin = new OrchestrationRoadmapNode(
+            "join-orphan",
+            OrchestrationRoadmapNodeKind.ParallelJoin,
+            "Orphan join",
+            new OrchestrationRoadmapPoint(0, 0),
+            true,
+            null,
+            new Dictionary<string, string?>());
+        var roadmap = new OrchestrationRoadmap(
+            new OrchestrationRoadmapDocument(1, [stage, split, looseValidation, orphanJoin], [], "1.0.0", "Layout", "Layout"),
+            0,
+            1,
+            0,
+            1,
+            0);
+
+        var result = Assert.IsType<ViewViewComponentResult>(new OrchestrationRoadmapViewComponent().Invoke(
+            new OrchestrationRoadmapOptions { Roadmap = roadmap }));
+        var model = Assert.IsType<OrchestrationRoadmapViewModel>(result.ViewData!.Model);
+
+        var stageGroup = Assert.Single(model.Groups);
+        var parallelGroup = Assert.Single(model.ParallelGroups);
+        Assert.Equal("Stage", stageGroup.Label);
+        Assert.True(parallelGroup.Y + parallelGroup.Height <= stageGroup.Y + stageGroup.Height);
+        Assert.Contains(model.Nodes, node => node.Node.Id == looseValidation.Id && node.Width > 0);
+        Assert.Contains(model.Nodes, node => node.Node.Id == orphanJoin.Id && node.Height > 0);
+        Assert.True(model.CanvasHeight >= 360m);
+        Assert.Equal(40, InvokeViewComponentPrivate<int>("ConditionRank", looseValidation));
+        Assert.Equal(50, InvokeViewComponentPrivate<int>("ConditionRank", stage));
+        Assert.Equal(30, InvokeViewComponentPrivate<int>("ConditionRank", looseValidation with
+        {
+            Id = "validation-before",
+            Data = new Dictionary<string, string?> { ["Gate position"] = "Before" }
+        }));
+        Assert.Equal(20, InvokeViewComponentPrivate<int>("ConditionRank", looseValidation with
+        {
+            Id = "transformation",
+            Kind = OrchestrationRoadmapNodeKind.Transformation
+        }));
+        Assert.Equal(10, InvokeViewComponentPrivate<int>("ConditionRank", looseValidation with
+        {
+            Id = "condition",
+            Kind = OrchestrationRoadmapNodeKind.Condition,
+            Data = new Dictionary<string, string?>()
+        }));
+        Assert.Equal(0, InvokeViewComponentPrivate<int>("ConditionRank", looseValidation with
+        {
+            Id = "branch-condition",
+            Kind = OrchestrationRoadmapNodeKind.Condition,
+            Data = new Dictionary<string, string?> { ["Condition kind"] = "Branch route" }
+        }));
+        Assert.True(InvokeViewComponentPrivate<bool>("IsGate", looseValidation));
+        Assert.False(InvokeViewComponentPrivate<bool>("IsGate", stage));
+        var validationSize = InvokeViewComponentPrivate<(decimal Width, decimal Height)>("Dimensions", looseValidation);
+        Assert.True(validationSize.Width > validationSize.Height);
+    }
+
     private static OrchestrationArtifact Artifact(TriggerBindingArtifact trigger, TaskArtifact task)
         => new(
             Id.New(), Id.New(), "orders.flow", "Orders", "sales", new SemanticVersion(1, 0, 0),
@@ -182,4 +405,12 @@ public sealed class ArtifactRoadmapSetBuilderTests
 
     private static MessagingTaskConfigurationArtifact Messaging(string topic)
         => new(topic, new SemanticVersion(1, 0, 0), null!);
+
+    private static T InvokeViewComponentPrivate<T>(string methodName, params object?[] args)
+    {
+        var method = typeof(OrchestrationRoadmapViewComponent)
+            .GetMethods(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+            .Single(candidate => candidate.Name == methodName && candidate.GetParameters().Length == args.Length);
+        return (T)method.Invoke(null, args)!;
+    }
 }

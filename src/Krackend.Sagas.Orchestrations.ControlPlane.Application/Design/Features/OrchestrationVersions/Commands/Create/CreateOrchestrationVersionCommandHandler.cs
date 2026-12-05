@@ -193,7 +193,7 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
             await CloneTasks(stage, newStageId, taskIdMap, groupIdMap, cancellationToken);
         }
 
-        return new IdMaps(stageIdMap, taskIdMap);
+        return new IdMaps(stageIdMap, taskIdMap, groupIdMap);
     }
 
     private async Task CloneParallelGroups(
@@ -212,6 +212,7 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
                 Id = newGroupId,
                 StageDefinitionId = targetStageId,
                 Name = group.Name,
+                Order = group.Order,
                 JoinPolicy = group.JoinPolicy,
                 MaxParallelAgents = group.MaxParallelAgents,
             }, cancellationToken);
@@ -306,6 +307,12 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
             {
                 Id = stageIdMap[stage.Id],
                 CompensationPlanId = planId,
+                ForwardStageId = stage.ForwardStageId.HasValue
+                    ? forwardIdMaps.StageIds.GetValueOrDefault(stage.ForwardStageId.Value)
+                    : null,
+                InsertBeforeForwardStageId = stage.InsertBeforeForwardStageId.HasValue
+                    ? forwardIdMaps.StageIds.GetValueOrDefault(stage.InsertBeforeForwardStageId.Value)
+                    : null,
                 Key = stage.Key,
                 Name = stage.Name,
                 Description = stage.Description,
@@ -317,6 +324,13 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
                 {
                     Id = groupIdMap[group.Id],
                     CompensationStageDefinitionId = stageIdMap[stage.Id],
+                    Order = group.Order,
+                    ForwardParallelGroupId = group.ForwardParallelGroupId.HasValue
+                        ? forwardIdMaps.GroupIds.GetValueOrDefault(group.ForwardParallelGroupId.Value)
+                        : null,
+                    InsertBeforeForwardTaskId = group.InsertBeforeForwardTaskId.HasValue
+                        ? forwardIdMaps.TaskIds.GetValueOrDefault(group.InsertBeforeForwardTaskId.Value)
+                        : null,
                     Name = group.Name,
                     JoinPolicy = group.JoinPolicy,
                     MaxParallelAgents = group.MaxParallelAgents
@@ -333,6 +347,9 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
                     ExecutionMode = task.ExecutionMode,
                     ParallelGroupId = task.ParallelGroupId.HasValue
                         ? groupIdMap.GetValueOrDefault(task.ParallelGroupId.Value)
+                        : null,
+                    InsertBeforeForwardTaskId = task.InsertBeforeForwardTaskId.HasValue
+                        ? forwardIdMaps.TaskIds.GetValueOrDefault(task.InsertBeforeForwardTaskId.Value)
                         : null,
                     ExecutionCondition = task.ExecutionCondition,
                     HasExecutionCondition = task.HasExecutionCondition,
@@ -387,7 +404,8 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
 
     private sealed record IdMaps(
         IReadOnlyDictionary<Id, Id> StageIds,
-        IReadOnlyDictionary<Id, Id> TaskIds);
+        IReadOnlyDictionary<Id, Id> TaskIds,
+        IReadOnlyDictionary<Id, Id> GroupIds);
 }
 
 

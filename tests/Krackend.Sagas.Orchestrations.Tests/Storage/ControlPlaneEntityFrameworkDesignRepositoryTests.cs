@@ -486,6 +486,7 @@ public sealed class ControlPlaneEntityFrameworkDesignRepositoryTests
             Id = Id.New(),
             StageDefinitionId = stage.Id,
             Name = "Capture group",
+            Order = 3,
             JoinPolicy = ParallelJoinPolicy.WaitAll,
             MaxParallelAgents = 4,
         };
@@ -577,6 +578,7 @@ public sealed class ControlPlaneEntityFrameworkDesignRepositoryTests
         Assert.True(persistedTask.HasTransformation);
         Assert.NotNull(persistedBranch.Condition);
         Assert.Equal(8, persistedParallelGroup.MaxParallelAgents);
+        Assert.Equal(3, persistedParallelGroup.Order);
         Assert.False(persistedTrigger.IsEnabled);
         Assert.Equal("00:01:00", persistedVariable.DefaultValue);
 
@@ -1343,6 +1345,11 @@ public sealed class ControlPlaneEntityFrameworkDesignRepositoryTests
         var firstStageId = Id.New();
         var secondStageId = Id.New();
         var groupId = Id.New();
+        var forwardStageId = Id.New();
+        var insertBeforeStageId = Id.New();
+        var forwardTaskId = Id.New();
+        var insertBeforeTaskId = Id.New();
+        var forwardGroupId = Id.New();
         var taskId = Id.New();
         var plan = new CompensationPlanDefinition
         {
@@ -1357,6 +1364,8 @@ public sealed class ControlPlaneEntityFrameworkDesignRepositoryTests
                     Key = "release-reservation",
                     Name = "Release reservation",
                     Order = 0,
+                    ForwardStageId = forwardStageId,
+                    InsertBeforeForwardStageId = insertBeforeStageId,
                     IsEnabled = false,
                     HasExecutionCondition = true,
                     ExecutionCondition = DslCondition("$trigger.release == true"),
@@ -1367,6 +1376,9 @@ public sealed class ControlPlaneEntityFrameworkDesignRepositoryTests
                             Id = groupId,
                             CompensationStageDefinitionId = firstStageId,
                             Name = "Release concurrently",
+                            Order = 4,
+                            ForwardParallelGroupId = forwardGroupId,
+                            InsertBeforeForwardTaskId = insertBeforeTaskId,
                             JoinPolicy = ParallelJoinPolicy.WaitAll,
                             MaxParallelAgents = 2
                         }
@@ -1380,6 +1392,7 @@ public sealed class ControlPlaneEntityFrameworkDesignRepositoryTests
                             Key = "release-stock",
                             Name = "Release stock",
                             Order = 0,
+                            InsertBeforeForwardTaskId = forwardTaskId,
                             Kind = TaskKind.Messaging,
                             ExecutionMode = TaskExecutionMode.Parallel,
                             ParallelGroupId = groupId,
@@ -1440,11 +1453,18 @@ public sealed class ControlPlaneEntityFrameworkDesignRepositoryTests
         Assert.Equal(2, persisted.StageDefinitions.Count);
         var persistedStage = persisted.StageDefinitions[0];
         Assert.False(persistedStage.IsEnabled);
+        Assert.Equal(forwardStageId, persistedStage.ForwardStageId);
+        Assert.Equal(insertBeforeStageId, persistedStage.InsertBeforeForwardStageId);
         Assert.True(persistedStage.HasExecutionCondition);
-        Assert.Equal(2, Assert.Single(persistedStage.ParallelGroups).MaxParallelAgents);
+        var persistedGroup = Assert.Single(persistedStage.ParallelGroups);
+        Assert.Equal(2, persistedGroup.MaxParallelAgents);
+        Assert.Equal(4, persistedGroup.Order);
+        Assert.Equal(forwardGroupId, persistedGroup.ForwardParallelGroupId);
+        Assert.Equal(insertBeforeTaskId, persistedGroup.InsertBeforeForwardTaskId);
         var persistedTask = Assert.Single(persistedStage.TaskDefinitions);
         Assert.False(persistedTask.IsEnabled);
         Assert.Equal(groupId, persistedTask.ParallelGroupId);
+        Assert.Equal(forwardTaskId, persistedTask.InsertBeforeForwardTaskId);
         Assert.Equal("commands.stock.release", Assert.IsType<MessagingTaskConfiguration>(persistedTask.Configuration).Topic);
         Assert.Equal(secondStageId, Assert.Single(persistedStage.BranchRules).NavigateToId);
         Assert.Equal(CompensationActivationPolicy.AllCompleted, Assert.Single(persisted.Relations).ActivationPolicy);

@@ -40,6 +40,12 @@ public sealed class TaskApplicationService : ITaskApplicationService
         return _mediator.Send(command, cancellationToken);
     }
 
+    /// <inheritdoc />
+    public Task<bool> Reorder(ReorderTaskDefinitionCommand command, CancellationToken cancellationToken = default)
+    {
+        return _mediator.Send(command, cancellationToken);
+    }
+
     /// <summary>
     /// Deletes a resource.
     /// </summary>

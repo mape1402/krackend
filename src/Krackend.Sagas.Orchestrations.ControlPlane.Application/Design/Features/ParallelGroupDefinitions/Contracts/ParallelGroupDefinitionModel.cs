@@ -19,6 +19,8 @@ public sealed class ParallelGroupDefinitionModel
     /// Gets or sets the name.
     /// </summary>
     public string Name { get; set; } = string.Empty;
+    /// <summary>Gets or sets the group's position among stage flow blocks.</summary>
+    public int Order { get; set; }
     /// <summary>
     /// Gets or sets the join policy.
     /// </summary>

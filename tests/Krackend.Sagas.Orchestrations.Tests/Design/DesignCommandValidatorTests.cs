@@ -14,6 +14,26 @@ namespace Krackend.Sagas.Orchestrations.Tests.Design;
 
 public sealed class DesignCommandValidatorTests
 {
+    [Fact]
+    public void TaskReorderValidatorChecksOnlyLayoutFields()
+    {
+        var validator = new ReorderTaskDefinitionCommandValidator();
+        Assert.True(validator.Validate(new ReorderTaskDefinitionCommand(
+            Id.New().ToString(), 0, TaskExecutionMode.Sequential, string.Empty)).IsValid);
+        Assert.True(validator.Validate(new ReorderTaskDefinitionCommand(
+            Id.New().ToString(), 3, TaskExecutionMode.Parallel, Id.New().ToString())).IsValid);
+        Assert.False(validator.Validate(new ReorderTaskDefinitionCommand(
+            "invalid", -1, (TaskExecutionMode)999, "invalid")).IsValid);
+    }
+
+    [Fact]
+    public void StageReorderValidatorChecksOnlyLayoutFields()
+    {
+        var validator = new ReorderStageDefinitionCommandValidator();
+        Assert.True(validator.Validate(new ReorderStageDefinitionCommand(Id.New().ToString(), 0)).IsValid);
+        Assert.False(validator.Validate(new ReorderStageDefinitionCommand("invalid", -1)).IsValid);
+    }
+
     private const string ValidId = "01JMJGBJ0R7WFN9QBG3CCBEVM1";
     private const string ValidStageId = "01JMJGBJ0R7WFN9QBG3CCBEVM2";
 

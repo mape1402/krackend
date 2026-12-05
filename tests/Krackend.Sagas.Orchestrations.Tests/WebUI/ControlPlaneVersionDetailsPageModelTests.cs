@@ -378,7 +378,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         }));
 
         await context.StageService.Received(1).Delete(Arg.Any<DeleteStageDefinitionCommand>(), Arg.Any<CancellationToken>());
-        await context.StageService.Received().Update(Arg.Is<UpdateStageDefinitionCommand>(x => x.Id == "stage-1" && x.Order == 0), Arg.Any<CancellationToken>());
+        await context.StageService.Received().Reorder(Arg.Is<ReorderStageDefinitionCommand>(x => x.Id == "stage-1" && x.Order == 0), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -1493,6 +1493,659 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
     }
 
     [Fact]
+    public void ExplicitCompensationConfigurationBuildersCoverAllSupportedVariants()
+    {
+        var messagingMissing = new VersionDetailsModel.SaveCompensationTaskRequest { Topic = " " };
+        var httpMissingAddress = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            HttpBaseUrlVariableRef = " ",
+            HttpRelativePath = " "
+        };
+        var httpMissingStatuses = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            HttpBaseUrlVariableRef = "services",
+            HttpRelativePath = "/undo",
+            HttpExpectedStatusCodes = "x"
+        };
+        Assert.Equal("Capture the messaging destination.", InvokePrivateStatic<string>(
+            "ValidateCompensationTaskConfiguration", messagingMissing, TaskKind.Messaging));
+        Assert.Equal("Capture the HTTP base URL variable and relative path.", InvokePrivateStatic<string>(
+            "ValidateCompensationTaskConfiguration", httpMissingAddress, TaskKind.Http));
+        Assert.Equal("Capture at least one valid HTTP status code.", InvokePrivateStatic<string>(
+            "ValidateCompensationTaskConfiguration", httpMissingStatuses, TaskKind.Http));
+        Assert.Equal("Capture a valid plugin id.", InvokePrivateStatic<string>(
+            "ValidateCompensationTaskConfiguration",
+            new VersionDetailsModel.SaveCompensationTaskRequest { PluginId = "invalid" },
+            TaskKind.Plugin));
+
+        var httpRequest = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            HttpBaseUrlVariableRef = " services ",
+            HttpRelativePath = " /undo ",
+            HttpMethod = " ",
+            HttpExpectedStatusCodes = "204"
+        };
+        var builtHttp = Assert.IsType<HttpTaskConfiguration>(InvokePrivateStatic<ITaskConfiguration>(
+            "BuildExplicitCompensationTaskConfiguration", httpRequest, TaskKind.Http, Id.New(), "knowl"));
+        Assert.Equal("POST", builtHttp.Method);
+        Assert.Null(builtHttp.SchemaBinding);
+
+        var pluginId = Id.New();
+        var builtPlugin = Assert.IsType<PluginTaskConfiguration>(InvokePrivateStatic<ITaskConfiguration>(
+            "BuildExplicitCompensationTaskConfiguration",
+            new VersionDetailsModel.SaveCompensationTaskRequest { PluginId = pluginId.ToString() },
+            TaskKind.Plugin,
+            Id.New(),
+            "knowl"));
+        Assert.Equal(pluginId, builtPlugin.PluginId);
+        Assert.IsType<HumanApprovalTaskConfiguration>(InvokePrivateStatic<ITaskConfiguration>(
+            "BuildExplicitCompensationTaskConfiguration",
+            new VersionDetailsModel.SaveCompensationTaskRequest(),
+            TaskKind.HumanApproval,
+            Id.New(),
+            "knowl"));
+
+        var messagingRequest = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            Topic = " commands.undo ",
+            MessagingVersion = "invalid",
+            HasRequestValidation = false,
+            HasResponseValidation = false
+        };
+        var builtMessaging = Assert.IsType<MessagingTaskConfiguration>(InvokePrivateStatic<ITaskConfiguration>(
+            "BuildExplicitCompensationTaskConfiguration", messagingRequest, TaskKind.Messaging, Id.New(), "knowl"));
+        Assert.Equal(new SemanticVersion(1, 0, 0), builtMessaging.Version);
+        Assert.Null(builtMessaging.SchemaBinding);
+        Assert.Null(builtMessaging.RequestValidation);
+        Assert.Null(builtMessaging.ResponseValidation);
+
+        var binding = InvokePrivateStatic<SchemaBinding>(
+            "CreateTaskSchemaBinding",
+            Id.New(),
+            null!,
+            " ",
+            string.Empty,
+            false,
+            false,
+            "knowl",
+            SchemaContractKind.Command);
+        Assert.Empty(binding.ContractKey);
+        Assert.Equal(new SemanticVersion(1, 0, 0), binding.ContractVersion);
+        Assert.NotEqual(default, binding.RegistryProviderId);
+
+        Assert.Empty(InvokePrivateStatic<List<int>>("ParseIntList", " ", Array.Empty<int>()));
+
+        var fullyConfiguredMessaging = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            Topic = "commands.undo.full",
+            MessagingVersion = "2.0.0",
+            HasMessagingSchemaValidation = true,
+            MessagingSchemaContractKey = "commands.undo.full",
+            MessagingSchemaContractVersion = "2.0.0",
+            MessagingSchemaRegistryProviderId = Id.New().ToString(),
+            HasRequestValidation = true,
+            RequestValidationDsl = "require payload.id",
+            RequestValidationErrorCode = "INVALID_REQUEST",
+            HasResponseValidation = true,
+            ResponseValidationDsl = "require payload.accepted",
+            ResponseValidationErrorCode = "INVALID_RESPONSE"
+        };
+        var configuredMessaging = Assert.IsType<MessagingTaskConfiguration>(InvokePrivateStatic<ITaskConfiguration>(
+            "BuildExplicitCompensationTaskConfiguration",
+            fullyConfiguredMessaging,
+            TaskKind.Messaging,
+            Id.New(),
+            "knowl"));
+        Assert.NotNull(configuredMessaging.SchemaBinding);
+        Assert.NotNull(configuredMessaging.RequestValidation);
+        Assert.NotNull(configuredMessaging.ResponseValidation);
+
+        var httpSchema = new SchemaBinding
+        {
+            ElementType = ElementType.Task,
+            ContractId = Id.New(),
+            ContractKey = "commands.http",
+            ContractVersion = new SemanticVersion(1, 0, 0),
+            IsValidationEnabled = true
+        };
+        var configuredHttp = new HttpTaskConfiguration
+        {
+            BaseUrlVariableRef = "services.http",
+            RelativePath = "/commands",
+            Method = "POST",
+            HasSchemaValidation = true,
+            SchemaBinding = httpSchema
+        };
+        InvokePrivateStaticVoid(
+            "RemoveValidationGate",
+            configuredHttp,
+            new VersionDetailsModel.DeleteGateRequest { GateType = "schema-validation" });
+        Assert.False(configuredHttp.HasSchemaValidation);
+        Assert.False(httpSchema.IsValidationEnabled);
+
+        var plan = CreateCompensationPlan();
+        CreateCompensationStage(plan, "compensate-payment", 0);
+        Assert.Equal("compensate-payment-2", InvokePrivateStatic<string>(
+            "UniqueCompensationStageKey", plan, "compensate-payment"));
+        var owner = CreateCompensationStage(plan, "rollback", 1);
+        CreateCompensationTask(owner, "compensate-capture");
+        var anchored = InvokePrivateStatic<CompensationTaskDefinition>(
+            "CreateAnchoredCompensationTask", owner, "capture", "Capture", null);
+        Assert.Equal("compensate-capture-2", anchored.Key);
+    }
+
+    [Fact]
+    public void UnifiedDesignerRequestContractsExposeEveryEditableField()
+    {
+        var reorder = new VersionDetailsModel.ReorderCompensationStagesRequest
+        {
+            OrchestrationId = "orch",
+            VersionId = "version",
+            StageIds = ["stage"],
+            Items =
+            [
+                new VersionDetailsModel.ReorderCompensationStageItem
+                {
+                    StageId = "stage",
+                    InsertBeforeForwardStageId = "forward-stage"
+                }
+            ]
+        };
+        var move = new VersionDetailsModel.MoveCompensationTaskRequest
+        {
+            OrchestrationId = "orch",
+            VersionId = "version",
+            TaskId = "task",
+            TargetStageId = "stage",
+            TargetTaskId = "before-task",
+            ParallelGroupId = "group",
+            Before = true
+        };
+        var stage = new VersionDetailsModel.SaveCompensationStageRequest
+        {
+            OrchestrationId = "orch",
+            VersionId = "version",
+            StageId = "stage",
+            Key = "undo",
+            Name = "Undo",
+            Description = "Undo work",
+            IsEnabled = false,
+            HasExecutionCondition = true,
+            ConditionExpression = "payload.canUndo"
+        };
+        var group = new VersionDetailsModel.SaveCompensationParallelGroupRequest
+        {
+            OrchestrationId = "orch",
+            VersionId = "version",
+            StageId = "stage",
+            Name = "parallel",
+            MaxParallelAgents = 3
+        };
+        var branch = new VersionDetailsModel.SaveCompensationBranchRequest
+        {
+            OrchestrationId = "orch",
+            VersionId = "version",
+            StageId = "stage",
+            BranchId = "branch",
+            Source = "Task:task",
+            TargetStageId = "target",
+            ConditionExpression = "payload.route"
+        };
+        var delete = new VersionDetailsModel.DeleteCompensationElementRequest
+        {
+            OrchestrationId = "orch",
+            VersionId = "version",
+            ElementType = "task",
+            ElementId = "task"
+        };
+        var taskOrder = new VersionDetailsModel.ReorderCompensationTasksRequest
+        {
+            Groups =
+            [
+                new VersionDetailsModel.ReorderCompensationGroupItem
+                {
+                    GroupId = "group",
+                    InsertBeforeForwardTaskId = "forward-task"
+                }
+            ]
+        };
+
+        Assert.Equal("orch", reorder.OrchestrationId);
+        Assert.Equal("version", reorder.VersionId);
+        Assert.Equal("stage", Assert.Single(reorder.StageIds));
+        Assert.Equal(("stage", "forward-stage"),
+            (Assert.Single(reorder.Items).StageId, Assert.Single(reorder.Items).InsertBeforeForwardStageId));
+        Assert.Equal(("group", "forward-task"),
+            (Assert.Single(taskOrder.Groups).GroupId, Assert.Single(taskOrder.Groups).InsertBeforeForwardTaskId));
+        Assert.Equal(("orch", "version", "task", "stage", "before-task", "group", true),
+            (move.OrchestrationId, move.VersionId, move.TaskId, move.TargetStageId, move.TargetTaskId, move.ParallelGroupId, move.Before));
+        Assert.Equal(("orch", "version", "stage", "undo", "Undo", "Undo work", false, true, "payload.canUndo"),
+            (stage.OrchestrationId, stage.VersionId, stage.StageId, stage.Key, stage.Name, stage.Description,
+                stage.IsEnabled, stage.HasExecutionCondition, stage.ConditionExpression));
+        Assert.Equal(("orch", "version", "stage", "parallel", 3),
+            (group.OrchestrationId, group.VersionId, group.StageId, group.Name, group.MaxParallelAgents));
+        Assert.Equal(("orch", "version", "stage", "branch", "Task:task", "target", "payload.route"),
+            (branch.OrchestrationId, branch.VersionId, branch.StageId, branch.BranchId, branch.Source,
+                branch.TargetStageId, branch.ConditionExpression));
+        Assert.Equal(("orch", "version", "task", "task"),
+            (delete.OrchestrationId, delete.VersionId, delete.ElementType, delete.ElementId));
+    }
+
+    [Fact]
+    public async Task UnifiedForwardEditorPersistsStagesRoutesAndTriggers()
+    {
+        var context = CreateContext();
+        context.BranchRuleService.GetAll(Arg.Any<GetBranchRuleDefinitionsQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IEnumerable<BranchRuleDefinitionModel>>(
+            [
+                new BranchRuleDefinitionModel
+                {
+                    Id = "route-1",
+                    FromType = ElementType.Stage,
+                    FromId = "stage-0",
+                    NavigateToType = ElementType.Stage,
+                    NavigateToId = "stage-1",
+                    Condition = CreateCondition("payload.priority == 'high'")
+                }
+            ]));
+
+        Assert.IsType<JsonResult>(await context.Page.OnPostSaveStageAsync(new VersionDetailsModel.SaveStageRequest
+        {
+            VersionId = "version-1",
+            Key = "payment",
+            Name = "Payment",
+            Description = "Capture payment",
+            IsEnabled = false,
+            HasExecutionCondition = true,
+            ConditionExpression = "payload.total > 0"
+        }));
+        await context.StageService.Received(1).Create(
+            Arg.Is<CreateStageDefinitionCommand>(command =>
+                command.Key == "payment" && command.ExecutionCondition != null),
+            Arg.Any<CancellationToken>());
+        await context.StageService.Received(1).Disable(
+            Arg.Is<DisableStageDefinitionCommand>(command => command.Id == "stage-new"),
+            Arg.Any<CancellationToken>());
+
+        Assert.IsType<JsonResult>(await context.Page.OnPostSaveStageAsync(new VersionDetailsModel.SaveStageRequest
+        {
+            VersionId = "version-1",
+            StageId = "stage-0",
+            Key = "stage.0",
+            Name = "Updated stage",
+            IsEnabled = true
+        }));
+        await context.StageService.Received().Update(
+            Arg.Is<UpdateStageDefinitionCommand>(command => command.Id == "stage-0" && command.Name == "Updated stage"),
+            Arg.Any<CancellationToken>());
+
+        var routes = SerializeJsonResult(await context.Page.OnGetStageRoutesAsync("stage-0", "version-1"));
+        Assert.Single(routes.RootElement.GetProperty("routes").EnumerateArray());
+        Assert.NotEmpty(routes.RootElement.GetProperty("sourceOptions").EnumerateArray());
+        Assert.Single(routes.RootElement.GetProperty("targetOptions").EnumerateArray());
+
+        Assert.IsType<JsonResult>(await context.Page.OnPostSaveStageRouteAsync(new VersionDetailsModel.SaveStageRouteRequest
+        {
+            Source = "Stage:stage-0",
+            TargetStageId = "stage-1",
+            ConditionExpression = "payload.route"
+        }));
+        await context.BranchRuleService.Received(1).Create(
+            Arg.Is<CreateBranchRuleDefinitionCommand>(command =>
+                command.FromType == ElementType.Stage && command.NavigateToId == "stage-1"),
+            Arg.Any<CancellationToken>());
+
+        Assert.IsType<JsonResult>(await context.Page.OnPostSaveStageRouteAsync(new VersionDetailsModel.SaveStageRouteRequest
+        {
+            RouteId = "route-1",
+            Source = "Task:task-stage-0-0",
+            TargetStageId = "stage-1",
+            ConditionExpression = "payload.retry"
+        }));
+        Assert.IsType<JsonResult>(await context.Page.OnPostDeleteStageRouteAsync(
+            new VersionDetailsModel.DeleteStageRouteRequest { RouteId = "route-1" }));
+
+        Assert.IsType<JsonResult>(await context.Page.OnPostSaveTriggerAsync(
+            "orch-1",
+            "version-1",
+            new VersionDetailsModel.UpsertTriggerInput
+            {
+                Key = "sales.created",
+                TriggerType = TriggerType.Event.ToString(),
+                EventTopic = "events.sales.created",
+                EventVersion = "1.0.0",
+                IsEnabled = false,
+                HasEventValidation = true,
+                EventValidationDsl = "payload.id != null"
+            }));
+        await context.TriggerService.Received(1).Create(
+            Arg.Is<CreateTriggerBindingCommand>(command => !command.IsEnabled && command.Key == "sales.created"),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task GateDeletionUsesNarrowForwardMutationsWithoutRemovingSiblingGates()
+    {
+        var context = CreateContext();
+        context.TaskService.SetExecutionCondition(
+                Arg.Any<SetTaskExecutionConditionCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(true));
+        context.TaskService.SetTransformation(
+                Arg.Any<SetTaskTransformationCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(true));
+
+        Assert.IsType<BadRequestObjectResult>(await context.Page.OnPostDeleteGateAsync(
+            new VersionDetailsModel.DeleteGateRequest()));
+        Assert.IsType<JsonResult>(await context.Page.OnPostDeleteGateAsync(new VersionDetailsModel.DeleteGateRequest
+        {
+            GateType = "condition",
+            OwnerId = "stage-stage-0"
+        }));
+        Assert.IsType<JsonResult>(await context.Page.OnPostDeleteGateAsync(new VersionDetailsModel.DeleteGateRequest
+        {
+            GateType = "condition",
+            OwnerId = "task-task-1"
+        }));
+        Assert.IsType<JsonResult>(await context.Page.OnPostDeleteGateAsync(new VersionDetailsModel.DeleteGateRequest
+        {
+            GateType = "transformation",
+            OwnerId = "task-task-1"
+        }));
+
+        await context.StageService.Received(1).SetExecutionCondition(
+            Arg.Is<SetStageExecutionConditionCommand>(command => command.Id == "stage-0" && command.ExecutionCondition == null),
+            Arg.Any<CancellationToken>());
+        await context.TaskService.Received(1).SetExecutionCondition(
+            Arg.Is<SetTaskExecutionConditionCommand>(command => command.Id == "task-1" && command.ExecutionCondition == null),
+            Arg.Any<CancellationToken>());
+        await context.TaskService.Received(1).SetTransformation(
+            Arg.Is<SetTaskTransformationCommand>(command => command.Id == "task-1" && command.Transformation == null),
+            Arg.Any<CancellationToken>());
+
+        var messaging = new MessagingTaskConfiguration
+        {
+            Topic = "commands.orders.validate",
+            Version = new SemanticVersion(1, 0, 0),
+            HasRequestValidation = true,
+            RequestValidation = new ValidationDefinition
+            {
+                Engine = EngineType.DSL,
+                Configuration = new DslValidationConfiguration { Dsl = "payload.id != null" }
+            },
+            HasResponseValidation = true,
+            ResponseValidation = new ValidationDefinition
+            {
+                Engine = EngineType.DSL,
+                Configuration = new DslValidationConfiguration { Dsl = "response.accepted" }
+            },
+            HasSchemaValidation = true,
+            SchemaBinding = new SchemaBinding
+            {
+                ElementType = ElementType.Task,
+                ContractId = Id.New(),
+                ContractKey = "commands.orders.validate",
+                ContractVersion = new SemanticVersion(1, 0, 0),
+                IsValidationEnabled = true
+            }
+        };
+        var task = new TaskDefinitionModel
+        {
+            Id = "task-1",
+            Key = "validate-order",
+            Name = "Validate order",
+            Kind = TaskKind.Messaging,
+            Configuration = messaging
+        };
+        context.TaskService.GetById(Arg.Any<GetTaskDefinitionByIdQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(task));
+        context.TaskService.Update(Arg.Any<UpdateTaskDefinitionCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(true));
+
+        Assert.IsType<JsonResult>(await context.Page.OnPostDeleteGateAsync(new VersionDetailsModel.DeleteGateRequest
+        {
+            GateType = "request-validation",
+            OwnerId = "task-task-1",
+            Phase = "Request"
+        }));
+        Assert.False(messaging.HasRequestValidation);
+        Assert.Null(messaging.RequestValidation);
+        Assert.True(messaging.HasResponseValidation);
+        Assert.True(messaging.HasSchemaValidation);
+
+        Assert.IsType<JsonResult>(await context.Page.OnPostDeleteGateAsync(new VersionDetailsModel.DeleteGateRequest
+        {
+            GateType = "schema-validation",
+            OwnerId = "task-task-1"
+        }));
+        Assert.False(messaging.HasSchemaValidation);
+        Assert.False(messaging.SchemaBinding.IsValidationEnabled);
+        Assert.True(messaging.HasResponseValidation);
+    }
+
+    [Fact]
+    public async Task GateDeletionUpdatesTriggerAndCompensationStateInPlace()
+    {
+        var triggerContext = CreateContext();
+        var trigger = CreateTrigger();
+        triggerContext.TriggerService.GetById(Arg.Any<GetTriggerBindingByIdQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(trigger));
+
+        Assert.IsType<JsonResult>(await triggerContext.Page.OnPostDeleteGateAsync(
+            new VersionDetailsModel.DeleteGateRequest
+            {
+                GateType = "validation",
+                GateId = "validation-trigger-1",
+                OwnerId = "trigger-trigger-1"
+            }));
+        var eventChannel = Assert.IsType<EventTriggerChannel>(trigger.TriggerChannel);
+        Assert.False(eventChannel.HasValidation);
+        Assert.Null(eventChannel.Validation);
+        Assert.True(eventChannel.HasSchemaValidation);
+
+        Assert.IsType<JsonResult>(await triggerContext.Page.OnPostDeleteGateAsync(
+            new VersionDetailsModel.DeleteGateRequest
+            {
+                GateType = "schema-validation",
+                GateId = "schema-trigger-1",
+                OwnerId = "trigger-trigger-1"
+            }));
+        Assert.False(eventChannel.HasSchemaValidation);
+        Assert.False(eventChannel.SchemaBinding.IsValidationEnabled);
+
+        var plan = CreateCompensationPlan();
+        var stage = CreateCompensationStage(plan, "rollback", 0);
+        stage.HasExecutionCondition = true;
+        stage.ExecutionCondition = CreateCondition("payload.shouldUndo");
+        var task = CreateCompensationTask(stage, "undo-payment");
+        task.HasExecutionCondition = true;
+        task.ExecutionCondition = CreateCondition("payload.paymentId != null");
+        task.HasTransformation = true;
+        task.Transformation = new TransformationDefinition
+        {
+            Engine = EngineType.DSL,
+            Configuration = new DslTransformationConfiguration { Dsl = "map undo payment" }
+        };
+        var messaging = Assert.IsType<MessagingTaskConfiguration>(task.Configuration);
+        messaging.HasSchemaValidation = true;
+        messaging.SchemaBinding = new SchemaBinding
+        {
+            ElementType = ElementType.Task,
+            ContractId = Id.New(),
+            ContractKey = "commands.rollback",
+            ContractVersion = new SemanticVersion(1, 0, 0),
+            IsValidationEnabled = true
+        };
+        messaging.HasRequestValidation = true;
+        messaging.RequestValidation = new ValidationDefinition
+        {
+            Engine = EngineType.DSL,
+            Configuration = new DslValidationConfiguration { Dsl = "require request.id" }
+        };
+        messaging.HasResponseValidation = true;
+        messaging.ResponseValidation = new ValidationDefinition
+        {
+            Engine = EngineType.DSL,
+            Configuration = new DslValidationConfiguration { Dsl = "require response.accepted" }
+        };
+        var compensation = CreateCompensationContext(plan);
+
+        Assert.IsType<JsonResult>(await compensation.Page.OnPostDeleteGateAsync(
+            new VersionDetailsModel.DeleteGateRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                View = "compensation",
+                GateType = "condition",
+                OwnerId = $"stage-{stage.Id}"
+            }));
+        Assert.False(stage.HasExecutionCondition);
+        Assert.Null(stage.ExecutionCondition);
+
+        Assert.IsType<JsonResult>(await compensation.Page.OnPostDeleteGateAsync(
+            new VersionDetailsModel.DeleteGateRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                View = "compensation",
+                GateType = "condition",
+                OwnerId = $"task-{task.Id}",
+                StageId = stage.Id.ToString()
+            }));
+        Assert.False(task.HasExecutionCondition);
+        Assert.Null(task.ExecutionCondition);
+
+        Assert.IsType<JsonResult>(await compensation.Page.OnPostDeleteGateAsync(
+            new VersionDetailsModel.DeleteGateRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                View = "compensation",
+                GateType = "transformation",
+                OwnerId = $"task-{task.Id}",
+                StageId = stage.Id.ToString()
+            }));
+        Assert.False(task.HasTransformation);
+        Assert.Null(task.Transformation);
+
+        Assert.IsType<JsonResult>(await compensation.Page.OnPostDeleteGateAsync(
+            new VersionDetailsModel.DeleteGateRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                View = "compensation",
+                GateType = "request-validation",
+                Phase = "Request",
+                OwnerId = $"task-{task.Id}",
+                StageId = stage.Id.ToString()
+            }));
+        Assert.False(messaging.HasRequestValidation);
+        Assert.Null(messaging.RequestValidation);
+
+        Assert.IsType<JsonResult>(await compensation.Page.OnPostDeleteGateAsync(
+            new VersionDetailsModel.DeleteGateRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                View = "compensation",
+                GateType = "response-validation",
+                Phase = "Response",
+                OwnerId = $"task-{task.Id}",
+                StageId = stage.Id.ToString()
+            }));
+        Assert.False(messaging.HasResponseValidation);
+        Assert.Null(messaging.ResponseValidation);
+
+        Assert.IsType<JsonResult>(await compensation.Page.OnPostDeleteGateAsync(
+            new VersionDetailsModel.DeleteGateRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                View = "compensation",
+                GateType = "schema-validation",
+                OwnerId = $"task-{task.Id}",
+                StageId = stage.Id.ToString()
+            }));
+        Assert.False(messaging.HasSchemaValidation);
+        Assert.False(messaging.SchemaBinding.IsValidationEnabled);
+        await compensation.CompensationPlanRepository.Received(6).Upsert(plan, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task UnifiedCompensationEditorRestrictsTasksToMessagingAndPersistsProgressivePolicies()
+    {
+        var plan = CreateCompensationPlan();
+        var stage = CreateCompensationStage(plan, "rollback", 0);
+        var context = CreateCompensationContext(plan);
+
+        Assert.IsType<BadRequestObjectResult>(await context.Page.OnPostSaveCompensationTaskAsync(
+            new VersionDetailsModel.SaveCompensationTaskRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                StageId = stage.Id.ToString(),
+                Key = "undo.http",
+                Name = "Undo HTTP",
+                TaskKind = TaskKind.Http.ToString()
+            }));
+
+        var create = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(
+            new VersionDetailsModel.SaveCompensationTaskRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                StageId = stage.Id.ToString(),
+                Key = "undo.payment",
+                Name = "Undo payment",
+                TaskKind = TaskKind.Messaging.ToString(),
+                DispatchType = TaskDispatchType.FireAndWaitCallback.ToString(),
+                Topic = "payments.refund",
+                MessagingVersion = "2.0.0",
+                HasExecutionCondition = true,
+                ConditionExpression = "payload.paymentId != null",
+                HasTransformation = true,
+                TransformationDsl = "map cancellation",
+                HasRetryPolicy = true,
+                RetryMaxRetries = 2,
+                RetryDelaySeconds = 1,
+                RetryableErrorCodes = "TEMP",
+                HasTimeoutPolicy = true,
+                TimeoutSeconds = 20,
+                TimeoutBehavior = TimeoutBehavior.Wait.ToString(),
+                TimeoutWaitSeconds = 5,
+                TimeoutAction = OrchestrationActionOnTimeout.Continue.ToString()
+            }));
+        var task = Assert.Single(stage.TaskDefinitions);
+        Assert.Equal(TaskKind.Messaging, task.Kind);
+        Assert.Equal(TaskDispatchType.FireAndWaitCallback, task.DispatchType);
+        var messaging = Assert.IsType<MessagingTaskConfiguration>(task.Configuration);
+        Assert.Equal("payments.refund", messaging.Topic);
+        Assert.Equal(new SemanticVersion(2, 0, 0), messaging.Version);
+        Assert.NotNull(task.Transformation);
+        Assert.NotNull(task.RetryPolicy);
+        Assert.IsType<WaitTimeoutBehaviorPolicy>(task.TimeoutPolicy.TimeoutBehaviorPolicy);
+
+        var payload = SerializeJsonResult(await context.Page.OnGetCompensationElementAsync(
+            "orch-1",
+            plan.OrchestrationVersionId.ToString(),
+            "task",
+            task.Id.ToString(),
+            stage.Id.ToString()));
+        Assert.Equal("Messaging", payload.RootElement.GetProperty("taskKind").GetString());
+        Assert.Equal("payments.refund", payload.RootElement.GetProperty("topic").GetString());
+        Assert.Equal(task.Id.ToString(), SerializeJsonResult(create).RootElement.GetProperty("id").GetString());
+        Assert.IsType<BadRequestObjectResult>(await context.Page.OnPostSaveCompensationTaskAsync(
+            new VersionDetailsModel.SaveCompensationTaskRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                StageId = stage.Id.ToString(),
+                Key = "invalid.plugin",
+                TaskKind = TaskKind.Plugin.ToString(),
+                PluginId = "not-an-id"
+            }));
+    }
+
+    [Fact]
     public async Task CompensationDesignerCreatesAndUpdatesStagesGroupsAndTasks()
     {
         var plan = CreateCompensationPlan();
@@ -1570,6 +2223,247 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         Assert.NotNull(stage.ExecutionCondition);
 
         await context.CompensationPlanRepository.Received(5)
+            .Upsert(plan, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task CompensationBackboneActivatesStagesTasksAndTriggersOnlyOnExplicitAction()
+    {
+        var plan = CreateCompensationPlan();
+        var context = CreateCompensationContext(plan);
+        var forwardStageId = Id.New();
+        var forwardTaskId = Id.New();
+        var forwardTriggerId = Id.New();
+        var forwardStage = new StageDefinitionModel
+        {
+            Id = forwardStageId.ToString(),
+            OrchestrationVersionId = plan.OrchestrationVersionId.ToString(),
+            Key = "payment",
+            Name = "Payment",
+            Order = 0,
+            IsEnabled = true
+        };
+        var forwardTask = new TaskDefinitionModel
+        {
+            Id = forwardTaskId.ToString(),
+            StageDefinitionId = forwardStage.Id,
+            Key = "capture",
+            Name = "Capture payment",
+            Order = 0,
+            IsEnabled = true
+        };
+        var forwardTrigger = new TriggerBindingModel
+        {
+            Id = forwardTriggerId.ToString(),
+            OrchestrationVersionId = plan.OrchestrationVersionId.ToString(),
+            Key = "sale-created",
+            IsEnabled = true
+        };
+        context.StageService.GetAll(Arg.Any<GetStageDefinitionsQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IEnumerable<StageDefinitionModel>>([forwardStage]));
+        context.TaskService.GetAll(Arg.Any<GetTaskDefinitionsQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IEnumerable<TaskDefinitionModel>>([forwardTask]));
+        context.TriggerService.GetById(
+                Arg.Is<GetTriggerBindingByIdQuery>(query => query.Id == forwardTrigger.Id),
+                Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(forwardTrigger));
+
+        var stageResult = Assert.IsType<JsonResult>(await context.Page.OnPostActivateCompensationAnchorAsync(
+            new VersionDetailsModel.ActivateCompensationAnchorRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                ForwardNodeId = $"stage-{forwardStage.Id}"
+            }));
+        Assert.Contains("stage-", System.Text.Json.JsonSerializer.Serialize(stageResult.Value), StringComparison.Ordinal);
+        var mappedStage = Assert.Single(plan.StageDefinitions);
+        Assert.Equal(forwardStageId, mappedStage.ForwardStageId);
+        Assert.Empty(mappedStage.TaskDefinitions);
+
+        Assert.IsType<JsonResult>(await context.Page.OnPostActivateCompensationAnchorAsync(
+            new VersionDetailsModel.ActivateCompensationAnchorRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                ForwardNodeId = $"task-{forwardTask.Id}"
+            }));
+        var compensationTask = Assert.Single(mappedStage.TaskDefinitions);
+        Assert.Equal("Compensate Capture payment", compensationTask.Name);
+        Assert.Equal("compensations.capture", Assert.IsType<MessagingTaskConfiguration>(compensationTask.Configuration).Topic);
+        Assert.Contains(plan.Relations, relation =>
+            relation.ForwardElementType == ForwardElementType.Task && relation.ForwardElementId == forwardTaskId &&
+            relation.CompensationTaskId == compensationTask.Id);
+
+        Assert.IsType<JsonResult>(await context.Page.OnPostActivateCompensationAnchorAsync(
+            new VersionDetailsModel.ActivateCompensationAnchorRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                ForwardNodeId = $"trigger-{forwardTrigger.Id}"
+            }));
+        var triggerStage = Assert.Single(plan.StageDefinitions.Where(stage => !stage.ForwardStageId.HasValue));
+        var triggerTask = Assert.Single(triggerStage.TaskDefinitions);
+        Assert.Contains(plan.Relations, relation =>
+            relation.ForwardElementType == ForwardElementType.Trigger && relation.ForwardElementId == forwardTriggerId &&
+            relation.CompensationTaskId == triggerTask.Id);
+
+        Assert.IsType<BadRequestObjectResult>(await context.Page.OnPostActivateCompensationAnchorAsync(
+            new VersionDetailsModel.ActivateCompensationAnchorRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                ForwardNodeId = "condition-unsupported"
+            }));
+        await context.CompensationPlanRepository.Received(3)
+            .Upsert(plan, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task CompensationReorderRejectsForwardLinkedTasksOutsideInverseOrderWithoutMutatingThePlan()
+    {
+        var plan = CreateCompensationPlan();
+        var forwardStageId = Id.New();
+        var firstForwardTaskId = Id.New();
+        var secondForwardTaskId = Id.New();
+        var stage = CreateCompensationStage(plan, "rollback", 0);
+        stage.ForwardStageId = forwardStageId;
+        var compensateSecond = CreateCompensationTask(stage, "undo-second");
+        var compensateFirst = CreateCompensationTask(stage, "undo-first");
+        plan.Relations.AddRange(
+        [
+            new CompensationRelation
+            {
+                Id = Id.New(), CompensationPlanId = plan.Id,
+                ForwardElementType = ForwardElementType.Task, ForwardElementId = secondForwardTaskId,
+                CompensationTaskId = compensateSecond.Id
+            },
+            new CompensationRelation
+            {
+                Id = Id.New(), CompensationPlanId = plan.Id,
+                ForwardElementType = ForwardElementType.Task, ForwardElementId = firstForwardTaskId,
+                CompensationTaskId = compensateFirst.Id
+            }
+        ]);
+        var context = CreateCompensationContext(plan);
+        context.StageService.GetAll(Arg.Any<GetStageDefinitionsQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IEnumerable<StageDefinitionModel>>(
+            [
+                new StageDefinitionModel
+                {
+                    Id = forwardStageId.ToString(), OrchestrationVersionId = plan.OrchestrationVersionId.ToString(),
+                    Key = "forward", Name = "Forward", Order = 0
+                }
+            ]));
+        context.TaskService.GetAll(Arg.Any<GetTaskDefinitionsQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IEnumerable<TaskDefinitionModel>>(
+            [
+                new TaskDefinitionModel
+                {
+                    Id = firstForwardTaskId.ToString(), StageDefinitionId = forwardStageId.ToString(),
+                    Key = "first", Name = "First", Order = 0
+                },
+                new TaskDefinitionModel
+                {
+                    Id = secondForwardTaskId.ToString(), StageDefinitionId = forwardStageId.ToString(),
+                    Key = "second", Name = "Second", Order = 1
+                }
+            ]));
+
+        var result = await context.Page.OnPostReorderCompensationTasksAsync(
+            new VersionDetailsModel.ReorderCompensationTasksRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                StageId = stage.Id.ToString(),
+                Items =
+                [
+                    new VersionDetailsModel.ReorderCompensationTaskItem { TaskId = compensateFirst.Id.ToString() },
+                    new VersionDetailsModel.ReorderCompensationTaskItem { TaskId = compensateSecond.Id.ToString() }
+                ]
+            });
+
+        Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Equal([compensateSecond.Id, compensateFirst.Id], stage.TaskDefinitions.Select(task => task.Id));
+        await context.CompensationPlanRepository.DidNotReceive()
+            .Upsert(Arg.Any<CompensationPlanDefinition>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task UnifiedCompensationDesignerSavesGroupsAndReordersTasksAsOneBatch()
+    {
+        var plan = CreateCompensationPlan();
+        var stage = CreateCompensationStage(plan, "rollback", 0);
+        var first = CreateCompensationTask(stage, "first");
+        var second = CreateCompensationTask(stage, "second");
+        var context = CreateCompensationContext(plan);
+
+        var createResult = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationParallelGroupAsync(
+            new VersionDetailsModel.SaveCompensationParallelGroupRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                StageId = stage.Id.ToString(),
+                Name = "Rollback in parallel",
+                JoinPolicy = "Unsupported",
+                MaxParallelAgents = 2
+            }));
+        var group = Assert.Single(stage.ParallelGroups);
+        Assert.Equal("Rollback in parallel", group.Name);
+        Assert.Equal(ParallelJoinPolicy.WaitAll, group.JoinPolicy);
+        Assert.Equal(2, group.MaxParallelAgents);
+        Assert.Contains(group.Id.ToString(), System.Text.Json.JsonSerializer.Serialize(createResult.Value), StringComparison.Ordinal);
+
+        Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationParallelGroupAsync(
+            new VersionDetailsModel.SaveCompensationParallelGroupRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                StageId = stage.Id.ToString(),
+                GroupId = group.Id.ToString(),
+                Name = "Updated parallel rollback",
+                JoinPolicy = ParallelJoinPolicy.WaitAll.ToString(),
+                MaxParallelAgents = 3
+            }));
+        Assert.Equal("Updated parallel rollback", group.Name);
+        Assert.Equal(ParallelJoinPolicy.WaitAll, group.JoinPolicy);
+        Assert.Equal(3, group.MaxParallelAgents);
+
+        Assert.IsType<JsonResult>(await context.Page.OnPostReorderCompensationTasksAsync(
+            new VersionDetailsModel.ReorderCompensationTasksRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                StageId = stage.Id.ToString(),
+                Items =
+                [
+                    new VersionDetailsModel.ReorderCompensationTaskItem
+                    {
+                        TaskId = second.Id.ToString(),
+                        ParallelGroupId = group.Id.ToString()
+                    },
+                    new VersionDetailsModel.ReorderCompensationTaskItem
+                    {
+                        TaskId = first.Id.ToString(),
+                        ParallelGroupId = group.Id.ToString()
+                    }
+                ]
+            }));
+        Assert.Equal([second.Id, first.Id], stage.TaskDefinitions.Select(task => task.Id));
+        Assert.All(stage.TaskDefinitions, task =>
+        {
+            Assert.Equal(group.Id, task.ParallelGroupId);
+            Assert.Equal(TaskExecutionMode.Parallel, task.ExecutionMode);
+        });
+
+        Assert.IsType<BadRequestObjectResult>(await context.Page.OnPostReorderCompensationTasksAsync(
+            new VersionDetailsModel.ReorderCompensationTasksRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                StageId = stage.Id.ToString(),
+                Items = [new VersionDetailsModel.ReorderCompensationTaskItem { TaskId = first.Id.ToString() }]
+            }));
+        await context.CompensationPlanRepository.Received(3)
             .Upsert(plan, Arg.Any<CancellationToken>());
     }
 
@@ -1703,6 +2597,43 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
             "orch-1", "version-1", "blocked", "Blocked", ""));
     }
 
+    [Fact]
+    public async Task CompensationDesignerDeletesDurableRootWhenLastStageIsRemoved()
+    {
+        var legacyPlan = CreateCompensationPlan();
+        var legacyStage = CreateCompensationStage(legacyPlan, "rollback", 0);
+        var legacyContext = CreateCompensationContext(legacyPlan);
+
+        AssertCompensationRedirect(await legacyContext.Page.OnPostDeleteCompensationStageAsync(
+            "orch-1",
+            legacyPlan.OrchestrationVersionId.ToString(),
+            legacyStage.Id.ToString()));
+
+        await legacyContext.CompensationPlanRepository.Received(1)
+            .DeleteByVersionId(legacyPlan.OrchestrationVersionId, Arg.Any<CancellationToken>());
+        await legacyContext.CompensationPlanRepository.DidNotReceiveWithAnyArgs()
+            .Upsert(default!, default);
+
+        var unifiedPlan = CreateCompensationPlan();
+        var unifiedStage = CreateCompensationStage(unifiedPlan, "rollback", 0);
+        var unifiedContext = CreateCompensationContext(unifiedPlan);
+
+        var result = await unifiedContext.Page.OnPostDeleteCompensationElementAsync(
+            new VersionDetailsModel.DeleteCompensationElementRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = unifiedPlan.OrchestrationVersionId.ToString(),
+                ElementType = "stage",
+                ElementId = unifiedStage.Id.ToString()
+            });
+
+        Assert.IsType<JsonResult>(result);
+        await unifiedContext.CompensationPlanRepository.Received(1)
+            .DeleteByVersionId(unifiedPlan.OrchestrationVersionId, Arg.Any<CancellationToken>());
+        await unifiedContext.CompensationPlanRepository.DidNotReceiveWithAnyArgs()
+            .Upsert(default!, default);
+    }
+
     private static TestContext CreateContext()
     {
         var orchestrationService = Substitute.For<IOrchestrationApplicationService>();
@@ -1711,6 +2642,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         var stageService = Substitute.For<IStageApplicationService>();
         var taskService = Substitute.For<ITaskApplicationService>();
         var triggerService = Substitute.For<ITriggerBindingApplicationService>();
+        var branchRuleService = Substitute.For<IBranchRuleApplicationService>();
         var schemaContractCatalog = Substitute.For<ISchemaContractCatalog>();
         var compensationPlanRepository = Substitute.For<ICompensationPlanRepository>();
         var stages = new[] { CreateStage("stage-1", 1), CreateStage("stage-0", 0) };
@@ -1762,6 +2694,14 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
             .Returns(Task.FromResult(true));
         triggerService.Disable(Arg.Any<DisableTriggerBindingCommand>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(true));
+        branchRuleService.GetAll(Arg.Any<GetBranchRuleDefinitionsQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IEnumerable<BranchRuleDefinitionModel>>([]));
+        branchRuleService.Create(Arg.Any<CreateBranchRuleDefinitionCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult("route-new"));
+        branchRuleService.Update(Arg.Any<UpdateBranchRuleDefinitionCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(true));
+        branchRuleService.Delete(Arg.Any<DeleteBranchRuleDefinitionCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(true));
         schemaContractCatalog.SearchAsync(Arg.Any<SchemaContractCatalogSearchRequest>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IReadOnlyCollection<SchemaContractCatalogItem>>(
             [
@@ -1805,7 +2745,8 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
             triggerService,
             schemaContractCatalog,
             Options.Create(new OrchestratorDesignWebUIOptions { DefaultSchemaRegistryProviderKey = "knowl" }),
-            compensationPlanRepository);
+            compensationPlanRepository,
+            branchRuleService: branchRuleService);
 
         return new TestContext(
             page,
@@ -1815,6 +2756,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
             stageService,
             taskService,
             triggerService,
+            branchRuleService,
             schemaContractCatalog,
             compensationPlanRepository,
             string.Empty);
@@ -2086,6 +3028,14 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         return (T)method.Invoke(null, args)!;
     }
 
+    private static void InvokePrivateStaticVoid(string methodName, params object?[] args)
+    {
+        var method = typeof(VersionDetailsModel)
+            .GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
+            .Single(x => x.Name == methodName && x.GetParameters().Length == args.Length);
+        method.Invoke(null, args);
+    }
+
     private sealed record TestContext(
         VersionDetailsModel Page,
         IOrchestrationApplicationService OrchestrationService,
@@ -2094,6 +3044,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         IStageApplicationService StageService,
         ITaskApplicationService TaskService,
         ITriggerBindingApplicationService TriggerService,
+        IBranchRuleApplicationService BranchRuleService,
         ISchemaContractCatalog SchemaContractCatalog,
         ICompensationPlanRepository CompensationPlanRepository,
         string CompensationVersionId);
@@ -2132,5 +3083,25 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
     private sealed class NonDslConditionConfiguration : IConditionConfiguration
     {
         public EngineType Engine => EngineType.DSL;
+    }
+
+    private sealed class NonDslTransformationConfiguration : ITransformationConfiguration
+    {
+        public EngineType Engine => EngineType.DSL;
+    }
+
+    private sealed class NonDslValidationConfiguration : IValidationConfiguration
+    {
+        public EngineType Engine => EngineType.DSL;
+    }
+
+    private sealed class UnsupportedTaskConfiguration : ITaskConfiguration
+    {
+        public TaskKind Kind => TaskKind.Plugin;
+    }
+
+    private sealed class CustomTimeoutBehaviorPolicy : ITimeoutBehaviorPolicy
+    {
+        public TimeoutBehavior Behavior => TimeoutBehavior.Fail;
     }
 }

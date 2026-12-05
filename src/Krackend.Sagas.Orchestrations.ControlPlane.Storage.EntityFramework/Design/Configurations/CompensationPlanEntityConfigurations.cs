@@ -31,6 +31,8 @@ internal sealed class CompensationStageDefinitionEntityConfiguration : IEntityTy
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).HasConversion(new IdToBytesConverter());
         builder.Property(x => x.CompensationPlanId).HasConversion(new IdToBytesConverter());
+        builder.Property(x => x.ForwardStageId).HasConversion(new IdToBytesConverter());
+        builder.Property(x => x.InsertBeforeForwardStageId).HasConversion(new IdToBytesConverter());
         builder.Property(x => x.Key).HasMaxLength(128).IsRequired();
         builder.Property(x => x.Name).HasMaxLength(256).IsRequired();
         builder.Property(x => x.Description).HasMaxLength(2048).IsRequired(false);
@@ -41,6 +43,7 @@ internal sealed class CompensationStageDefinitionEntityConfiguration : IEntityTy
                 value => JsonSerializer.Deserialize<ExecutionConditionJsonModel>(value, (JsonSerializerOptions)null));
         builder.HasIndex(x => new { x.CompensationPlanId, x.Key }).IsUnique();
         builder.HasIndex(x => new { x.CompensationPlanId, x.Order });
+        builder.HasIndex(x => new { x.CompensationPlanId, x.ForwardStageId }).IsUnique();
         builder.HasOne<CompensationPlanEntity>()
             .WithMany()
             .HasForeignKey(x => x.CompensationPlanId)
@@ -62,6 +65,7 @@ internal sealed class CompensationTaskDefinitionEntityConfiguration : IEntityTyp
         builder.Property(x => x.Kind).HasConversion<string>().HasMaxLength(64).IsRequired();
         builder.Property(x => x.ExecutionMode).HasConversion<string>().HasMaxLength(64).IsRequired();
         builder.Property(x => x.ParallelGroupId).HasConversion(new IdToBytesConverter());
+        builder.Property(x => x.InsertBeforeForwardTaskId).HasConversion(new IdToBytesConverter());
         builder.Property(x => x.OnErrorPolicy).HasConversion<string>().HasMaxLength(64).IsRequired();
         builder.Property(x => x.DispatchType).HasConversion<string>().HasMaxLength(64).IsRequired();
         Json(builder.Property(x => x.ExecutionCondition), "ExecutionConditionJson");
@@ -95,9 +99,13 @@ internal sealed class CompensationParallelGroupDefinitionEntityConfiguration : I
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).HasConversion(new IdToBytesConverter());
         builder.Property(x => x.CompensationStageDefinitionId).HasConversion(new IdToBytesConverter());
+        builder.Property(x => x.ForwardParallelGroupId).HasConversion(new IdToBytesConverter());
+        builder.Property(x => x.InsertBeforeForwardTaskId).HasConversion(new IdToBytesConverter());
         builder.Property(x => x.Name).HasMaxLength(256).IsRequired(false);
         builder.Property(x => x.JoinPolicy).HasConversion<string>().HasMaxLength(64).IsRequired();
         builder.HasIndex(x => x.CompensationStageDefinitionId);
+        builder.HasIndex(x => new { x.CompensationStageDefinitionId, x.Order });
+        builder.HasIndex(x => new { x.CompensationStageDefinitionId, x.ForwardParallelGroupId }).IsUnique();
         builder.HasOne<CompensationStageDefinitionEntity>()
             .WithMany()
             .HasForeignKey(x => x.CompensationStageDefinitionId)

@@ -24,7 +24,14 @@ test('capture dialogs disable backdrop closing and retain explicit close', () =>
     assert.ok(count > 0);
 
     const packages = process.env.NUGET_PACKAGES || path.join(process.env.USERPROFILE || process.env.HOME, '.nuget', 'packages');
-    const source = fs.readFileSync(path.join(packages, 'zoorce.web.ui.foundation/1.2.1/staticwebassets/js/zoorce-foundation-controls.js'), 'utf8');
+    const foundation = path.join(packages, 'zoorce.web.ui.foundation');
+    const version = fs.readdirSync(foundation, { withFileTypes: true })
+        .filter(entry => entry.isDirectory())
+        .map(entry => entry.name)
+        .sort((left, right) => left.localeCompare(right, undefined, { numeric: true }))
+        .at(-1);
+    assert.ok(version, 'The Zoorce foundation package is restored.');
+    const source = fs.readFileSync(path.join(foundation, version, 'staticwebassets/js/zoorce-foundation-controls.js'), 'utf8');
     const handlers = {};
     const closeButton = { addEventListener(name, handler) { handlers[`close-${name}`] = handler; } };
     const dialog = { focus() {}, querySelectorAll() { return []; } };
