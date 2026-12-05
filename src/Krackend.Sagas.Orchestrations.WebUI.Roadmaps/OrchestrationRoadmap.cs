@@ -7,8 +7,17 @@ public enum OrchestrationRoadmapNodeKind
     Stage,
     Task,
     Condition,
+    Transformation,
+    Validation,
     ParallelSplit,
     ParallelJoin
+}
+
+/// <summary>Defines whether the shared roadmap is inspecting or authoring a document.</summary>
+public enum OrchestrationRoadmapInteraction
+{
+    Inspect,
+    Design
 }
 
 /// <summary>A point in the roadmap's transport-neutral logical coordinate space.</summary>
@@ -85,6 +94,8 @@ public sealed class OrchestrationRoadmapOptions
     public decimal InitialZoom { get; set; } = .78m;
     public bool ShowLegend { get; set; } = true;
     public OrchestrationRoadmapSize Size { get; set; } = OrchestrationRoadmapSize.Standard;
+    public OrchestrationRoadmapInteraction Interaction { get; set; } = OrchestrationRoadmapInteraction.Inspect;
+    public bool CanEdit { get; set; }
     public required OrchestrationRoadmap Roadmap { get; set; }
 
     /// <summary>Gets or sets an optional compensation roadmap rendered inside this same component.</summary>
@@ -122,10 +133,22 @@ public sealed record OrchestrationRoadmapRenderGroup(
     decimal Width,
     decimal Height);
 
+/// <summary>A parallel execution boundary rendered between its fork and join nodes.</summary>
+public sealed record OrchestrationRoadmapRenderParallelGroup(
+    string Id,
+    string StageNodeId,
+    string Name,
+    decimal X,
+    decimal Y,
+    decimal Width,
+    decimal Height,
+    int TaskCount);
+
 /// <summary>Normalized model rendered by the shared roadmap component.</summary>
 public sealed record OrchestrationRoadmapViewModel(
     OrchestrationRoadmapOptions Options,
     IReadOnlyList<OrchestrationRoadmapRenderGroup> Groups,
+    IReadOnlyList<OrchestrationRoadmapRenderParallelGroup> ParallelGroups,
     IReadOnlyList<OrchestrationRoadmapRenderNode> Nodes,
     IReadOnlyList<OrchestrationRoadmapRenderEdge> Edges,
     decimal CanvasWidth,

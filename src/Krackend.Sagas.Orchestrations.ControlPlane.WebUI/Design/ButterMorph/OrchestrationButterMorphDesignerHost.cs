@@ -6,6 +6,7 @@ using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TransformationConfigurations;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 
 /// <summary>
 /// Provides ButterMorph mapping designer integration for orchestration task transformations.
@@ -18,6 +19,7 @@ public sealed class OrchestrationButterMorphDesignerHost : IButterMorphDesignerH
     private readonly IOrchestrationButterMorphDesignerContextParser _contextParser;
     private readonly IOrchestrationButterMorphSchemaImporter _schemaImporter;
     private readonly IOrchestrationButterMorphSourceMetadataFactory _sourceMetadataFactory;
+    private readonly ICompensationPlanRepository _compensationPlanRepository;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="OrchestrationButterMorphDesignerHost"/> class.
@@ -34,7 +36,8 @@ public sealed class OrchestrationButterMorphDesignerHost : IButterMorphDesignerH
         ITriggerBindingApplicationService triggerBindingApplicationService,
         IOrchestrationButterMorphDesignerContextParser contextParser,
         IOrchestrationButterMorphSchemaImporter schemaImporter,
-        IOrchestrationButterMorphSourceMetadataFactory sourceMetadataFactory)
+        IOrchestrationButterMorphSourceMetadataFactory sourceMetadataFactory,
+        ICompensationPlanRepository compensationPlanRepository = null)
     {
         _schemaContextService = schemaContextService ?? throw new ArgumentNullException(nameof(schemaContextService));
         _taskApplicationService = taskApplicationService ?? throw new ArgumentNullException(nameof(taskApplicationService));
@@ -42,6 +45,7 @@ public sealed class OrchestrationButterMorphDesignerHost : IButterMorphDesignerH
         _contextParser = contextParser ?? throw new ArgumentNullException(nameof(contextParser));
         _schemaImporter = schemaImporter ?? throw new ArgumentNullException(nameof(schemaImporter));
         _sourceMetadataFactory = sourceMetadataFactory ?? throw new ArgumentNullException(nameof(sourceMetadataFactory));
+        _compensationPlanRepository = compensationPlanRepository;
     }
 
     /// <inheritdoc />
@@ -49,6 +53,17 @@ public sealed class OrchestrationButterMorphDesignerHost : IButterMorphDesignerH
     {
         try
         {
+            if (_contextParser.TryParseCompensationPlanTaskTransformation(request.ContextKey, out var planContext))
+            {
+                var schemaContext = await _schemaContextService.GetForCompensationPlanTask(
+                    new GetCompensationPlanTaskSchemaContextQuery(
+                        planContext.OrchestrationVersionId, planContext.TaskDefinitionId));
+                var plan = await GetCompensationPlan(planContext.OrchestrationVersionId);
+                var task = FindCompensationTask(plan, planContext.TaskDefinitionId);
+                return LoadTransformation(schemaContext,
+                    (task.Transformation?.Configuration as DslTransformationConfiguration)?.Dsl ?? string.Empty);
+            }
+
             if (_contextParser.TryParseTaskTransformation(request.ContextKey, out var taskContext))
             {
                 var schemaContext = await _schemaContextService.GetForTask(new GetTaskSchemaContextQuery(
@@ -109,6 +124,20 @@ public sealed class OrchestrationButterMorphDesignerHost : IButterMorphDesignerH
                         SchemaRevision = current.SchemaRevision,
                         DesignRevision = current.DesignRevision
                     };
+            }
+
+            if (_contextParser.TryParseCompensationPlanTaskTransformation(request.ContextKey, out var planContext))
+            {
+                var schemaContext = await _schemaContextService.GetForCompensationPlanTask(
+                    new GetCompensationPlanTaskSchemaContextQuery(
+                        planContext.OrchestrationVersionId, planContext.TaskDefinitionId));
+                var plan = await GetCompensationPlan(planContext.OrchestrationVersionId);
+                var task = FindCompensationTask(plan, planContext.TaskDefinitionId);
+                task.Transformation = CreateTransformation(
+                    request.DslContent, schemaContext.Signature, GetTargetSchemaHash(schemaContext));
+                task.HasTransformation = true;
+                await _compensationPlanRepository.Upsert(plan);
+                return CreateSaveResult(true, "Compensation transformation", schemaContext.Signature, request.DslContent);
             }
 
             if (_contextParser.TryParseTaskTransformation(request.ContextKey, out var taskContext))
@@ -177,6 +206,19 @@ public sealed class OrchestrationButterMorphDesignerHost : IButterMorphDesignerH
             };
         }
     }
+
+    private async Task<CompensationPlanDefinition> GetCompensationPlan(string versionId)
+    {
+        if (_compensationPlanRepository is null)
+            throw new InvalidOperationException("Compensation-plan storage is not configured.");
+        return await _compensationPlanRepository.GetByVersionId(new Id(Ulid.Parse(versionId)))
+            ?? throw new InvalidOperationException("The orchestration version does not define a compensation plan.");
+    }
+
+    private static CompensationTaskDefinition FindCompensationTask(CompensationPlanDefinition plan, string taskId)
+        => plan.StageDefinitions.SelectMany(stage => stage.TaskDefinitions)
+            .SingleOrDefault(task => task.Id == new Id(Ulid.Parse(taskId)))
+            ?? throw new InvalidOperationException("The compensation task was not found.");
 
     private ButterMorphDesignerLoadResult LoadTransformation(
         OrchestrationSchemaContext schemaContext,

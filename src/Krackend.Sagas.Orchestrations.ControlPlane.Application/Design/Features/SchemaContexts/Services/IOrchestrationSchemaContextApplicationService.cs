@@ -35,6 +35,16 @@ public interface IOrchestrationSchemaContextApplicationService
         GetTaskCompensationSchemaContextQuery query,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Gets the context for a task in the independent compensation plan.</summary>
+    Task<OrchestrationSchemaContext> GetForCompensationPlanTask(
+        GetCompensationPlanTaskSchemaContextQuery query,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Builds the source catalog for one explicit compensation stage.</summary>
+    Task<OrchestrationSchemaContext> GetForCompensationPlanStage(
+        GetCompensationPlanStageSchemaContextQuery query,
+        CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Gets the schema context available before the requested trigger compensation is dispatched.
     /// </summary>

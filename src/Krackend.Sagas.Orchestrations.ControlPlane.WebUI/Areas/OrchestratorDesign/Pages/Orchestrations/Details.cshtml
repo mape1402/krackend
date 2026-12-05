@@ -19,6 +19,8 @@
 
 <section class="od-catalog" data-version-catalog data-source="@Url.Page(null, "Versions", new { orchestrationId = Model.OrchestrationId })"
          data-action-url="@Url.Page(null, "VersionAction")" data-orchestration-id="@Model.OrchestrationId"
+         data-properties-url="@Url.Page(null, "SaveVersionProperties")"
+         data-version-properties-url="@Url.Page(null, "VersionProperties")"
          data-export-url="@Url.Page(null, "ExportVersion")"
          data-roadmap-url="@Url.Page("/OrchestrationVersions/Details", new { area = "OrchestratorDesign", orchestrationId = Model.OrchestrationId, versionId = "__versionId__" })">
     <div class="od-catalog-controls" role="group" aria-label="View mode">
@@ -42,6 +44,15 @@
     </div>
     <form method="post" id="version-catalog-token" hidden>@Html.AntiForgeryToken()</form>
 </section>
+
+<div class="od-designer-drawer-backdrop" data-version-catalog-properties-backdrop hidden></div>
+<aside class="od-designer-drawer" data-version-catalog-properties hidden role="dialog" aria-modal="true" aria-labelledby="catalog-version-properties-title">
+    <header>
+        <div><p>Version properties</p><h2 id="catalog-version-properties-title" data-version-properties-title>Version</h2></div>
+        <button type="button" data-close-version-catalog-properties aria-label="Close version properties"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+    </header>
+    <div class="od-element-editor-body" data-version-properties-body></div>
+</aside>
 
 @await Component.InvokeAsync("ZoorceDialog", new ZoorceDialogOptions {
     CloseOnBackdrop = false,

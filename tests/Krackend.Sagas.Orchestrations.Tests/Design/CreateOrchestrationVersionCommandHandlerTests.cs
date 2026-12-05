@@ -136,6 +136,7 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
                     Key = "release",
                     Name = "Release",
                     Order = 0,
+                    ForwardStageId = source.StageDefinitions[0].Id,
                     IsEnabled = false,
                     ParallelGroups =
                     [
@@ -144,6 +145,9 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
                             Id = groupId,
                             CompensationStageDefinitionId = stageOneId,
                             Name = "parallel-release",
+                            Order = 5,
+                            ForwardParallelGroupId = source.StageDefinitions[0].ParallelGroups[0].Id,
+                            InsertBeforeForwardTaskId = source.StageDefinitions[0].TaskDefinitions[0].Id,
                             JoinPolicy = ParallelJoinPolicy.WaitAll,
                             MaxParallelAgents = 2
                         }
@@ -157,6 +161,7 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
                             Key = "release-stock",
                             Name = "Release stock",
                             Order = 0,
+                            InsertBeforeForwardTaskId = source.StageDefinitions[1].TaskDefinitions[0].Id,
                             Kind = TaskKind.Messaging,
                             ExecutionMode = TaskExecutionMode.Parallel,
                             ParallelGroupId = groupId,
@@ -186,6 +191,7 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
                     Key = "notify",
                     Name = "Notify",
                     Order = 1,
+                    InsertBeforeForwardStageId = source.StageDefinitions[1].Id,
                     IsEnabled = true
                 }
             ],
@@ -229,6 +235,12 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
         Assert.NotEqual(taskId, clonedTask.Id);
         Assert.NotEqual(groupId, clonedGroup.Id);
         Assert.Equal(clonedGroup.Id, clonedTask.ParallelGroupId);
+        Assert.Equal(fixture.CreatedStages.Single(stage => stage.Key == "inventory").Id, clonedFirstStage.ForwardStageId);
+        Assert.Equal(fixture.CreatedStages.Single(stage => stage.Key == "payment").Id, clonedSecondStage.InsertBeforeForwardStageId);
+        Assert.Equal(5, clonedGroup.Order);
+        Assert.Equal(fixture.CreatedParallelGroups.Single().Id, clonedGroup.ForwardParallelGroupId);
+        Assert.Equal(fixture.CreatedTasks.Single(task => task.Key == "inventories.reserve").Id, clonedGroup.InsertBeforeForwardTaskId);
+        Assert.Equal(fixture.CreatedTasks.Single(task => task.Key == "payments.charge").Id, clonedTask.InsertBeforeForwardTaskId);
         var clonedBranch = Assert.Single(clonedFirstStage.BranchRules);
         Assert.Equal(clonedTask.Id, clonedBranch.FromId);
         Assert.Equal(clonedSecondStage.Id, clonedBranch.NavigateToId);

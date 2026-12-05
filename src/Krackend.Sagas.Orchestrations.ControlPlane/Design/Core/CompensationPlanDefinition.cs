@@ -31,6 +31,18 @@ public sealed class CompensationStageDefinition
     /// <summary>Gets or sets the compensation plan identifier.</summary>
     public Id CompensationPlanId { get; set; }
 
+    /// <summary>
+    /// Gets or sets the optional forward stage represented by this compensation stage.
+    /// The inverse backbone itself is projected and is never persisted.
+    /// </summary>
+    public Id? ForwardStageId { get; set; }
+
+    /// <summary>
+    /// Gets or sets the forward stage before which an independent compensation stage is placed.
+    /// A null value places the stage after the projected inverse backbone.
+    /// </summary>
+    public Id? InsertBeforeForwardStageId { get; set; }
+
     /// <summary>Gets or sets the stable stage key.</summary>
     public required string Key { get; set; }
 
@@ -94,6 +106,12 @@ public sealed class CompensationTaskDefinition
     /// <summary>Gets or sets the optional parallel group identifier.</summary>
     public Id? ParallelGroupId { get; set; }
 
+    /// <summary>
+    /// Gets or sets the forward task before which an independent compensation task is placed.
+    /// This is authoring metadata only; projected backbone tasks are never persisted.
+    /// </summary>
+    public Id? InsertBeforeForwardTaskId { get; set; }
+
     /// <summary>Gets or sets the optional execution condition.</summary>
     public ExecutionCondition ExecutionCondition { get; set; }
 
@@ -135,6 +153,17 @@ public sealed class CompensationParallelGroupDefinition
 
     /// <summary>Gets or sets the compensation stage identifier.</summary>
     public Id CompensationStageDefinitionId { get; set; }
+
+    /// <summary>Gets or sets the order among independently authored blocks at the same anchor.</summary>
+    public int Order { get; set; }
+
+    /// <summary>Gets or sets the optional forward parallel group represented by this group.</summary>
+    public Id? ForwardParallelGroupId { get; set; }
+
+    /// <summary>
+    /// Gets or sets the forward task before which an independent parallel group is placed.
+    /// </summary>
+    public Id? InsertBeforeForwardTaskId { get; set; }
 
     /// <summary>Gets or sets the display name.</summary>
     public string Name { get; set; } = string.Empty;

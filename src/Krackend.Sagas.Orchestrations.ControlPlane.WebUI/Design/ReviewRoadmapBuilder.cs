@@ -1,10 +1,13 @@
 #nullable enable
 
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
+using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ConditionConfigurations;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.RetryStrategies;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TriggerChannels;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TransformationConfigurations;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ValidationConfigurations;
 using Krackend.Sagas.Orchestrations.WebUI.Roadmaps;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
@@ -23,20 +26,27 @@ public sealed class ReviewRoadmapBuilder
         string title,
         IReadOnlyCollection<TriggerBindingModel> triggers,
         IReadOnlyCollection<StageDefinitionModel> stages,
-        IReadOnlyDictionary<string, IReadOnlyCollection<TaskDefinitionModel>> tasksByStage)
+        IReadOnlyDictionary<string, IReadOnlyCollection<TaskDefinitionModel>> tasksByStage,
+        IReadOnlyDictionary<string, IReadOnlyCollection<BranchRuleDefinitionModel>>? branchesByStage = null,
+        IReadOnlyDictionary<string, IReadOnlyCollection<ParallelGroupDefinitionModel>>? parallelGroupsByStage = null)
     {
         ArgumentNullException.ThrowIfNull(triggers);
         ArgumentNullException.ThrowIfNull(stages);
         ArgumentNullException.ThrowIfNull(tasksByStage);
+        branchesByStage ??= new Dictionary<string, IReadOnlyCollection<BranchRuleDefinitionModel>>(StringComparer.Ordinal);
 
         var taskCount = tasksByStage.Values.Sum(tasks => tasks.Count);
-        var groupCount = tasksByStage.Values.SelectMany(tasks => tasks)
-            .Where(task => !string.IsNullOrWhiteSpace(task.ParallelGroupId))
-            .Select(task => task.ParallelGroupId)
-            .Distinct(StringComparer.Ordinal)
-            .Count();
-        var conditionCount = stages.Count(stage => stage.HasExecutionCondition && stage.ExecutionCondition is not null) +
-            tasksByStage.Values.Sum(tasks => tasks.Count(task => task.HasExecutionCondition && task.ExecutionCondition is not null));
+        var groupCount = parallelGroupsByStage is null
+            ? tasksByStage.Values.SelectMany(tasks => tasks)
+                .Where(task => !string.IsNullOrWhiteSpace(task.ParallelGroupId))
+                .Select(task => task.ParallelGroupId)
+                .Distinct(StringComparer.Ordinal)
+                .Count()
+            : parallelGroupsByStage.Values.Sum(groups => groups.Count);
+        var branchCount = branchesByStage.Values.Sum(branches => branches.Count);
+        var conditionCount = triggers.Sum(TriggerGateCount) + branchCount +
+            stages.Count(stage => stage.HasExecutionCondition && stage.ExecutionCondition is not null) +
+            tasksByStage.Values.Sum(tasks => tasks.Sum(TaskGateCount));
         var nodeCount = triggers.Count + stages.Count + taskCount + (groupCount * 2) + conditionCount;
         if (nodeCount > MaximumNodes)
             throw new InvalidOperationException($"The review contains {nodeCount} roadmap nodes; the viewer supports at most {MaximumNodes}.");
@@ -44,6 +54,8 @@ public sealed class ReviewRoadmapBuilder
         var nodes = new List<OrchestrationRoadmapNode>(nodeCount);
         var edges = new List<OrchestrationRoadmapEdge>(nodeCount * 2);
         var edgePairs = new HashSet<string>(StringComparer.Ordinal);
+        var entryNodes = new Dictionary<string, string>(StringComparer.Ordinal);
+        var exitNodes = new Dictionary<string, string>(StringComparer.Ordinal);
         var frontier = new List<string>();
         var orderedTriggers = triggers.OrderBy(trigger => trigger.Key, StringComparer.Ordinal).ToArray();
 
@@ -66,7 +78,46 @@ public sealed class ReviewRoadmapBuilder
                 string.IsNullOrWhiteSpace(trigger.Key) ? trigger.TriggerType.ToString() : trigger.Key,
                 FirstColumnX, y, trigger.IsEnabled,
                 triggerData));
-            frontier.Add(nodeId);
+            var triggerExit = nodeId;
+            if (trigger.TriggerChannel is EventTriggerChannel eventChannel)
+            {
+                if (eventChannel.HasValidation && eventChannel.Validation is not null)
+                {
+                    var validationId = $"validation-trigger-{trigger.Id}";
+                    nodes.Add(Node(validationId, OrchestrationRoadmapNodeKind.Validation,
+                        "Input validation", FirstColumnX, y, trigger.IsEnabled,
+                        new Dictionary<string, string?>
+                        {
+                            ["Element"] = "Validation",
+                            ["Target node"] = nodeId,
+                            ["Gate position"] = "After",
+                            ["Phase"] = "Trigger input",
+                            ["Engine"] = eventChannel.Validation.Engine.ToString(),
+                            ["Error code"] = eventChannel.Validation.ErrorCode,
+                            ["DSL"] = (eventChannel.Validation.Configuration as DslValidationConfiguration)?.Dsl
+                        }, nodeId));
+                    AddEdge(edges, edgePairs, triggerExit, validationId);
+                    triggerExit = validationId;
+                }
+                if (eventChannel.HasSchemaValidation && eventChannel.SchemaBinding?.IsValidationEnabled == true)
+                {
+                    var schemaId = $"validation-trigger-schema-{trigger.Id}";
+                    nodes.Add(Node(schemaId, OrchestrationRoadmapNodeKind.Validation,
+                        "Schema validation", FirstColumnX, y, trigger.IsEnabled,
+                        new Dictionary<string, string?>
+                        {
+                            ["Element"] = "Validation",
+                            ["Target node"] = nodeId,
+                            ["Gate position"] = "After",
+                            ["Phase"] = "Trigger schema",
+                            ["Contract"] = eventChannel.SchemaBinding.ContractKey,
+                            ["Contract version"] = eventChannel.SchemaBinding.ContractVersion.ToString()
+                        }, nodeId));
+                    AddEdge(edges, edgePairs, triggerExit, schemaId);
+                    triggerExit = schemaId;
+                }
+            }
+            frontier.Add(triggerExit);
         }
 
         var x = orderedTriggers.Length == 0 ? FirstColumnX : FirstColumnX + ColumnGap;
@@ -74,11 +125,11 @@ public sealed class ReviewRoadmapBuilder
         {
             var stageId = $"stage-{stage.Id}";
             var stageTasks = tasksByStage.GetValueOrDefault(stage.Id) ?? Array.Empty<TaskDefinitionModel>();
-            var stageParallelGroups = stageTasks
-                .Where(task => !string.IsNullOrWhiteSpace(task.ParallelGroupId))
-                .Select(task => task.ParallelGroupId)
-                .Distinct(StringComparer.Ordinal)
-                .Count();
+            var stageGroups = parallelGroupsByStage?.GetValueOrDefault(stage.Id) ?? Array.Empty<ParallelGroupDefinitionModel>();
+            var stageParallelGroups = parallelGroupsByStage is null
+                ? stageTasks.Where(task => !string.IsNullOrWhiteSpace(task.ParallelGroupId))
+                    .Select(task => task.ParallelGroupId).Distinct(StringComparer.Ordinal).Count()
+                : stageGroups.Count;
             nodes.Add(Node(stageId, OrchestrationRoadmapNodeKind.Stage, stage.Name, x, CenterY,
                 stage.IsEnabled,
                 new Dictionary<string, string?>
@@ -95,25 +146,59 @@ public sealed class ReviewRoadmapBuilder
             var stageEntry = AddExecutionCondition(nodes, edges, edgePairs,
                 $"condition-stage-{stage.Id}", stage.HasExecutionCondition, stage.ExecutionCondition,
                 stageId, stageId, "Stage");
+            entryNodes[stageId] = stageEntry;
             foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, stageEntry);
             frontier = [stageId];
             x += ColumnGap;
 
             var orderedTasks = stageTasks.OrderBy(task => task.Order).ThenBy(task => task.Key, StringComparer.Ordinal).ToArray();
             var consumedGroups = new HashSet<string>(StringComparer.Ordinal);
+            void AddEmptyGroup(ParallelGroupDefinitionModel group)
+            {
+                var splitId = $"parallel-split-{group.Id}";
+                var joinId = $"parallel-join-{group.Id}";
+                var groupData = new Dictionary<string, string?>
+                {
+                    ["Element"] = "Parallel split", ["Group"] = group.Id,
+                    ["Group name"] = group.Name, ["Tasks"] = "0",
+                    ["Join policy"] = group.JoinPolicy.ToString(),
+                    ["Maximum agents"] = group.MaxParallelAgents?.ToString() ?? "Runtime default"
+                };
+                nodes.Add(Node(splitId, OrchestrationRoadmapNodeKind.ParallelSplit,
+                    string.IsNullOrWhiteSpace(group.Name) ? "Parallel" : group.Name, x, CenterY, true, groupData, stageId));
+                foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, splitId);
+                x += ColumnGap;
+                nodes.Add(Node(joinId, OrchestrationRoadmapNodeKind.ParallelJoin, "Continue", x, CenterY, true,
+                    new Dictionary<string, string?>(groupData) { ["Element"] = "Parallel join" }, stageId));
+                AddEdge(edges, edgePairs, splitId, joinId);
+                frontier = [joinId];
+                x += ColumnGap;
+            }
             foreach (var task in orderedTasks)
             {
+                foreach (var empty in stageGroups.Where(group =>
+                             !consumedGroups.Contains(group.Id) &&
+                             orderedTasks.All(candidate => !string.Equals(candidate.ParallelGroupId, group.Id, StringComparison.Ordinal)) &&
+                             group.Order <= task.Order).OrderBy(group => group.Order))
+                {
+                    consumedGroups.Add(empty.Id);
+                    AddEmptyGroup(empty);
+                }
                 if (!string.IsNullOrWhiteSpace(task.ParallelGroupId))
                 {
                     if (!consumedGroups.Add(task.ParallelGroupId)) continue;
                     var groupTasks = orderedTasks.Where(item => string.Equals(item.ParallelGroupId, task.ParallelGroupId, StringComparison.Ordinal)).ToArray();
+                    var group = stageGroups.FirstOrDefault(item => string.Equals(item.Id, task.ParallelGroupId, StringComparison.Ordinal));
                     var splitId = $"parallel-split-{task.ParallelGroupId}";
-                    nodes.Add(Node(splitId, OrchestrationRoadmapNodeKind.ParallelSplit, "Parallel", x, CenterY,
+                    nodes.Add(Node(splitId, OrchestrationRoadmapNodeKind.ParallelSplit, group?.Name ?? "Parallel", x, CenterY,
                         true, new Dictionary<string, string?>
                         {
                             ["Element"] = "Parallel split",
                             ["Group"] = task.ParallelGroupId,
-                            ["Tasks"] = groupTasks.Length.ToString()
+                            ["Group name"] = group?.Name ?? "Parallel group",
+                            ["Tasks"] = groupTasks.Length.ToString(),
+                            ["Join policy"] = group?.JoinPolicy.ToString() ?? "WaitAll",
+                            ["Maximum agents"] = group?.MaxParallelAgents?.ToString() ?? "Runtime default"
                         }, stageId));
                     foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, splitId);
                     x += ColumnGap;
@@ -121,6 +206,7 @@ public sealed class ReviewRoadmapBuilder
                     {
                         var taskY = CenterY + ((index - ((groupTasks.Length - 1) / 2m)) * LaneGap);
                         var taskNode = AddTask(nodes, edges, edgePairs, groupTasks[index], x, taskY, stageId);
+                        exitNodes[$"task-{groupTasks[index].Id}"] = taskNode.ExitNodeId;
                         AddEdge(edges, edgePairs, splitId, taskNode.EntryNodeId);
                     }
                     x += ColumnGap;
@@ -130,18 +216,57 @@ public sealed class ReviewRoadmapBuilder
                         {
                             ["Element"] = "Parallel join",
                             ["Group"] = task.ParallelGroupId,
+                            ["Group name"] = group?.Name ?? "Parallel group",
                             ["Tasks"] = groupTasks.Length.ToString()
                         }, stageId));
-                    foreach (var groupTask in groupTasks) AddEdge(edges, edgePairs, $"task-{groupTask.Id}", joinId);
+                    foreach (var groupTask in groupTasks)
+                        AddEdge(edges, edgePairs, TaskExitNodeId(groupTask), joinId);
                     frontier = [joinId];
                     x += ColumnGap;
                     continue;
                 }
 
                 var taskId = AddTask(nodes, edges, edgePairs, task, x, CenterY, stageId);
+                exitNodes[$"task-{task.Id}"] = taskId.ExitNodeId;
                 foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, taskId.EntryNodeId);
-                frontier = [taskId.TaskNodeId];
+                frontier = [taskId.ExitNodeId];
                 x += ColumnGap;
+            }
+            foreach (var group in stageGroups.Where(group => !consumedGroups.Contains(group.Id)).OrderBy(group => group.Order))
+                AddEmptyGroup(group);
+            exitNodes[stageId] = frontier[0];
+        }
+
+        foreach (var stage in stages)
+        {
+            foreach (var branch in branchesByStage.GetValueOrDefault(stage.Id) ?? Array.Empty<BranchRuleDefinitionModel>())
+            {
+                var sourceNode = branch.FromType == ElementType.Stage
+                    ? $"stage-{branch.FromId}"
+                    : $"task-{branch.FromId}";
+                var targetNode = branch.NavigateToType == ElementType.Stage
+                    ? $"stage-{branch.NavigateToId}"
+                    : $"task-{branch.NavigateToId}";
+                if (!exitNodes.TryGetValue(sourceNode, out var sourceExit) ||
+                    !entryNodes.TryGetValue(targetNode, out var targetEntry) ||
+                    string.Equals(sourceExit, targetEntry, StringComparison.OrdinalIgnoreCase)) continue;
+                var conditionId = $"condition-{branch.Id}";
+                nodes.Add(Node(conditionId, OrchestrationRoadmapNodeKind.Condition, "Route when", 0, 0, true,
+                    new Dictionary<string, string?>
+                    {
+                        ["Element"] = "Condition",
+                        ["Target node"] = targetNode,
+                        ["Target entry node"] = targetEntry,
+                        ["Source node"] = sourceExit,
+                        ["Condition kind"] = "Branch route",
+                        ["Owner stage"] = $"stage-{stage.Id}",
+                        ["Gate position"] = "Before",
+                        ["Expression"] = Condition(true, branch.Condition),
+                        ["Source"] = $"{branch.FromType} {branch.FromId}",
+                        ["Target"] = $"{branch.NavigateToType} {branch.NavigateToId}"
+                    }, targetNode));
+                AddEdge(edges, edgePairs, sourceExit, conditionId, null, true);
+                AddEdge(edges, edgePairs, conditionId, targetEntry, "Route", true);
             }
         }
 
@@ -149,7 +274,7 @@ public sealed class ReviewRoadmapBuilder
             new OrchestrationRoadmapDocument(1, nodes, edges, version ?? string.Empty,
                 string.IsNullOrWhiteSpace(title) ? "Lifecycle review" : title,
                 "Read-only orchestration roadmap used by this review"),
-            triggers.Count, stages.Count, taskCount, groupCount, 0);
+            triggers.Count, stages.Count, taskCount, groupCount, branchCount);
     }
 
     private static TaskNodes AddTask(List<OrchestrationRoadmapNode> nodes,
@@ -190,10 +315,65 @@ public sealed class ReviewRoadmapBuilder
         nodes.Add(Node(id, OrchestrationRoadmapNodeKind.Task, task.Name, x, y,
             task.IsEnabled,
             data, parentNodeId));
-        var entry = AddExecutionCondition(nodes, edges, edgePairs,
-            $"condition-task-{task.Id}", task.HasExecutionCondition, task.ExecutionCondition,
-            id, parentNodeId, "Task");
-        return new TaskNodes(entry, id);
+        var preDispatch = new List<string>();
+        if (task.HasExecutionCondition && task.ExecutionCondition is not null)
+        {
+            var conditionId = $"condition-task-{task.Id}";
+            nodes.Add(Node(conditionId, OrchestrationRoadmapNodeKind.Condition, "Run task when", 0m, 0m, true,
+                new Dictionary<string, string?>
+                {
+                    ["Element"] = "Condition",
+                    ["Condition kind"] = "Execution guard",
+                    ["Applies to"] = "Task",
+                    ["Engine"] = task.ExecutionCondition.Engine.ToString(),
+                    ["Expression"] = (task.ExecutionCondition.Configuration as DslConditionConfiguration)?.Expression.ToString(),
+                    ["Target node"] = id,
+                    ["Gate position"] = "Before"
+                }, parentNodeId));
+            preDispatch.Add(conditionId);
+        }
+
+        if (task.HasTransformation && task.Transformation is not null)
+        {
+            var transformationId = $"transformation-task-{task.Id}";
+            nodes.Add(Node(transformationId, OrchestrationRoadmapNodeKind.Transformation, "Transform request", 0m, 0m, true,
+                new Dictionary<string, string?>
+                {
+                    ["Element"] = "Transformation",
+                    ["Applies to"] = "Task request",
+                    ["Engine"] = task.Transformation.Engine.ToString(),
+                    ["Expression"] = (task.Transformation.Configuration as DslTransformationConfiguration)?.Dsl,
+                    ["Target node"] = id,
+                    ["Gate position"] = "Before"
+                }, parentNodeId));
+            preDispatch.Add(transformationId);
+        }
+
+        var requestValidation = RequestValidation(task.Configuration);
+        if (requestValidation is not null)
+        {
+            var validationId = $"validation-request-task-{task.Id}";
+            nodes.Add(Node(validationId, OrchestrationRoadmapNodeKind.Validation, "Validate request", 0m, 0m, true,
+                ValidationData(requestValidation.Value.Binding, requestValidation.Value.Validation, id, "Request", "Before"),
+                parentNodeId));
+            preDispatch.Add(validationId);
+        }
+
+        for (var index = 0; index < preDispatch.Count; index++)
+            AddEdge(edges, edgePairs, preDispatch[index], index + 1 < preDispatch.Count ? preDispatch[index + 1] : id);
+
+        var exit = id;
+        var responseValidation = ResponseValidation(task.Configuration);
+        if (responseValidation is not null)
+        {
+            exit = $"validation-response-task-{task.Id}";
+            nodes.Add(Node(exit, OrchestrationRoadmapNodeKind.Validation, "Validate response", 0m, 0m, true,
+                ValidationData(responseValidation.Value.Binding, responseValidation.Value.Validation, id, "Response", "After"),
+                parentNodeId));
+            AddEdge(edges, edgePairs, id, exit);
+        }
+
+        return new TaskNodes(preDispatch.Count == 0 ? id : preDispatch[0], id, exit);
     }
 
     private static string AddExecutionCondition(List<OrchestrationRoadmapNode> nodes,
@@ -238,8 +418,8 @@ public sealed class ReviewRoadmapBuilder
                 data["Request schema"] = Schema(messaging.RequestSchemaBinding);
                 data["Response schema"] = Schema(messaging.ResponseSchemaBinding);
                 data["Schema validation"] = YesNo(messaging.HasSchemaValidation);
-                data["Request validation"] = YesNo(messaging.HasRequestValidation);
-                data["Response validation"] = YesNo(messaging.HasResponseValidation);
+                data["Input contract validation"] = YesNo(messaging.HasRequestValidation);
+                data["Result contract validation"] = YesNo(messaging.HasResponseValidation);
                 break;
             case HttpTaskConfiguration http:
                 data["Endpoint"] = $"{http.Method} {http.RelativePath}".Trim();
@@ -262,6 +442,64 @@ public sealed class ReviewRoadmapBuilder
                 break;
         }
     }
+
+    private static int TaskGateCount(TaskDefinitionModel task)
+        => (task.HasExecutionCondition && task.ExecutionCondition is not null ? 1 : 0)
+            + (task.HasTransformation && task.Transformation is not null ? 1 : 0)
+            + (RequestValidation(task.Configuration) is not null ? 1 : 0)
+            + (ResponseValidation(task.Configuration) is not null ? 1 : 0);
+
+    private static int TriggerGateCount(TriggerBindingModel trigger)
+        => trigger.TriggerChannel is EventTriggerChannel channel
+            ? (channel.HasValidation && channel.Validation is not null ? 1 : 0) +
+              (channel.HasSchemaValidation && channel.SchemaBinding?.IsValidationEnabled == true ? 1 : 0)
+            : 0;
+
+    private static string TaskExitNodeId(TaskDefinitionModel task)
+        => ResponseValidation(task.Configuration) is null
+            ? $"task-{task.Id}"
+            : $"validation-response-task-{task.Id}";
+
+    private static (SchemaBinding? Binding, ValidationDefinition? Validation)? RequestValidation(
+        ITaskConfiguration? configuration)
+        => configuration switch
+        {
+            MessagingTaskConfiguration messaging when
+                messaging.HasRequestValidation || messaging.RequestSchemaBinding?.IsValidationEnabled == true
+                => (messaging.RequestSchemaBinding, messaging.RequestValidation),
+            HttpTaskConfiguration http when http.HasSchemaValidation || http.SchemaBinding?.IsValidationEnabled == true
+                => (http.SchemaBinding, null),
+            _ => null
+        };
+
+    private static (SchemaBinding? Binding, ValidationDefinition? Validation)? ResponseValidation(
+        ITaskConfiguration? configuration)
+        => configuration switch
+        {
+            MessagingTaskConfiguration messaging when
+                messaging.HasResponseValidation || messaging.ResponseSchemaBinding?.IsValidationEnabled == true
+                => (messaging.ResponseSchemaBinding, messaging.ResponseValidation),
+            _ => null
+        };
+
+    private static IReadOnlyDictionary<string, string?> ValidationData(
+        SchemaBinding? binding,
+        ValidationDefinition? validation,
+        string targetNodeId,
+        string phase,
+        string position)
+        => new Dictionary<string, string?>
+        {
+            ["Element"] = "Validation",
+            ["Validation phase"] = phase,
+            ["Engine"] = validation?.Engine.ToString() ?? "Schema",
+            ["Expression"] = (validation?.Configuration as DslValidationConfiguration)?.Dsl,
+            ["Error code"] = validation?.ErrorCode,
+            ["Contract"] = binding is null ? null : $"{binding.ContractKey} {binding.ContractVersion}".Trim(),
+            ["Strict"] = binding is null ? null : YesNo(binding.StrictMode),
+            ["Target node"] = targetNodeId,
+            ["Gate position"] = position
+        };
 
     private static string Schema(SchemaBinding? binding)
     {
@@ -291,5 +529,5 @@ public sealed class ReviewRoadmapBuilder
 
     private static string YesNo(bool value) => value ? "Yes" : "No";
 
-    private sealed record TaskNodes(string EntryNodeId, string TaskNodeId);
+    private sealed record TaskNodes(string EntryNodeId, string TaskNodeId, string ExitNodeId);
 }

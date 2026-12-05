@@ -86,7 +86,11 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             stage.ParallelGroups.Select(group => new ParallelGroupArtifact(
                 group.Id,
                 group.JoinPolicy,
-                group.MaxParallelAgents)).ToArray(),
+                group.MaxParallelAgents,
+                group.Name,
+                group.Order,
+                group.ForwardParallelGroupId,
+                group.InsertBeforeForwardTaskId)).ToArray(),
             stage.BranchRules.Select(rule => new BranchRuleArtifact(
                 rule.Id,
                 rule.FromType,
@@ -94,7 +98,9 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
                 MapCondition(rule.Condition, isEnabled: true),
                 rule.NavigateToType,
                 rule.NavigateToId)).ToArray(),
-            stage.Description);
+            stage.Description,
+            stage.ForwardStageId,
+            stage.InsertBeforeForwardStageId);
 
     private static CompensationTaskArtifact MapCompensationTask(CompensationTaskDefinition task)
         => new(
@@ -113,7 +119,8 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             MapTimeoutPolicy(task.TimeoutPolicy),
             ResolveCompensationOnErrorPolicy(task.OnErrorPolicy),
             task.DispatchType,
-            task.IsEnabled);
+            task.IsEnabled,
+            task.InsertBeforeForwardTaskId);
 
     private static TriggerBindingArtifact MapTrigger(TriggerBinding trigger)
         => new(
@@ -183,7 +190,9 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
         => new(
             group.Id,
             group.JoinPolicy,
-            group.MaxParallelAgents);
+            group.MaxParallelAgents,
+            group.Name,
+            group.Order);
 
     private static BranchRuleArtifact MapBranchRule(BranchRuleDefinition rule)
         => new(

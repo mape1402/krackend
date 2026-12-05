@@ -50,6 +50,7 @@ public sealed class RuntimeArtifactVisualizationTests
     public void RoadmapBuildsOneValidReadOnlyFlowForMultipleTriggersParallelTasksAndBranches()
     {
         var groupId = Id.New();
+        var emptyGroupId = Id.New();
         var taskCondition = Condition("trigger.reserveAllowed == true");
         var firstTask = Task("reserve", 1, groupId, true, taskCondition);
         var secondTask = Task("charge", 2, groupId, false);
@@ -59,7 +60,11 @@ public sealed class RuntimeArtifactVisualizationTests
         var branchCondition = Condition("outputs.reserve.accepted == true");
         var stageCondition = Condition("trigger.finishAllowed == true");
         var firstStage = new StageArtifact(firstStageId, "prepare", "Prepare", 1, true, null!,
-            [firstTask, secondTask], [new ParallelGroupArtifact(groupId, ParallelJoinPolicy.WaitAll, 4)],
+            [firstTask, secondTask],
+            [
+                new ParallelGroupArtifact(emptyGroupId, ParallelJoinPolicy.WaitAll, 2, "Preflight", 0),
+                new ParallelGroupArtifact(groupId, ParallelJoinPolicy.WaitAll, 4, "Parallel work", 1)
+            ],
             [new BranchRuleArtifact(branchId, ElementType.Stage, firstStageId, branchCondition, ElementType.Stage, finalStageId)]);
         var finalStage = new StageArtifact(finalStageId, "finish", "Finish", 2, true, stageCondition, [], [], []);
         var artifact = Artifact([firstStage, finalStage]);
@@ -68,7 +73,9 @@ public sealed class RuntimeArtifactVisualizationTests
         Assert.Equal(2, roadmap.TriggerCount);
         Assert.Equal(2, roadmap.StageCount);
         Assert.Equal(2, roadmap.TaskCount);
-        Assert.Equal(1, roadmap.ParallelGroupCount);
+        Assert.Equal(2, roadmap.ParallelGroupCount);
+        Assert.Contains(roadmap.Document.Nodes, node => node.Id == $"parallel-split-{emptyGroupId}" &&
+            node.Data["Tasks"] == "0");
         Assert.Contains(roadmap.Document.Nodes, node => node.Id == $"parallel-split-{groupId}" && node.Kind == OrchestrationRoadmapNodeKind.ParallelSplit);
         Assert.Contains(roadmap.Document.Nodes, node => node.Id == $"parallel-join-{groupId}" && node.Kind == OrchestrationRoadmapNodeKind.ParallelJoin);
         Assert.Contains(roadmap.Document.Nodes, node => node.Id == $"task-{secondTask.Id}" && !node.IsEnabled && node.Data["Enabled"] == "No" && node.Position.X > 0);
@@ -101,11 +108,17 @@ public sealed class RuntimeArtifactVisualizationTests
         var firstTaskNode = Assert.Single(view.Nodes, node => node.Node.Id == $"task-{firstTask.Id}");
         var secondTaskNode = Assert.Single(view.Nodes, node => node.Node.Id == $"task-{secondTask.Id}");
         var taskConditionNode = Assert.Single(view.Nodes, node => node.Node.Id == $"condition-task-{firstTask.Id}");
+        var parallelSplit = Assert.Single(view.Nodes, node => node.Node.Id == $"parallel-split-{groupId}");
+        var parallelJoin = Assert.Single(view.Nodes, node => node.Node.Id == $"parallel-join-{groupId}");
         var initialStageNode = Assert.Single(view.Nodes, node => node.Node.Id == $"stage-{firstStageId}");
         var finalStageNode = Assert.Single(view.Nodes, node => node.Node.Id == $"stage-{finalStageId}");
         var stageConditionNode = Assert.Single(view.Nodes, node => node.Node.Id == $"condition-stage-{finalStageId}");
         Assert.Equal(firstTaskNode.X, secondTaskNode.X);
         Assert.NotEqual(firstTaskNode.Y, secondTaskNode.Y);
+        var laneCenter = (Math.Min(firstTaskNode.Y, secondTaskNode.Y) +
+            Math.Max(firstTaskNode.Y + firstTaskNode.Height, secondTaskNode.Y + secondTaskNode.Height)) / 2m;
+        Assert.Equal(laneCenter, parallelSplit.Y + (parallelSplit.Height / 2m));
+        Assert.Equal(laneCenter, parallelJoin.Y + (parallelJoin.Height / 2m));
         Assert.True(taskConditionNode.X < firstTaskNode.X);
         Assert.True(stageConditionNode.Y < finalStageNode.Y);
         var finalGroup = Assert.Single(view.Groups, group => group.StageNodeId == $"stage-{finalStageId}");
@@ -117,6 +130,285 @@ public sealed class RuntimeArtifactVisualizationTests
         Assert.Equal(2, triggerEdges.Length);
         Assert.All(triggerEdges, edge => Assert.Equal(initialStageNode.Y,
             decimal.Parse(edge.ArrowPath.Split(' ', StringSplitOptions.RemoveEmptyEntries)[2], CultureInfo.InvariantCulture)));
+        Assert.Equal(view.Edges.Count, view.Edges
+            .Select(edge => $"{edge.Edge.FromNodeId}|{edge.Edge.ToNodeId}|{edge.Edge.Label}|{edge.Edge.IsBranch}")
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Count());
+    }
+
+    [Fact]
+    public void RoadmapProjectsTriggerTaskAndSchemaGatesForMessagingAndHttpTasks()
+    {
+        var version = new SemanticVersion(3, 2, 1);
+        var triggerId = Id.New();
+        var triggerSchema = Schema(triggerId, ElementType.Orchestration, "events.orders.created", version, true);
+        var trigger = new TriggerBindingArtifact(
+            triggerId,
+            TriggerType.Event,
+            new EventTriggerChannelArtifact(triggerSchema, "events.orders.created", version)
+            {
+                Validation = Validation("require payload.orderId", "INVALID_TRIGGER")
+            },
+            true,
+            "Validated trigger");
+
+        var stageId = Id.New();
+        var messagingTaskId = Id.New();
+        var requestSchema = Schema(messagingTaskId, ElementType.Task, "commands.orders.reserve.request", version, true);
+        var responseSchema = Schema(messagingTaskId, ElementType.Task, "commands.orders.reserve.response", version, true);
+        var messagingTask = new TaskArtifact(
+            messagingTaskId,
+            "reserve",
+            "Reserve",
+            1,
+            "Validated messaging task",
+            TaskKind.Messaging,
+            TaskExecutionMode.Sequential,
+            null,
+            Condition("payload.canReserve"),
+            new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "map reserve" })
+            {
+                IsEnabled = true
+            },
+            new MessagingTaskConfigurationArtifact("commands.orders.reserve", version, requestSchema)
+            {
+                RequestSchemaBinding = requestSchema,
+                ResponseSchemaBinding = responseSchema,
+                RequestValidation = Validation("require payload.sku", "INVALID_REQUEST"),
+                ResponseValidation = Validation("require payload.reservationId", "INVALID_RESPONSE")
+            },
+            null!,
+            null!,
+            OnErrorPolicy.Stop,
+            null!,
+            TaskDispatchType.FireAndWaitCallback,
+            true);
+
+        var httpTaskId = Id.New();
+        var httpTask = new TaskArtifact(
+            httpTaskId,
+            "notify",
+            "Notify",
+            2,
+            string.Empty,
+            TaskKind.Http,
+            TaskExecutionMode.Sequential,
+            null,
+            new ExecutionConditionArtifact(EngineType.DSL, new DslConditionConfigurationArtifact(new Expression("payload.skip")))
+            {
+                IsEnabled = false
+            },
+            new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "unused" })
+            {
+                IsEnabled = false
+            },
+            new HttpTaskConfigurationArtifact(
+                Schema(httpTaskId, ElementType.Task, "commands.orders.notify", version, true),
+                "services.notifications",
+                "/orders/{id}",
+                "POST",
+                null!,
+                null!,
+                [],
+                true),
+            null!,
+            null!,
+            OnErrorPolicy.Continue,
+            null!,
+            TaskDispatchType.FireAndForget,
+            true);
+
+        var stage = new StageArtifact(
+            stageId,
+            "process",
+            "Process",
+            1,
+            true,
+            null!,
+            [messagingTask, httpTask],
+            [],
+            [
+                new BranchRuleArtifact(Id.New(), ElementType.Task, messagingTaskId,
+                    Condition("outputs.reserve.accepted"), ElementType.Task, httpTaskId),
+                new BranchRuleArtifact(Id.New(), ElementType.Task, Id.New(),
+                    Condition("false"), ElementType.Stage, stageId)
+            ]);
+        var artifact = Artifact([stage]) with { TriggerBindings = [trigger] };
+
+        var roadmap = new ArtifactRoadmapBuilder().Build(artifact);
+
+        Assert.Contains(roadmap.Document.Nodes, node => node.Id == $"validation-trigger-{triggerId}" &&
+            node.Data["DSL"] == "require payload.orderId");
+        Assert.Contains(roadmap.Document.Nodes, node => node.Id == $"validation-trigger-schema-{triggerId}" &&
+            node.Data["Contract"] == "events.orders.created");
+        Assert.Contains(roadmap.Document.Nodes, node => node.Id == $"condition-task-{messagingTaskId}");
+        Assert.Contains(roadmap.Document.Nodes, node => node.Id == $"transformation-task-{messagingTaskId}" &&
+            node.Data["Expression"] == "map reserve");
+        Assert.Contains(roadmap.Document.Nodes, node => node.Id == $"validation-request-task-{messagingTaskId}" &&
+            node.Data["Error code"] == "INVALID_REQUEST");
+        Assert.Contains(roadmap.Document.Nodes, node => node.Id == $"validation-response-task-{messagingTaskId}" &&
+            node.Data["Error code"] == "INVALID_RESPONSE");
+        Assert.Contains(roadmap.Document.Nodes, node => node.Id == $"validation-request-task-{httpTaskId}" &&
+            node.Data["Engine"] == "Schema");
+        var httpNode = Assert.Single(roadmap.Document.Nodes, node => node.Id == $"task-{httpTaskId}");
+        Assert.Equal("Any success status", httpNode.Data["Expected statuses"]);
+        Assert.DoesNotContain(roadmap.Document.Nodes, node => node.Id == $"condition-task-{httpTaskId}");
+        Assert.Single(roadmap.Document.Nodes, node => node.Kind == OrchestrationRoadmapNodeKind.Condition &&
+            node.Data.GetValueOrDefault("Condition kind") == "Branch route");
+    }
+
+    [Fact]
+    public void RoadmapKeepsNonDslGatesVisibleWithoutInventingDslTextOrSchemaMetadata()
+    {
+        var version = new SemanticVersion(1, 0, 0);
+        var triggerId = Id.New();
+        var trigger = new TriggerBindingArtifact(
+            triggerId,
+            TriggerType.Event,
+            new EventTriggerChannelArtifact(null!, "events.custom", version)
+            {
+                Validation = new ValidationArtifact(EngineType.DSL, new CustomValidationConfigurationArtifact())
+                {
+                    IsEnabled = true,
+                    ErrorCode = "CUSTOM_TRIGGER"
+                }
+            },
+            true,
+            string.Empty);
+        var disabledTriggerId = Id.New();
+        var disabledTrigger = new TriggerBindingArtifact(
+            disabledTriggerId,
+            TriggerType.Event,
+            new EventTriggerChannelArtifact(
+                Schema(disabledTriggerId, ElementType.Orchestration, "events.disabled", version, false),
+                "events.disabled",
+                version)
+            {
+                Validation = new ValidationArtifact(EngineType.DSL, new CustomValidationConfigurationArtifact())
+                {
+                    IsEnabled = false
+                }
+            },
+            true,
+            string.Empty);
+        var stageId = Id.New();
+        var taskId = Id.New();
+        var task = new TaskArtifact(
+            taskId,
+            "custom",
+            string.Empty,
+            1,
+            string.Empty,
+            TaskKind.Messaging,
+            TaskExecutionMode.Sequential,
+            null,
+            new ExecutionConditionArtifact(EngineType.DSL, new CustomConditionConfigurationArtifact()) { IsEnabled = true },
+            new TransformationArtifact(EngineType.DSL, new CustomTransformationConfigurationArtifact()) { IsEnabled = true },
+            new MessagingTaskConfigurationArtifact("commands.custom", version, null!)
+            {
+                RequestSchemaBinding = null!,
+                ResponseSchemaBinding = null!,
+                RequestValidation = new ValidationArtifact(EngineType.DSL, new CustomValidationConfigurationArtifact())
+                {
+                    IsEnabled = true
+                },
+                ResponseValidation = new ValidationArtifact(EngineType.DSL, new CustomValidationConfigurationArtifact())
+                {
+                    IsEnabled = true
+                }
+            },
+            null!,
+            null!,
+            OnErrorPolicy.Stop,
+            null!,
+            TaskDispatchType.FireAndWaitCallback,
+            true);
+        var disabledValidationTaskId = Id.New();
+        var disabledValidationTask = new TaskArtifact(
+            disabledValidationTaskId,
+            "disabled-validation",
+            "Disabled validation",
+            2,
+            string.Empty,
+            TaskKind.Messaging,
+            TaskExecutionMode.Sequential,
+            null,
+            null!,
+            null!,
+            new MessagingTaskConfigurationArtifact(
+                "commands.disabled",
+                version,
+                Schema(disabledValidationTaskId, ElementType.Task, "commands.disabled.request", version, true))
+            {
+                RequestSchemaBinding = Schema(
+                    disabledValidationTaskId, ElementType.Task, "commands.disabled.request", version, true),
+                ResponseSchemaBinding = Schema(
+                    disabledValidationTaskId, ElementType.Task, "commands.disabled.response", version, true),
+                RequestValidation = new ValidationArtifact(EngineType.DSL, new CustomValidationConfigurationArtifact())
+                {
+                    IsEnabled = false
+                },
+                ResponseValidation = new ValidationArtifact(EngineType.DSL, new CustomValidationConfigurationArtifact())
+                {
+                    IsEnabled = false
+                }
+            },
+            null!,
+            null!,
+            OnErrorPolicy.Stop,
+            null!,
+            TaskDispatchType.FireAndWaitCallback,
+            true);
+        var disabledHttpId = Id.New();
+        var disabledHttp = new TaskArtifact(
+            disabledHttpId,
+            "disabled-http",
+            "Disabled HTTP schema",
+            3,
+            string.Empty,
+            TaskKind.Http,
+            TaskExecutionMode.Sequential,
+            null,
+            null!,
+            null!,
+            new HttpTaskConfigurationArtifact(
+                Schema(disabledHttpId, ElementType.Task, "commands.disabled.http", version, false),
+                "services",
+                "/disabled",
+                "GET",
+                null!,
+                null!,
+                [200],
+                false),
+            null!,
+            null!,
+            OnErrorPolicy.Stop,
+            null!,
+            TaskDispatchType.FireAndForget,
+            true);
+        var nullHttpId = Id.New();
+        var nullHttp = disabledHttp with
+        {
+            Id = nullHttpId,
+            Key = "null-http",
+            Name = "Null HTTP schema",
+            Order = 4,
+            Configuration = new HttpTaskConfigurationArtifact(
+                null!, "services", "/null", "GET", null!, null!, [200], false)
+        };
+        var artifact = Artifact([
+            new StageArtifact(stageId, "custom", string.Empty, 1, true, null!,
+                [task, disabledValidationTask, disabledHttp, nullHttp], [], [])
+        ]) with { TriggerBindings = [trigger, disabledTrigger] };
+
+        var roadmap = new ArtifactRoadmapBuilder().Build(artifact);
+
+        Assert.Equal("events.custom", roadmap.Document.Nodes.Single(node => node.Id == $"trigger-{triggerId}").Title);
+        Assert.Equal($"task-{taskId}", roadmap.Document.Nodes.Single(node => node.Id == $"task-{taskId}").Title);
+        Assert.Null(roadmap.Document.Nodes.Single(node => node.Id == $"condition-task-{taskId}").Data["Expression"]);
+        Assert.Null(roadmap.Document.Nodes.Single(node => node.Id == $"transformation-task-{taskId}").Data["Expression"]);
+        Assert.Null(roadmap.Document.Nodes.Single(node => node.Id == $"validation-request-task-{taskId}").Data["Contract"]);
+        Assert.Null(roadmap.Document.Nodes.Single(node => node.Id == $"validation-response-task-{taskId}").Data["Expression"]);
     }
 
     [Fact]
@@ -333,6 +625,25 @@ public sealed class RuntimeArtifactVisualizationTests
             IsEnabled = true
         };
 
+    private static ValidationArtifact Validation(string dsl, string errorCode)
+        => new(EngineType.DSL, new DslValidationConfigurationArtifact { Dsl = dsl })
+        {
+            IsEnabled = true,
+            ErrorCode = errorCode
+        };
+
+    private static SchemaBindingArtifact Schema(
+        Id elementId,
+        ElementType elementType,
+        string contractKey,
+        SemanticVersion version,
+        bool validationEnabled)
+        => new(Id.New(), elementType, elementId, Id.New(), contractKey, version, Id.New(), true)
+        {
+            IsValidationEnabled = validationEnabled,
+            RegistryProviderKey = "knowl"
+        };
+
     private static RuntimeIngressConfiguration Ingress(IngressTransport transport, string settings)
         => new()
         {
@@ -362,4 +673,19 @@ public sealed class RuntimeArtifactVisualizationTests
             IsActive = true,
             DeployedOnUtc = DateTime.UtcNow
         };
+
+    private sealed class CustomConditionConfigurationArtifact : IConditionConfigurationArtifact
+    {
+        public EngineType Engine => EngineType.DSL;
+    }
+
+    private sealed class CustomTransformationConfigurationArtifact : ITransformationConfigurationArtifact
+    {
+        public EngineType Engine => EngineType.DSL;
+    }
+
+    private sealed class CustomValidationConfigurationArtifact : IValidationConfigurationArtifact
+    {
+        public EngineType Engine => EngineType.DSL;
+    }
 }

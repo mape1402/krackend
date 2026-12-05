@@ -30,6 +30,7 @@ public sealed class UpdateParallelGroupDefinitionCommandHandler : IRequestHandle
         global::Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ParallelGroupDefinition current = await _repository.GetById(PrimitiveParser.ParseId(request.Id), cancellationToken);
 
         current.Name = request.Name ?? string.Empty;
+        if (request.Order.HasValue) current.Order = request.Order.Value;
         current.JoinPolicy = request.JoinPolicy;
         current.MaxParallelAgents = request.MaxParallelAgents;
 

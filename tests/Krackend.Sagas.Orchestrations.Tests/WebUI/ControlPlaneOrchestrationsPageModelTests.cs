@@ -290,6 +290,97 @@ public sealed class ControlPlaneOrchestrationsPageModelTests
     }
 
     [Fact]
+    public async Task DetailsVersionPropertiesDrawerUpdatesOnlyTheSelectedDraft()
+    {
+        var fixture = new Fixture();
+        UpdateOrchestrationVersionCommand? captured = null;
+        fixture.VersionService.Update(
+                Arg.Do<UpdateOrchestrationVersionCommand>(command => captured = command),
+                Arg.Any<CancellationToken>())
+            .Returns(true);
+        var page = fixture.CreateDetailsPage();
+        var request = new OrchestrationDetailsPageModel.SaveVersionPropertiesRequest
+        {
+            OrchestrationId = "orch-1",
+            VersionId = "version-1",
+            VersionLabel = "  Holiday release  ",
+            Description = "  Release description  ",
+            Notes = "  Operator notes  ",
+            MaxInstanceDurationSeconds = 900,
+            IdleDurationSeconds = 45
+        };
+
+        var success = await page.OnPostSaveVersionPropertiesAsync(request, CancellationToken.None);
+
+        Assert.True(System.Text.Json.JsonSerializer.SerializeToDocument(
+            Assert.IsType<JsonResult>(success).Value).RootElement.GetProperty("success").GetBoolean());
+        Assert.NotNull(captured);
+        Assert.Equal("Holiday release", captured!.VersionLabel);
+        Assert.Equal("Release description", captured.Description);
+        Assert.Equal("Operator notes", captured.Notes);
+        Assert.True(captured.UpdateInstanceDurations);
+        Assert.Equal(900, captured.MaxInstanceDurationSeconds);
+        Assert.Equal(45, captured.IdleDurationSeconds);
+
+        Assert.IsType<BadRequestResult>(await page.OnPostSaveVersionPropertiesAsync(null!, CancellationToken.None));
+        Assert.IsType<BadRequestResult>(await page.OnPostSaveVersionPropertiesAsync(
+            new OrchestrationDetailsPageModel.SaveVersionPropertiesRequest(), CancellationToken.None));
+
+        request.MaxInstanceDurationSeconds = -1;
+        Assert.IsType<BadRequestObjectResult>(await page.OnPostSaveVersionPropertiesAsync(request, CancellationToken.None));
+        request.MaxInstanceDurationSeconds = 1;
+        request.IdleDurationSeconds = 0;
+        Assert.IsType<BadRequestObjectResult>(await page.OnPostSaveVersionPropertiesAsync(request, CancellationToken.None));
+
+        request.IdleDurationSeconds = 1;
+        request.OrchestrationId = "other-orchestration";
+        Assert.IsType<NotFoundResult>(await page.OnPostSaveVersionPropertiesAsync(request, CancellationToken.None));
+
+        request.OrchestrationId = "orch-1";
+        fixture.VersionService.GetById(Arg.Any<GetOrchestrationVersionByIdQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new OrchestrationVersionModel
+            {
+                Id = "version-1",
+                OrchestrationDefinitionId = "orch-1",
+                Status = OrchestrationVersionStatus.Deployed
+            });
+        Assert.IsType<BadRequestObjectResult>(await page.OnPostSaveVersionPropertiesAsync(request, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task DetailsVersionPropertiesLoadsAuthoritativeRoadmapCountsOnDemand()
+    {
+        var fixture = new Fixture();
+        fixture.StageService.GetAll(Arg.Any<GetStageDefinitionsQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IEnumerable<StageDefinitionModel>>([
+                new() { Id = "stage-1", OrchestrationVersionId = "version-1", Key = "one" },
+                new() { Id = "stage-2", OrchestrationVersionId = "version-1", Key = "two" }
+            ]));
+        fixture.TaskService.GetAll(Arg.Is<GetTaskDefinitionsQuery>(query => query.StageDefinitionId == "stage-1"), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IEnumerable<TaskDefinitionModel>>([
+                new() { Id = "task-1", StageDefinitionId = "stage-1", Key = "one" },
+                new() { Id = "task-2", StageDefinitionId = "stage-1", Key = "two" }
+            ]));
+        fixture.TaskService.GetAll(Arg.Is<GetTaskDefinitionsQuery>(query => query.StageDefinitionId == "stage-2"), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IEnumerable<TaskDefinitionModel>>([
+                new() { Id = "task-3", StageDefinitionId = "stage-2", Key = "three" }
+            ]));
+        fixture.TriggerService.GetAll(Arg.Any<GetTriggerBindingsQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IEnumerable<TriggerBindingModel>>([
+                new() { Id = "trigger-1", OrchestrationVersionId = "version-1", Key = "one" },
+                new() { Id = "trigger-2", OrchestrationVersionId = "version-1", Key = "two" }
+            ]));
+
+        var result = await fixture.CreateDetailsPage().OnGetVersionPropertiesAsync(
+            "orch-1", "version-1", CancellationToken.None);
+
+        var json = System.Text.Json.JsonSerializer.SerializeToDocument(Assert.IsType<JsonResult>(result).Value);
+        Assert.Equal(2, json.RootElement.GetProperty("stageCount").GetInt32());
+        Assert.Equal(3, json.RootElement.GetProperty("taskCount").GetInt32());
+        Assert.Equal(2, json.RootElement.GetProperty("triggerCount").GetInt32());
+    }
+
+    [Fact]
     public async Task DetailsImportsPortableVersionAsADraftIntoTheCurrentOrchestration()
     {
         var fixture = new Fixture();
@@ -349,6 +440,12 @@ public sealed class ControlPlaneOrchestrationsPageModelTests
         public IOrchestrationVersionReviewApplicationService ReviewService { get; } = Substitute.For<IOrchestrationVersionReviewApplicationService>();
 
         public IOrchestrationVersionPackageService PackageService { get; } = Substitute.For<IOrchestrationVersionPackageService>();
+
+        public IStageApplicationService StageService { get; } = Substitute.For<IStageApplicationService>();
+
+        public ITaskApplicationService TaskService { get; } = Substitute.For<ITaskApplicationService>();
+
+        public ITriggerBindingApplicationService TriggerService { get; } = Substitute.For<ITriggerBindingApplicationService>();
 
         public IDomainApplicationService DomainService { get; } = Substitute.For<IDomainApplicationService>();
 
@@ -430,6 +527,6 @@ public sealed class ControlPlaneOrchestrationsPageModelTests
             => new(OrchestrationService, DomainService, TeamService);
 
         public OrchestrationDetailsPageModel CreateDetailsPage()
-            => new(OrchestrationService, VersionService, ReviewService, PackageService);
+            => new(OrchestrationService, VersionService, ReviewService, PackageService, StageService, TaskService, TriggerService);
     }
 }

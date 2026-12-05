@@ -1,12 +1,12 @@
 (() => {
     const clamp = (value, minimum, maximum) => Math.min(maximum, Math.max(minimum, value));
-    const minimumScale = .18;
+    const minimumScale = .08;
     const maximumScale = 2.25;
     const initialize = root => {
         if (root.dataset.roadmapInitialized === 'true') return;
         root.dataset.roadmapInitialized = 'true';
         const viewport = root.querySelector('[data-roadmap-viewport]');
-        const canvas = root.querySelector('[data-roadmap-canvas]');
+        let canvas = root.querySelector('[data-roadmap-canvas]');
         const zoomOutput = root.querySelector('[data-roadmap-zoom]');
         const focusButton = root.querySelector('[data-roadmap-focus]');
         const drawer = root.querySelector('[data-roadmap-node-drawer]');
@@ -15,6 +15,7 @@
         const drawerKind = root.querySelector('[data-roadmap-node-kind]');
         const drawerFields = root.querySelector('[data-roadmap-node-fields]');
         const relatedLinks = root.querySelector('[data-roadmap-related-links]');
+        const editNodeButton = drawer.querySelector('[data-roadmap-edit-node]');
         const payload = root.querySelector('[data-roadmap-payload]');
         if (!viewport || !drawer || !drawerFields) return;
 
@@ -27,7 +28,8 @@
         document.body.append(drawer);
 
         const nodes = new Map((payload ? JSON.parse(payload.textContent || '[]') : []).map(node => [node.id ?? node.Id, node]));
-        let scale = clamp(Number(root.dataset.initialZoom) || 1, minimumScale, maximumScale);
+        const initialScale = clamp(Number(root.dataset.initialZoom) || 1, minimumScale, maximumScale);
+        let scale = initialScale;
         let translateX = 18;
         let translateY = 18;
         let dragging = false;
@@ -37,8 +39,12 @@
         let originY = 0;
         let returnFocus = null;
         let focusReturnState = null;
+        let selectedNodeId = null;
+        let draggedNode = null;
+        let suppressNodeClick = false;
 
         const applyTransform = () => {
+            root.classList.toggle('is-overview-scale', scale < .38);
             if (canvas) {
                 canvas.style.zoom = String(scale);
                 canvas.style.left = `${translateX / scale}px`;
@@ -77,6 +83,11 @@
             scale = clamp(Math.min((viewport.clientWidth - padding) / width, (viewport.clientHeight - padding) / height, 1), minimumScale, maximumScale);
             translateX = Math.max(20, (viewport.clientWidth - (width * scale)) / 2);
             translateY = Math.max(20, (viewport.clientHeight - (height * scale)) / 2);
+            applyTransform();
+        };
+        const reset = () => {
+            scale = initialScale;
+            centerCanvas();
             applyTransform();
         };
 
@@ -125,7 +136,7 @@
             zoomAt(scale + (event.deltaY < 0 ? .08 : -.08), event.clientX, event.clientY);
         }, { passive: false });
         viewport.addEventListener('pointerdown', event => {
-            if (!canvas || event.target.closest('[data-roadmap-node]')) return;
+            if (!canvas || event.target.closest('[data-roadmap-node], [data-roadmap-node-actions], [data-roadmap-add-task], button, a, input, select, textarea')) return;
             dragging = true; pointerX = event.clientX; pointerY = event.clientY; originX = translateX; originY = translateY;
             viewport.classList.add('is-dragging'); viewport.setPointerCapture(event.pointerId);
         });
@@ -140,6 +151,8 @@
         const closeDrawer = () => {
             drawer.hidden = true;
             if (backdrop) backdrop.hidden = true;
+            root.querySelectorAll('[data-roadmap-node].is-selected').forEach(node => node.classList.remove('is-selected'));
+            selectedNodeId = null;
             window.setTimeout(() => returnFocus?.focus?.({ preventScroll: true }), 0);
         };
         const value = (node, camel, pascal) => node?.[camel] ?? node?.[pascal];
@@ -149,6 +162,9 @@
             const button = focusButtonElement || root.querySelector(`[data-roadmap-node="${CSS.escape(nodeId)}"]`);
             const node = nodes.get(nodeId);
             if (!node) return;
+            selectedNodeId = nodeId;
+            root.querySelectorAll('[data-roadmap-node].is-selected').forEach(item => item.classList.remove('is-selected'));
+            button?.classList.add('is-selected');
             returnFocus = button || returnFocus;
             const data = value(node, 'data', 'Data') || {};
             drawerTitle.textContent = value(node, 'title', 'Title') || 'Details';
@@ -198,8 +214,251 @@
             if (backdrop) backdrop.hidden = false;
             drawer.querySelector('button')?.focus({ preventScroll: true });
         };
-        root.querySelectorAll('[data-roadmap-node]').forEach(button => button.addEventListener('click', () =>
-            openNode(button.dataset.roadmapNode, button)));
+        editNodeButton?.addEventListener('click', () => {
+            if (!selectedNodeId) return;
+            const node = nodes.get(selectedNodeId);
+            root.dispatchEvent(new CustomEvent('roadmap:edit-node', {
+                bubbles: true,
+                detail: { nodeId: selectedNodeId, node }
+            }));
+            closeDrawer();
+        });
+        const clearDropTarget = () => root
+            .querySelectorAll('.is-drop-target, .is-drop-before, .is-drop-after')
+            .forEach(item => item.classList.remove('is-drop-target', 'is-drop-before', 'is-drop-after'));
+        let dropSlots = [];
+        const clearDropSlots = () => {
+            dropSlots.forEach(slot => slot.remove());
+            dropSlots = [];
+        };
+        const addDropSlot = (bounds, data, label, className = '') => {
+            const slot = document.createElement('div');
+            slot.className = `ko-roadmap-drop-slot ${className}`.trim();
+            slot.dataset.roadmapDropSlot = '';
+            slot.dataset.roadmapDropLabel = label;
+            Object.entries(data).forEach(([key, value]) => { slot.dataset[key] = value ?? ''; });
+            slot.style.left = `${Math.max(4, bounds.left)}px`;
+            slot.style.top = `${Math.max(4, bounds.top)}px`;
+            slot.style.width = `${Math.max(18, bounds.width)}px`;
+            slot.style.height = `${Math.max(18, bounds.height)}px`;
+            document.body.append(slot);
+            dropSlots.push(slot);
+        };
+        const createDropSlots = source => {
+            clearDropSlots();
+            const kind = source.dataset.roadmapKind || (source.hasAttribute('data-roadmap-parallel-group') ? 'parallelgroup' : '');
+            if (kind === 'stage') {
+                const stages = [...root.querySelectorAll('[data-roadmap-stage-frame]')]
+                    .sort((left, right) => left.getBoundingClientRect().top - right.getBoundingClientRect().top);
+                stages.forEach((stage, index) => {
+                    if (stage.dataset.roadmapStageFrame === source.dataset.roadmapNode) return;
+                    const bounds = stage.getBoundingClientRect();
+                    addDropSlot({ left: bounds.left + 18, top: bounds.top - 18, width: bounds.width - 36, height: 22 }, {
+                        targetNodeId: stage.dataset.roadmapStageFrame,
+                        targetKind: 'stage',
+                        targetParentId: stage.dataset.roadmapStageFrame,
+                        before: 'true'
+                    }, `Move before stage ${index + 1}`, 'is-stage-slot');
+                    if (index === stages.length - 1) addDropSlot({ left: bounds.left + 18, top: bounds.bottom + 5, width: bounds.width - 36, height: 22 }, {
+                        targetNodeId: stage.dataset.roadmapStageFrame,
+                        targetKind: 'stage',
+                        targetParentId: stage.dataset.roadmapStageFrame,
+                        before: 'false'
+                    }, 'Move to last stage', 'is-stage-slot');
+                });
+                return;
+            }
+            if (!['task', 'parallelgroup'].includes(kind)) return;
+            const stageId = source.dataset.roadmapParent || source.dataset.roadmapStage || '';
+            const stageFrame = root.querySelector(`[data-roadmap-stage-frame="${CSS.escape(stageId)}"]`);
+            if (!stageFrame) return;
+            const stageBounds = stageFrame.getBoundingClientRect();
+            const sequentialTasks = [...root.querySelectorAll(`[data-roadmap-node][data-roadmap-kind="task"][data-roadmap-parent="${CSS.escape(stageId)}"]`)]
+                .filter(task => !task.dataset.roadmapGroup);
+            const groups = [...root.querySelectorAll(`[data-roadmap-parallel-group][data-roadmap-stage="${CSS.escape(stageId)}"]`)];
+            const blocks = [...sequentialTasks, ...groups]
+                .filter(block => block !== source && !block.contains(source))
+                .sort((left, right) => left.getBoundingClientRect().left - right.getBoundingClientRect().left);
+            const slotHeight = Math.max(70, Math.min(112, stageBounds.height - 54));
+            blocks.forEach((block, index) => {
+                const bounds = block.getBoundingClientRect();
+                const targetKind = block.hasAttribute('data-roadmap-parallel-group') ? 'parallelgroup' : 'task';
+                addDropSlot({ left: bounds.left - 20, top: bounds.top + (bounds.height - slotHeight) / 2, width: 30, height: slotHeight }, {
+                    targetNodeId: block.dataset.roadmapNode || block.dataset.roadmapParallelGroup,
+                    targetKind,
+                    targetParentId: block.dataset.roadmapParent || block.dataset.roadmapStage,
+                    targetGroupId: block.dataset.roadmapParallelGroup || '',
+                    dropMode: 'external',
+                    before: 'true'
+                }, index === 0 ? 'Move to first position' : 'Move between blocks');
+                if (index === blocks.length - 1) addDropSlot({ left: bounds.right - 10, top: bounds.top + (bounds.height - slotHeight) / 2, width: 30, height: slotHeight }, {
+                    targetNodeId: block.dataset.roadmapNode || block.dataset.roadmapParallelGroup,
+                    targetKind,
+                    targetParentId: block.dataset.roadmapParent || block.dataset.roadmapStage,
+                    targetGroupId: block.dataset.roadmapParallelGroup || '',
+                    dropMode: 'external',
+                    before: 'false'
+                }, 'Move to last position');
+            });
+            if (kind === 'task') groups.forEach(group => {
+                const groupId = group.dataset.roadmapParallelGroup || '';
+                const tasks = [...root.querySelectorAll(`[data-roadmap-node][data-roadmap-kind="task"][data-roadmap-group="${CSS.escape(groupId)}"]`)]
+                    .filter(task => task !== source)
+                    .sort((left, right) => left.getBoundingClientRect().top - right.getBoundingClientRect().top);
+                const groupBounds = group.getBoundingClientRect();
+                tasks.forEach((task, index) => {
+                    const bounds = task.getBoundingClientRect();
+                    addDropSlot({ left: bounds.left + 14, top: bounds.top - 12, width: Math.max(60, bounds.width - 28), height: 22 }, {
+                        targetNodeId: task.dataset.roadmapNode,
+                        targetKind: 'task',
+                        targetParentId: task.dataset.roadmapParent,
+                        targetGroupId: groupId,
+                        dropMode: 'group',
+                        before: 'true'
+                    }, index === 0 ? `Move to first lane in ${group.querySelector('strong')?.textContent || 'group'}` : 'Move between parallel lanes', 'is-group-slot');
+                    if (index === tasks.length - 1) addDropSlot({ left: bounds.left + 14, top: bounds.bottom + 2, width: Math.max(60, bounds.width - 28), height: 22 }, {
+                        targetNodeId: task.dataset.roadmapNode,
+                        targetKind: 'task',
+                        targetParentId: task.dataset.roadmapParent,
+                        targetGroupId: groupId,
+                        dropMode: 'group',
+                        before: 'false'
+                    }, 'Move to last parallel lane', 'is-group-slot');
+                });
+                if (tasks.length === 0) addDropSlot({ left: groupBounds.left + 20, top: groupBounds.top + 26, width: Math.max(70, groupBounds.width - 40), height: Math.max(30, groupBounds.height - 70) }, {
+                    targetNodeId: groupId,
+                    targetKind: 'parallelgroup',
+                    targetParentId: group.dataset.roadmapStage,
+                    targetGroupId: groupId,
+                    dropMode: 'group',
+                    before: 'false'
+                }, 'Move into empty parallel group', 'is-group-slot');
+            });
+        };
+        const dispatchMove = (source, slot) => {
+            if (!source || !slot) return;
+            root.dispatchEvent(new CustomEvent('roadmap:move-node', {
+                bubbles: true,
+                detail: {
+                    nodeId: source.dataset.roadmapNode || source.dataset.roadmapParallelGroup || '',
+                    kind: source.dataset.roadmapKind || (source.hasAttribute('data-roadmap-parallel-group') ? 'parallelgroup' : ''),
+                    parentId: source.dataset.roadmapParent || source.dataset.roadmapStage || '',
+                    groupId: source.dataset.roadmapParallelGroup || '',
+                    targetNodeId: slot.dataset.targetNodeId || '',
+                    targetKind: slot.dataset.targetKind || '',
+                    targetParentId: slot.dataset.targetParentId || '',
+                    targetGroupId: slot.dataset.targetGroupId || '',
+                    dropMode: slot.dataset.dropMode || '',
+                    before: slot.dataset.before === 'true'
+                }
+            }));
+        };
+        const resolveDropTarget = (source, clientX, clientY) => {
+            const candidatesAtPoint = document.elementsFromPoint(clientX, clientY);
+            const direct = candidatesAtPoint
+                .map(candidate => candidate.closest?.('[data-roadmap-drop-slot]'))
+                .find(Boolean);
+            if (direct) return direct;
+
+            const target = candidatesAtPoint
+                .map(candidate => candidate.closest?.('[data-roadmap-node], [data-roadmap-parallel-group], [data-roadmap-stage-frame]'))
+                .find(candidate => candidate && candidate !== source && !source.contains(candidate));
+            if (!target) return null;
+            const targetNodeId = target.dataset.roadmapNode || target.dataset.roadmapParallelGroup || target.dataset.roadmapStageFrame || '';
+            const matches = dropSlots.filter(slot => slot.dataset.targetNodeId === targetNodeId);
+            if (matches.length <= 1) return matches[0] || null;
+
+            const bounds = target.getBoundingClientRect();
+            const vertical = matches.some(slot => slot.dataset.dropMode === 'group' || slot.dataset.targetKind === 'stage');
+            const before = vertical
+                ? clientY < bounds.top + (bounds.height / 2)
+                : clientX < bounds.left + (bounds.width / 2);
+            return matches.find(slot => (slot.dataset.before === 'true') === before) || matches[0];
+        };
+        const bindPointerDrag = (button, allowed) => {
+            if (!allowed || button.dataset.roadmapDragBound === 'true') return;
+            button.dataset.roadmapDragBound = 'true';
+            button.addEventListener('pointerdown', event => {
+                const interactive = event.target.closest('[data-roadmap-node-actions], [data-roadmap-edit-parallel-group], [data-roadmap-add-group-task], [data-roadmap-add-flow], button, a, input, select, textarea');
+                const dragHandle = button.hasAttribute('data-roadmap-node')
+                    ? event.target.closest('.ko-roadmap-node-drag')
+                    : event.target.closest('[data-roadmap-parallel-handle]');
+                if (event.button !== 0 || !dragHandle || (interactive && interactive !== button)) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const startX = event.clientX;
+                const startY = event.clientY;
+                let active = false;
+                let dropTarget = null;
+                draggedNode = button;
+                button.setPointerCapture?.(event.pointerId);
+                const move = pointerEvent => {
+                    if (!active && Math.hypot(pointerEvent.clientX - startX, pointerEvent.clientY - startY) < 6) return;
+                    if (!active) {
+                        active = true;
+                        suppressNodeClick = true;
+                        root.dataset.roadmapSuppressClick = 'true';
+                        button.classList.add('is-dragging-node');
+                        createDropSlots(button);
+                    }
+                    clearDropTarget();
+                    dropSlots.forEach(slot => slot.classList.remove('is-active'));
+                    dropTarget = resolveDropTarget(button, pointerEvent.clientX, pointerEvent.clientY);
+                    if (dropTarget) {
+                        dropTarget.classList.add('is-active');
+                    }
+
+                    const viewportBounds = viewport.getBoundingClientRect();
+                    const edge = 54;
+                    const speed = 12;
+                    let moved = false;
+                    if (pointerEvent.clientX < viewportBounds.left + edge) { translateX += speed; moved = true; }
+                    else if (pointerEvent.clientX > viewportBounds.right - edge) { translateX -= speed; moved = true; }
+                    if (pointerEvent.clientY < viewportBounds.top + edge) { translateY += speed; moved = true; }
+                    else if (pointerEvent.clientY > viewportBounds.bottom - edge) { translateY -= speed; moved = true; }
+                    if (moved) applyTransform();
+                };
+                const end = pointerEvent => {
+                    document.removeEventListener('pointermove', move, true);
+                    document.removeEventListener('pointerup', end, true);
+                    document.removeEventListener('pointercancel', end, true);
+                    button.releasePointerCapture?.(event.pointerId);
+                    button.classList.remove('is-dragging-node');
+                    clearDropTarget();
+                    if (active && dropTarget) dispatchMove(button, dropTarget);
+                    clearDropSlots();
+                    draggedNode = null;
+                    window.setTimeout(() => {
+                        suppressNodeClick = false;
+                        delete root.dataset.roadmapSuppressClick;
+                    }, 0);
+                };
+                document.addEventListener('pointermove', move, true);
+                document.addEventListener('pointerup', end, true);
+                document.addEventListener('pointercancel', end, true);
+            });
+        };
+        const bindInteractiveNodes = () => {
+            root.querySelectorAll('[data-roadmap-node]').forEach(button => {
+                button.setAttribute('draggable', 'false');
+                button.addEventListener('click', () => {
+                    if (!suppressNodeClick && root.dataset.roadmapSuppressClick !== 'true') openNode(button.dataset.roadmapNode, button);
+                });
+                button.addEventListener('keydown', event => {
+                    if (event.key !== 'Enter' && event.key !== ' ') return;
+                    event.preventDefault();
+                    openNode(button.dataset.roadmapNode, button);
+                });
+                bindPointerDrag(button, root.classList.contains('ko-roadmap--design') && ['stage', 'task'].includes(button.dataset.roadmapKind));
+            });
+            root.querySelectorAll('[data-roadmap-parallel-group]').forEach(group =>
+                bindPointerDrag(group, root.classList.contains('ko-roadmap--design')));
+            root.querySelectorAll('[data-roadmap-node-actions]').forEach(actions => {
+                actions.addEventListener('pointerdown', event => event.stopPropagation());
+                actions.addEventListener('dragstart', event => event.preventDefault());
+            });
+        };
+        bindInteractiveNodes();
         document.addEventListener('keydown', event => {
             if (event.key !== 'Escape') return;
             if (!drawer.hidden) { closeDrawer(); return; }
@@ -209,7 +468,32 @@
             centerCanvas();
             applyTransform();
         }, 0);
-        root.roadmapController = { openNode, fit, closeDrawer };
+        const state = () => ({ scale, translateX, translateY, selectedNodeId });
+        const refreshFrom = nextRoot => {
+            if (!nextRoot) return;
+            const saved = state();
+            const nextPayload = nextRoot.querySelector('[data-roadmap-payload]');
+            const nextNodes = nextPayload ? JSON.parse(nextPayload.textContent || '[]') : [];
+            nodes.clear();
+            nextNodes.forEach(node => nodes.set(node.id ?? node.Id, node));
+
+            const nextViewport = nextRoot.querySelector('[data-roadmap-viewport]');
+            if (nextViewport) {
+                viewport.replaceChildren(...[...nextViewport.childNodes].map(child => child.cloneNode(true)));
+                canvas = viewport.querySelector('[data-roadmap-canvas]');
+            }
+            const nextCounts = nextRoot.querySelector('.ko-roadmap-counts');
+            const counts = root.querySelector('.ko-roadmap-counts');
+            if (counts && nextCounts) counts.replaceChildren(...[...nextCounts.childNodes].map(child => child.cloneNode(true)));
+            bindInteractiveNodes();
+            scale = saved.scale;
+            translateX = saved.translateX;
+            translateY = saved.translateY;
+            applyTransform();
+            if (saved.selectedNodeId && nodes.has(saved.selectedNodeId)) openNode(saved.selectedNodeId);
+            else if (saved.selectedNodeId) closeDrawer();
+        };
+        root.roadmapController = { openNode, fit, reset, closeDrawer, nodes, state, refreshFrom };
     };
     const initializeSet = set => {
         if (set.dataset.roadmapSetInitialized === 'true') return;
@@ -217,7 +501,22 @@
         const payload = set.querySelector('[data-roadmap-relations]');
         set.roadmapRelations = payload ? JSON.parse(payload.textContent || '[]') : [];
         const panels = [...set.querySelectorAll(':scope > [data-roadmap-view-panel]')];
+        const sourceSwitcher = set.querySelector(':scope > .ko-roadmap-view-switcher');
         const switches = [...set.querySelectorAll(':scope > [data-roadmap-show-view], :scope > .ko-roadmap-view-switcher [data-roadmap-show-view]')];
+        if (sourceSwitcher) {
+            panels.forEach(panel => {
+                const host = panel.querySelector('[data-roadmap-context-tools]');
+                if (!host || host.querySelector('[data-roadmap-view-switcher-inline]')) return;
+                const inline = sourceSwitcher.cloneNode(true);
+                inline.dataset.roadmapViewSwitcherInline = '';
+                host.append(inline);
+                switches.push(...inline.querySelectorAll('[data-roadmap-show-view]'));
+            });
+            sourceSwitcher.hidden = true;
+        }
+        panels.filter(panel => !panel.hidden).forEach(panel => {
+            panel.dataset.roadmapViewRevealed = 'true';
+        });
         const show = (view, nodeId = null) => {
             panels.forEach(panel => panel.querySelector('[data-orchestration-roadmap]')?.roadmapController?.closeDrawer());
             panels.forEach(panel => { panel.hidden = panel.dataset.roadmapViewPanel !== view; });
@@ -228,14 +527,26 @@
             });
             const panel = panels.find(item => item.dataset.roadmapViewPanel === view);
             const controller = panel?.querySelector('[data-orchestration-roadmap]')?.roadmapController;
+            const firstReveal = panel?.dataset.roadmapViewRevealed !== 'true';
+            if (panel) panel.dataset.roadmapViewRevealed = 'true';
             window.setTimeout(() => {
+                // A large compensation backbone can legitimately span many stages. Showing
+                // it initially as a tiny full-map thumbnail makes the editor unusable; start
+                // at the configured authoring zoom and leave Fit as an explicit overview.
+                if (firstReveal) controller?.reset();
                 if (nodeId) controller?.openNode(nodeId);
-                else controller?.fit();
             }, 0);
         };
         switches.forEach(button => button.addEventListener('click', () => show(button.dataset.roadmapShowView)));
         set.addEventListener('roadmap:navigate-related', event => show(event.detail.view, event.detail.nodeId));
     };
-    document.querySelectorAll('[data-roadmap-set]').forEach(initializeSet);
-    document.querySelectorAll('[data-orchestration-roadmap]').forEach(initialize);
+    const initializeAll = scope => {
+        const target = scope || document;
+        if (target.matches?.('[data-roadmap-set]')) initializeSet(target);
+        target.querySelectorAll?.('[data-roadmap-set]').forEach(initializeSet);
+        if (target.matches?.('[data-orchestration-roadmap]')) initialize(target);
+        target.querySelectorAll?.('[data-orchestration-roadmap]').forEach(initialize);
+    };
+    window.KrackendRoadmaps = { initialize, initializeSet, initializeAll };
+    initializeAll(document);
 })();

@@ -151,6 +151,7 @@ public sealed class ApplicationServiceFacadeTests
 
         var create = new DesignApp.CreateStageDefinitionCommand("version-1", "inventory", "Inventory", "", 1, DslCondition("true"));
         var update = new DesignApp.UpdateStageDefinitionCommand("stage-1", "inventory", "Inventory", "", 1, DslCondition("true"));
+        var reorder = new DesignApp.ReorderStageDefinitionCommand("stage-1", 2);
         var setCondition = new DesignApp.SetStageExecutionConditionCommand("stage-1", DslCondition("$trigger.ok"));
         var delete = new DesignApp.DeleteStageDefinitionCommand("stage-1");
         var getAll = new DesignApp.GetStageDefinitionsQuery("version-1");
@@ -158,11 +159,12 @@ public sealed class ApplicationServiceFacadeTests
 
         Assert.Equal("stage-id", await service.Create(create));
         Assert.True(await service.Update(update));
+        Assert.True(await service.Reorder(reorder));
         Assert.True(await service.SetExecutionCondition(setCondition));
         Assert.True(await service.Delete(delete));
         Assert.Same(stages, await service.GetAll(getAll));
         Assert.Same(stage, await service.GetById(getById));
-        Assert.Equal([create, update, setCondition, delete, getAll, getById], mediator.Requests);
+        Assert.Equal([create, update, reorder, setCondition, delete, getAll, getById], mediator.Requests);
     }
 
     [Fact]
@@ -179,6 +181,7 @@ public sealed class ApplicationServiceFacadeTests
 
         var create = CreateTaskDefinitionCommand();
         var update = UpdateTaskDefinitionCommand();
+        var reorder = new DesignApp.ReorderTaskDefinitionCommand("task-1", 2, TaskExecutionMode.Sequential, string.Empty);
         var delete = new DesignApp.DeleteTaskDefinitionCommand("task-1");
         var enable = new DesignApp.EnableTaskDefinitionCommand("task-1");
         var disable = new DesignApp.DisableTaskDefinitionCommand("task-1");
@@ -189,6 +192,7 @@ public sealed class ApplicationServiceFacadeTests
 
         Assert.Equal("task-id", await service.Create(create));
         Assert.True(await service.Update(update));
+        Assert.True(await service.Reorder(reorder));
         Assert.True(await service.Delete(delete));
         Assert.True(await service.Enable(enable));
         Assert.True(await service.Disable(disable));
@@ -196,7 +200,7 @@ public sealed class ApplicationServiceFacadeTests
         Assert.True(await service.SetTransformation(setTransformation));
         Assert.Same(tasks, await service.GetAll(getAll));
         Assert.Same(task, await service.GetById(getById));
-        Assert.Equal([create, update, delete, enable, disable, setCondition, setTransformation, getAll, getById], mediator.Requests);
+        Assert.Equal([create, update, reorder, delete, enable, disable, setCondition, setTransformation, getAll, getById], mediator.Requests);
     }
 
     [Fact]

@@ -21,6 +21,9 @@ public sealed class DetailsModel : PageModel
     private readonly IOrchestrationVersionApplicationService _versionService;
     private readonly IOrchestrationVersionReviewApplicationService _reviewService;
     private readonly IOrchestrationVersionPackageService _packageService;
+    private readonly IStageApplicationService _stageService;
+    private readonly ITaskApplicationService _taskService;
+    private readonly ITriggerBindingApplicationService _triggerBindingService;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DetailsModel"/> class.
@@ -29,12 +32,18 @@ public sealed class DetailsModel : PageModel
         IOrchestrationApplicationService orchestrationService,
         IOrchestrationVersionApplicationService versionService,
         IOrchestrationVersionReviewApplicationService reviewService,
-        IOrchestrationVersionPackageService packageService)
+        IOrchestrationVersionPackageService packageService,
+        IStageApplicationService stageService,
+        ITaskApplicationService taskService,
+        ITriggerBindingApplicationService triggerBindingService)
     {
         _orchestrationService = orchestrationService ?? throw new ArgumentNullException(nameof(orchestrationService));
         _versionService = versionService ?? throw new ArgumentNullException(nameof(versionService));
         _reviewService = reviewService ?? throw new ArgumentNullException(nameof(reviewService));
         _packageService = packageService ?? throw new ArgumentNullException(nameof(packageService));
+        _stageService = stageService ?? throw new ArgumentNullException(nameof(stageService));
+        _taskService = taskService ?? throw new ArgumentNullException(nameof(taskService));
+        _triggerBindingService = triggerBindingService ?? throw new ArgumentNullException(nameof(triggerBindingService));
     }
 
     /// <summary>
@@ -97,7 +106,9 @@ public sealed class DetailsModel : PageModel
         return new JsonResult(new
         {
             items = result.Rows.Select(x => new { id = x.Id, version = string.IsNullOrWhiteSpace(x.Version) ? "Draft" : x.Version,
-                x.VersionLabel, x.Description, status = x.Status.ToString(), statusLabel = x.Status switch {
+                x.VersionLabel, x.Description, x.Notes, x.Checksum, x.MaxInstanceDurationSeconds, x.IdleDurationSeconds,
+                x.CreatedBy, x.UpdatedBy,
+                status = x.Status.ToString(), statusLabel = x.Status switch {
                     OrchestrationVersionStatus.PendingDeployment => "Pending deployment review",
                     OrchestrationVersionStatus.PendingDeprecation => "Pending deprecation review",
                     OrchestrationVersionStatus.PendingArchive => "Pending archive review",
@@ -105,6 +116,91 @@ public sealed class DetailsModel : PageModel
                 createdOnUtc = FormatTimestamp(x.CreatedOnUtc), actions = GetAllowedActions(x.Status).ToArray() }),
             totalCount = result.TotalRows, hasMore = result.PageNumber < result.TotalPages
         });
+    }
+
+    /// <summary>Returns authoritative properties and roadmap counts for one version.</summary>
+    public async Task<IActionResult> OnGetVersionPropertiesAsync(
+        string orchestrationId,
+        string versionId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(orchestrationId) || string.IsNullOrWhiteSpace(versionId))
+            return BadRequest();
+
+        var version = await _versionService.GetById(
+            new GetOrchestrationVersionByIdQuery(versionId), cancellationToken);
+        if (version is null || !string.Equals(
+                version.OrchestrationDefinitionId,
+                orchestrationId,
+                StringComparison.Ordinal))
+            return NotFound();
+
+        var stages = (await _stageService.GetAll(
+            new GetStageDefinitionsQuery(versionId), cancellationToken)).ToArray();
+        var triggerCount = (await _triggerBindingService.GetAll(
+            new GetTriggerBindingsQuery(versionId), cancellationToken)).Count();
+        var taskCount = 0;
+        foreach (var stage in stages)
+        {
+            taskCount += (await _taskService.GetAll(
+                new GetTaskDefinitionsQuery(stage.Id), cancellationToken)).Count();
+        }
+
+        return new JsonResult(new
+        {
+            version.Id,
+            version = string.IsNullOrWhiteSpace(version.Version) ? "Draft" : version.Version,
+            version.VersionLabel,
+            version.Description,
+            version.Notes,
+            version.Checksum,
+            version.MaxInstanceDurationSeconds,
+            version.IdleDurationSeconds,
+            version.CreatedBy,
+            version.UpdatedBy,
+            status = version.Status.ToString(),
+            statusLabel = version.Status switch
+            {
+                OrchestrationVersionStatus.PendingDeployment => "Pending deployment review",
+                OrchestrationVersionStatus.PendingDeprecation => "Pending deprecation review",
+                OrchestrationVersionStatus.PendingArchive => "Pending archive review",
+                _ => version.Status.ToString()
+            },
+            triggerCount,
+            stageCount = stages.Length,
+            taskCount
+        });
+    }
+
+    /// <summary>Updates draft-level properties from the version catalog drawer.</summary>
+    public async Task<IActionResult> OnPostSaveVersionPropertiesAsync(
+        [FromBody] SaveVersionPropertiesRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.OrchestrationId) ||
+            string.IsNullOrWhiteSpace(request.VersionId)) return BadRequest();
+        var current = await _versionService.GetById(
+            new GetOrchestrationVersionByIdQuery(request.VersionId), cancellationToken);
+        if (current is null || !string.Equals(current.OrchestrationDefinitionId, request.OrchestrationId, StringComparison.Ordinal))
+            return NotFound();
+        if (current.Status != OrchestrationVersionStatus.Draft)
+            return BadRequest("Only a draft version can change its properties.");
+        if (request.MaxInstanceDurationSeconds is < 0 || request.IdleDurationSeconds is <= 0)
+            return BadRequest("Maximum lifetime must be non-negative and idle duration must be positive.");
+
+        await _versionService.Update(new UpdateOrchestrationVersionCommand(
+            current.Id,
+            request.VersionLabel?.Trim() ?? string.Empty,
+            request.Description?.Trim() ?? string.Empty,
+            current.Checksum,
+            request.Notes?.Trim() ?? string.Empty,
+            "web-ui")
+        {
+            UpdateInstanceDurations = true,
+            MaxInstanceDurationSeconds = request.MaxInstanceDurationSeconds,
+            IdleDurationSeconds = request.IdleDurationSeconds
+        }, cancellationToken);
+        return new JsonResult(new { success = true });
     }
 
     /// <summary>
@@ -391,6 +487,17 @@ public sealed class DetailsModel : PageModel
         /// Gets or sets actor creating the version.
         /// </summary>
         public string CreatedBy { get; set; } = string.Empty;
+    }
+
+    public sealed class SaveVersionPropertiesRequest
+    {
+        public string OrchestrationId { get; set; } = string.Empty;
+        public string VersionId { get; set; } = string.Empty;
+        public string VersionLabel { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
+        public string Notes { get; set; } = string.Empty;
+        public int? MaxInstanceDurationSeconds { get; set; }
+        public int? IdleDurationSeconds { get; set; }
     }
 
 }

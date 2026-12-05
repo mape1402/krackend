@@ -23,7 +23,9 @@ public sealed record CompensationStageArtifact(
     IReadOnlyList<CompensationTaskArtifact> TaskDefinitions,
     IReadOnlyList<ParallelGroupArtifact> ParallelGroups,
     IReadOnlyList<BranchRuleArtifact> BranchRules,
-    string Description = "");
+    string Description = "",
+    Id? ForwardStageId = null,
+    Id? InsertBeforeForwardStageId = null);
 
 /// <summary>
 /// Represents a task that belongs to the compensation graph rather than a forward task.
@@ -44,7 +46,8 @@ public sealed record CompensationTaskArtifact(
     TimeoutPolicyArtifact TimeoutPolicy,
     OnErrorPolicy OnErrorPolicy,
     TaskDispatchType DispatchType,
-    bool IsEnabled);
+    bool IsEnabled,
+    Id? InsertBeforeForwardTaskId = null);
 
 /// <summary>
 /// Relates a forward element to a compensation task without affecting graph ordering.

@@ -242,7 +242,60 @@ public sealed class ControlPlaneLifecycleCommandHandlerTests
         Assert.True(task.HasTransformation);
         Assert.False(task.IsEnabled);
         await taskRepository.Received(1).Update(task, Arg.Any<CancellationToken>());
+
+        var reorderedGroupId = Id.New();
+        var reorderHandler = new ReorderTaskDefinitionCommandHandler(taskRepository);
+        Assert.True(await reorderHandler.Handle(
+            new ReorderTaskDefinitionCommand(
+                task.Id.ToString(),
+                2,
+                TaskExecutionMode.Parallel,
+                reorderedGroupId.ToString()),
+            CancellationToken.None));
+        Assert.Equal(2, task.Order);
+        Assert.Equal(TaskExecutionMode.Parallel, task.ExecutionMode);
+        Assert.Equal(reorderedGroupId, task.ParallelGroupId);
+
+        Assert.True(await reorderHandler.Handle(
+            new ReorderTaskDefinitionCommand(task.Id.ToString(), 0, TaskExecutionMode.Sequential, string.Empty),
+            CancellationToken.None));
+        Assert.Equal(0, task.Order);
+        Assert.Equal(TaskExecutionMode.Sequential, task.ExecutionMode);
+        Assert.Null(task.ParallelGroupId);
+        await taskRepository.Received(3).Update(task, Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public void ReorderTaskDefinitionHandlerRequiresRepository()
+        => Assert.Throws<ArgumentNullException>(() => new ReorderTaskDefinitionCommandHandler(null!));
+
+    [Fact]
+    public async Task ReorderStageDefinitionHandlerChangesOnlyOrder()
+    {
+        var stage = new StageDefinition
+        {
+            Id = Id.New(),
+            OrchestrationVersionId = Id.New(),
+            Key = "legacy-key",
+            Name = "Legacy stage",
+            Order = 4
+        };
+        var repository = Substitute.For<IStageRepository>();
+        repository.GetById(stage.Id, Arg.Any<CancellationToken>()).Returns(stage);
+        var handler = new ReorderStageDefinitionCommandHandler(repository);
+
+        Assert.True(await handler.Handle(
+            new ReorderStageDefinitionCommand(stage.Id.ToString(), 1),
+            CancellationToken.None));
+
+        Assert.Equal(1, stage.Order);
+        Assert.Equal("legacy-key", stage.Key);
+        await repository.Received(1).Update(stage, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void ReorderStageDefinitionHandlerRequiresRepository()
+        => Assert.Throws<ArgumentNullException>(() => new ReorderStageDefinitionCommandHandler(null!));
 
     [Fact]
     public async Task OrchestrationVersionEditGuardAllowsDraftAndRejectsNonDraft()

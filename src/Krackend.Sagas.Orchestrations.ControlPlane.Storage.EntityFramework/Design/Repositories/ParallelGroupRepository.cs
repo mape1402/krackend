@@ -66,7 +66,7 @@ public sealed class ParallelGroupRepository : IParallelGroupRepository
         return await _dbContext.ParallelGroupDefinitions
             .AsNoTracking()
             .Where(x => x.StageDefinitionId == stageDefinitionId)
-            .OrderBy(x => x.Id)
+            .OrderBy(x => x.Order).ThenBy(x => x.Id)
             .Select(x => x.ToDefinition())
             .ToListAsync(cancellationToken);
     }

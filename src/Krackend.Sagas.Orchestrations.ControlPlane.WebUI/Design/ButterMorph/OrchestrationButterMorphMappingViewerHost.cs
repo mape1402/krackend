@@ -6,6 +6,8 @@ using global::ButterMorph.Web.Razor;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TransformationConfigurations;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
+using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 
 /// <summary>
 /// Provides read-only ButterMorph mapping views for persisted orchestration transformations.
@@ -18,6 +20,7 @@ public sealed class OrchestrationButterMorphMappingViewerHost : IButterMorphMapp
     private readonly IOrchestrationButterMorphDesignerContextParser _contextParser;
     private readonly IOrchestrationButterMorphSchemaImporter _schemaImporter;
     private readonly IDslParser _dslParser;
+    private readonly ICompensationPlanRepository _compensationPlanRepository;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="OrchestrationButterMorphMappingViewerHost"/> class.
@@ -28,7 +31,8 @@ public sealed class OrchestrationButterMorphMappingViewerHost : IButterMorphMapp
         ITriggerBindingApplicationService triggerBindingApplicationService,
         IOrchestrationButterMorphDesignerContextParser contextParser,
         IOrchestrationButterMorphSchemaImporter schemaImporter,
-        IDslParser dslParser)
+        IDslParser dslParser,
+        ICompensationPlanRepository compensationPlanRepository = null)
     {
         _schemaContextService = schemaContextService ?? throw new ArgumentNullException(nameof(schemaContextService));
         _taskApplicationService = taskApplicationService ?? throw new ArgumentNullException(nameof(taskApplicationService));
@@ -36,6 +40,7 @@ public sealed class OrchestrationButterMorphMappingViewerHost : IButterMorphMapp
         _contextParser = contextParser ?? throw new ArgumentNullException(nameof(contextParser));
         _schemaImporter = schemaImporter ?? throw new ArgumentNullException(nameof(schemaImporter));
         _dslParser = dslParser ?? throw new ArgumentNullException(nameof(dslParser));
+        _compensationPlanRepository = compensationPlanRepository;
     }
 
     /// <inheritdoc />
@@ -43,6 +48,18 @@ public sealed class OrchestrationButterMorphMappingViewerHost : IButterMorphMapp
     {
         try
         {
+            if (_contextParser.TryParseCompensationPlanTaskTransformation(request.ContextKey, out var planContext))
+            {
+                var schemaContext = await _schemaContextService.GetForCompensationPlanTask(
+                    new GetCompensationPlanTaskSchemaContextQuery(
+                        planContext.OrchestrationVersionId, planContext.TaskDefinitionId));
+                var plan = await GetCompensationPlan(planContext.OrchestrationVersionId);
+                var task = plan.StageDefinitions.SelectMany(stage => stage.TaskDefinitions)
+                    .Single(candidate => candidate.Id == new Id(Ulid.Parse(planContext.TaskDefinitionId)));
+                return CreateResult(request.ContextKey, "Compensation task transformation", schemaContext,
+                    GetDsl(task.Transformation));
+            }
+
             if (_contextParser.TryParseTaskTransformation(request.ContextKey, out var taskContext))
             {
                 var schemaContext = await _schemaContextService.GetForTask(new GetTaskSchemaContextQuery(
@@ -76,6 +93,14 @@ public sealed class OrchestrationButterMorphMappingViewerHost : IButterMorphMapp
         {
             return CreateFailure(request?.ContextKey, exception.Message);
         }
+    }
+
+    private async Task<CompensationPlanDefinition> GetCompensationPlan(string versionId)
+    {
+        if (_compensationPlanRepository is null)
+            throw new InvalidOperationException("Compensation-plan storage is not configured.");
+        return await _compensationPlanRepository.GetByVersionId(new Id(Ulid.Parse(versionId)))
+            ?? throw new InvalidOperationException("The orchestration version does not define a compensation plan.");
     }
 
     private ButterMorphMappingViewerLoadResult CreateResult(

@@ -12,6 +12,7 @@ public sealed class OrchestrationSchemaContextApplicationService : IOrchestratio
     private readonly IStageRepository _stageRepository;
     private readonly ITriggerBindingRepository _triggerBindingRepository;
     private readonly IOrchestrationSchemaContextBuilder _contextBuilder;
+    private readonly ICompensationPlanRepository _compensationPlanRepository;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="OrchestrationSchemaContextApplicationService"/> class.
@@ -26,13 +27,15 @@ public sealed class OrchestrationSchemaContextApplicationService : IOrchestratio
         IOrchestrationSchemaContextBuilder contextBuilder,
         IOrchestrationSchemaBindingSnapshotResolver schemaBindingSnapshotResolver = null,
         IStageRepository stageRepository = null,
-        ITriggerBindingRepository triggerBindingRepository = null)
+        ITriggerBindingRepository triggerBindingRepository = null,
+        ICompensationPlanRepository compensationPlanRepository = null)
     {
         _versionRepository = versionRepository ?? throw new ArgumentNullException(nameof(versionRepository));
         _contextBuilder = contextBuilder ?? throw new ArgumentNullException(nameof(contextBuilder));
         _ = schemaBindingSnapshotResolver;
         _stageRepository = stageRepository;
         _triggerBindingRepository = triggerBindingRepository;
+        _compensationPlanRepository = compensationPlanRepository;
     }
 
     /// <inheritdoc />
@@ -87,6 +90,40 @@ public sealed class OrchestrationSchemaContextApplicationService : IOrchestratio
             version,
             PrimitiveParser.ParseId(query.TaskDefinitionId),
             cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<OrchestrationSchemaContext> GetForCompensationPlanTask(
+        GetCompensationPlanTaskSchemaContextQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (_compensationPlanRepository is null)
+            throw new InvalidOperationException("Compensation-plan storage is not configured.");
+        var versionId = PrimitiveParser.ParseId(query.OrchestrationVersionId);
+        var version = await _versionRepository.GetById(versionId, cancellationToken);
+        version = await LoadCompleteVersionGraph(version, cancellationToken);
+        var plan = await _compensationPlanRepository.GetByVersionId(versionId, cancellationToken)
+            ?? throw new InvalidOperationException("The orchestration version does not define a compensation plan.");
+        return await _contextBuilder.BuildForCompensationPlanTask(
+            version, plan, PrimitiveParser.ParseId(query.CompensationTaskDefinitionId), cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<OrchestrationSchemaContext> GetForCompensationPlanStage(
+        GetCompensationPlanStageSchemaContextQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (_compensationPlanRepository is null)
+            throw new InvalidOperationException("Compensation-plan storage is not configured.");
+        var versionId = PrimitiveParser.ParseId(query.OrchestrationVersionId);
+        var version = await _versionRepository.GetById(versionId, cancellationToken);
+        version = await LoadCompleteVersionGraph(version, cancellationToken);
+        var plan = await _compensationPlanRepository.GetByVersionId(versionId, cancellationToken)
+            ?? throw new InvalidOperationException("The orchestration version does not define a compensation plan.");
+        return await _contextBuilder.BuildForCompensationPlanStage(
+            version, plan, PrimitiveParser.ParseId(query.CompensationStageDefinitionId), cancellationToken);
     }
 
     /// <inheritdoc />

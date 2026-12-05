@@ -11,6 +11,9 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ConditionConfigurations;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TransformationConfigurations;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TriggerChannels;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ValidationConfigurations;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.ButterMorph;
 using Krackend.Sagas.Orchestrations.SchemaRegistry;
 using NSubstitute;
@@ -473,6 +476,159 @@ public sealed class OrchestrationButterMorphCompensationDesignerHostTests
     }
 
     [Fact]
+    public async Task ExplicitCompensationPlanHostsLoadSaveAndViewEveryButtermorphGate()
+    {
+        var parser = new OrchestrationButterMorphDesignerContextParser();
+        var versionId = Id.New();
+        var stageId = Id.New();
+        var taskId = Id.New();
+        var messaging = new MessagingTaskConfiguration
+        {
+            Topic = "commands.rollback",
+            Version = new SemanticVersion(1, 0, 0),
+            HasRequestValidation = true,
+            RequestValidation = CreateValidation("validate { assert true: \"request\" }") ,
+            HasResponseValidation = true,
+            ResponseValidation = CreateValidation("validate { assert true: \"response\" }")
+        };
+        var task = new CompensationTaskDefinition
+        {
+            Id = taskId,
+            CompensationStageDefinitionId = stageId,
+            Key = "rollback",
+            Name = "Rollback",
+            Kind = TaskKind.Messaging,
+            IsEnabled = true,
+            HasExecutionCondition = true,
+            ExecutionCondition = CreateCondition("validate { assert true: \"task\" }"),
+            HasTransformation = true,
+            Transformation = CreateTransformation("map existing compensation"),
+            Configuration = messaging
+        };
+        var stage = new CompensationStageDefinition
+        {
+            Id = stageId,
+            CompensationPlanId = Id.New(),
+            Key = "rollback-stage",
+            Name = "Rollback stage",
+            IsEnabled = true,
+            HasExecutionCondition = true,
+            ExecutionCondition = CreateCondition("validate { assert true: \"stage\" }"),
+            TaskDefinitions = [task]
+        };
+        var plan = new CompensationPlanDefinition
+        {
+            Id = stage.CompensationPlanId,
+            OrchestrationVersionId = versionId,
+            StageDefinitions = [stage]
+        };
+        var plans = Substitute.For<ICompensationPlanRepository>();
+        plans.GetByVersionId(versionId).Returns(plan);
+        plans.Upsert(plan).Returns(Task.CompletedTask);
+        var schemaContexts = Substitute.For<IOrchestrationSchemaContextApplicationService>();
+        schemaContexts.GetForCompensationPlanTask(Arg.Any<GetCompensationPlanTaskSchemaContextQuery>())
+            .Returns(CreateSchemaContextWithBindings());
+        schemaContexts.GetForCompensationPlanStage(Arg.Any<GetCompensationPlanStageSchemaContextQuery>())
+            .Returns(CreateSchemaContextWithBindings());
+
+        var transformationHost = new OrchestrationButterMorphDesignerHost(
+            schemaContexts,
+            Substitute.For<ITaskApplicationService>(),
+            Substitute.For<ITriggerBindingApplicationService>(),
+            parser,
+            CreateImporter(),
+            new OrchestrationButterMorphSourceMetadataFactory(),
+            plans);
+        var transformationKey = parser.FormatCompensationPlanTaskTransformation(
+            versionId.ToString(), taskId.ToString());
+        var transformationLoad = await transformationHost.Load(new ButterMorphDesignerLoadRequest
+        {
+            ContextKey = transformationKey
+        });
+        var transformationSave = await transformationHost.Save(new ButterMorphDesignerSaveRequest
+        {
+            ContextKey = transformationKey,
+            DslContent = "map updated compensation"
+        });
+
+        Assert.Equal("map existing compensation", transformationLoad.InitialDslContent);
+        Assert.True(transformationSave.Succeeded);
+        Assert.Equal("map updated compensation",
+            Assert.IsType<DslTransformationConfiguration>(task.Transformation.Configuration).Dsl);
+
+        var validationHost = new OrchestrationButterMorphValidationDesignerHost(
+            schemaContexts,
+            Substitute.For<IStageApplicationService>(),
+            Substitute.For<ITaskApplicationService>(),
+            Substitute.For<ITriggerBindingApplicationService>(),
+            parser,
+            CreateImporter(),
+            new OrchestrationButterMorphSourceMetadataFactory(),
+            plans);
+        var stageKey = parser.FormatCompensationPlanStageExecutionCondition(versionId.ToString(), stageId.ToString());
+        var taskKey = parser.FormatCompensationPlanTaskExecutionCondition(versionId.ToString(), taskId.ToString());
+        var requestKey = parser.FormatCompensationPlanTaskRequestValidation(versionId.ToString(), taskId.ToString());
+        var responseKey = parser.FormatCompensationPlanTaskResponseValidation(versionId.ToString(), taskId.ToString());
+
+        Assert.Contains("stage", (await validationHost.Load(new ButterMorphValidationDesignerLoadRequest
+        {
+            ContextKey = stageKey
+        })).InitialDslContent);
+        Assert.Contains("task", (await validationHost.Load(new ButterMorphValidationDesignerLoadRequest
+        {
+            ContextKey = taskKey
+        })).InitialDslContent);
+        Assert.Contains("request", (await validationHost.Load(new ButterMorphValidationDesignerLoadRequest
+        {
+            ContextKey = requestKey
+        })).InitialDslContent);
+        Assert.Contains("response", (await validationHost.Load(new ButterMorphValidationDesignerLoadRequest
+        {
+            ContextKey = responseKey
+        })).InitialDslContent);
+
+        Assert.True((await validationHost.Save(new ButterMorphValidationDesignerSaveRequest
+        {
+            ContextKey = stageKey,
+            DslContent = "stage updated"
+        })).Succeeded);
+        Assert.True((await validationHost.Save(new ButterMorphValidationDesignerSaveRequest
+        {
+            ContextKey = taskKey,
+            DslContent = "task updated"
+        })).Succeeded);
+        Assert.True((await validationHost.Save(new ButterMorphValidationDesignerSaveRequest
+        {
+            ContextKey = requestKey,
+            DslContent = "request updated"
+        })).Succeeded);
+        Assert.True((await validationHost.Save(new ButterMorphValidationDesignerSaveRequest
+        {
+            ContextKey = responseKey,
+            DslContent = "response updated"
+        })).Succeeded);
+
+        var dslParser = Substitute.For<IDslParser>();
+        dslParser.Parse(Arg.Any<DslDefinition>()).Returns(Substitute.For<IValidationDocument>());
+        var viewer = new OrchestrationButterMorphValidationViewerHost(
+            Substitute.For<IStageApplicationService>(),
+            Substitute.For<ITaskApplicationService>(),
+            Substitute.For<ITriggerBindingApplicationService>(),
+            parser,
+            dslParser,
+            plans);
+        Assert.Equal("request updated", (await viewer.Load(new ButterMorphValidationViewerLoadRequest
+        {
+            ContextKey = requestKey
+        })).DslContent);
+        Assert.Equal("response updated", (await viewer.Load(new ButterMorphValidationViewerLoadRequest
+        {
+            ContextKey = responseKey
+        })).DslContent);
+        await plans.Received(5).Upsert(plan);
+    }
+
+    [Fact]
     public async Task TransformationHostReportsDiagnosticsForMissingSnapshotsAndImportFailures()
     {
         var parser = new OrchestrationButterMorphDesignerContextParser();
@@ -720,6 +876,150 @@ public sealed class OrchestrationButterMorphCompensationDesignerHostTests
             Arg.Is<SetStageExecutionConditionCommand>(x => MatchesCondition(x, "stage-1", "stage.saved")));
         await taskApplicationService.Received(1).SetExecutionCondition(
             Arg.Is<SetTaskExecutionConditionCommand>(x => MatchesCondition(x, "task-1", "task.saved")));
+    }
+
+    [Fact]
+    public async Task ValidationHostLoadsAndSavesTaskPayloadValidations()
+    {
+        var parser = new OrchestrationButterMorphDesignerContextParser();
+        var schemas = Substitute.For<IOrchestrationSchemaContextApplicationService>();
+        var tasks = Substitute.For<ITaskApplicationService>();
+        var messaging = new MessagingTaskConfiguration
+        {
+            Topic = "commands.inventory.reserve",
+            Version = new SemanticVersion(1, 0, 0),
+            HasRequestValidation = true,
+            RequestValidation = new ValidationDefinition
+            {
+                Engine = EngineType.DSL,
+                ErrorCode = "InvalidRequest",
+                Configuration = new DslValidationConfiguration { Dsl = "request.original" }
+            },
+            HasResponseValidation = true,
+            ResponseValidation = new ValidationDefinition
+            {
+                Engine = EngineType.DSL,
+                ErrorCode = "InvalidResponse",
+                Configuration = new DslValidationConfiguration { Dsl = "response.original" }
+            }
+        };
+        tasks.GetById(Arg.Any<GetTaskDefinitionByIdQuery>()).Returns(new TaskDefinitionModel
+        {
+            Id = "task-1",
+            Key = "reserve",
+            Name = "Reserve inventory",
+            Configuration = messaging
+        });
+        tasks.Update(Arg.Any<UpdateTaskDefinitionCommand>()).Returns(true);
+        schemas.GetForTask(Arg.Any<GetTaskSchemaContextQuery>()).Returns(CreateSchemaContextWithBindings(includeTarget: false));
+        var host = new OrchestrationButterMorphValidationDesignerHost(
+            schemas,
+            Substitute.For<IStageApplicationService>(),
+            tasks,
+            Substitute.For<ITriggerBindingApplicationService>(),
+            parser,
+            CreateImporter(),
+            new OrchestrationButterMorphSourceMetadataFactory());
+
+        var requestLoad = await host.Load(new ButterMorphValidationDesignerLoadRequest
+        {
+            ContextKey = parser.FormatTaskRequestValidation("version-1", "task-1")
+        });
+        var responseLoad = await host.Load(new ButterMorphValidationDesignerLoadRequest
+        {
+            ContextKey = parser.FormatTaskResponseValidation("version-1", "task-1")
+        });
+        var requestSave = await host.Save(new ButterMorphValidationDesignerSaveRequest
+        {
+            ContextKey = parser.FormatTaskRequestValidation("version-1", "task-1"),
+            DslContent = "request.updated"
+        });
+        var responseSave = await host.Save(new ButterMorphValidationDesignerSaveRequest
+        {
+            ContextKey = parser.FormatTaskResponseValidation("version-1", "task-1"),
+            DslContent = " "
+        });
+
+        Assert.Equal("request.original", requestLoad.InitialDslContent);
+        Assert.Equal("response.original", responseLoad.InitialDslContent);
+        Assert.True(requestSave.Succeeded);
+        Assert.True(responseSave.Succeeded);
+        Assert.True(messaging.HasRequestValidation);
+        Assert.Equal("request.updated", ((DslValidationConfiguration)messaging.RequestValidation.Configuration).Dsl);
+        Assert.False(messaging.HasResponseValidation);
+        Assert.Null(messaging.ResponseValidation);
+        await tasks.Received(2).Update(Arg.Any<UpdateTaskDefinitionCommand>());
+    }
+
+    [Fact]
+    public async Task ValidationHostLoadsAndSavesTriggerInputValidation()
+    {
+        var parser = new OrchestrationButterMorphDesignerContextParser();
+        var triggers = Substitute.For<ITriggerBindingApplicationService>();
+        var channel = new EventTriggerChannel
+        {
+            Topic = "events.sales.created",
+            Version = new SemanticVersion(1, 0, 0),
+            SchemaBinding = CreateBinding("events.sales.created", "trigger-schema"),
+            HasValidation = true,
+            Validation = new ValidationDefinition
+            {
+                Engine = EngineType.DSL,
+                ErrorCode = "InvalidTrigger",
+                Configuration = new DslValidationConfiguration { Dsl = "trigger.original" }
+            }
+        };
+        triggers.GetById(Arg.Any<GetTriggerBindingByIdQuery>()).Returns(new TriggerBindingModel
+        {
+            Id = "trigger-1",
+            Key = "sales-created",
+            TriggerChannel = channel,
+            IsEnabled = true
+        });
+        triggers.Update(Arg.Any<UpdateTriggerBindingCommand>()).Returns(true);
+        var host = new OrchestrationButterMorphValidationDesignerHost(
+            Substitute.For<IOrchestrationSchemaContextApplicationService>(),
+            Substitute.For<IStageApplicationService>(),
+            Substitute.For<ITaskApplicationService>(),
+            triggers,
+            parser,
+            CreateImporter(),
+            new OrchestrationButterMorphSourceMetadataFactory());
+
+        var loaded = await host.Load(new ButterMorphValidationDesignerLoadRequest
+        {
+            ContextKey = parser.FormatTriggerInputValidation("version-1", "trigger-1")
+        });
+        var saved = await host.Save(new ButterMorphValidationDesignerSaveRequest
+        {
+            ContextKey = parser.FormatTriggerInputValidation("version-1", "trigger-1"),
+            DslContent = "trigger.updated"
+        });
+
+        Assert.Equal("trigger.original", loaded.InitialDslContent);
+        Assert.Contains("trigger", loaded.SourceSchemas.Keys);
+        Assert.True(saved.Succeeded);
+        Assert.True(channel.HasValidation);
+        Assert.Equal("trigger.updated", ((DslValidationConfiguration)channel.Validation.Configuration).Dsl);
+        await triggers.Received(1).Update(Arg.Is<UpdateTriggerBindingCommand>(command => command.Id == "trigger-1"));
+    }
+
+    [Fact]
+    public void ValidationContextParserRoundTripsPayloadGateContexts()
+    {
+        var parser = new OrchestrationButterMorphDesignerContextParser();
+
+        Assert.True(parser.TryParseTaskRequestValidation(
+            parser.FormatTaskRequestValidation("version-1", "task-1"), out var request));
+        Assert.True(parser.TryParseTaskResponseValidation(
+            parser.FormatTaskResponseValidation("version-1", "task-2"), out var response));
+        Assert.True(parser.TryParseTriggerInputValidation(
+            parser.FormatTriggerInputValidation("version-1", "trigger-1"), out var trigger));
+
+        Assert.Equal("task-1", request.TaskDefinitionId);
+        Assert.Equal("task-2", response.TaskDefinitionId);
+        Assert.Equal("trigger-1", trigger.TriggerBindingId);
+        Assert.Equal("version-1", trigger.OrchestrationVersionId);
     }
 
     [Fact]
@@ -1419,6 +1719,13 @@ public sealed class OrchestrationButterMorphCompensationDesignerHostTests
                 """,
                 ContentHash = contentHash
             }
+        };
+
+    private static ValidationDefinition CreateValidation(string dsl)
+        => new()
+        {
+            Engine = EngineType.DSL,
+            Configuration = new DslValidationConfiguration { Dsl = dsl }
         };
 
     private static TransformationDefinition CreateTransformation(string dsl)

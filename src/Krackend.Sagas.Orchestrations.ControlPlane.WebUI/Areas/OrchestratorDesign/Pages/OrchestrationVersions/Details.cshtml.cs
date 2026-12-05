@@ -16,6 +16,7 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Infrastructure;
 using Krackend.Sagas.Orchestrations.SchemaRegistry;
+using Krackend.Sagas.Orchestrations.WebUI.Roadmaps;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.OrchestrationVersions;
 
@@ -55,9 +56,14 @@ public sealed class DetailsModel : PageModel
     private readonly IStageApplicationService _stageService;
     private readonly ITaskApplicationService _taskService;
     private readonly ITriggerBindingApplicationService _triggerBindingService;
+    private readonly IBranchRuleApplicationService _branchRuleService;
+    private readonly IParallelGroupApplicationService _parallelGroupService;
     private readonly ISchemaContractCatalog _schemaContractCatalog;
     private readonly string _defaultSchemaRegistryProviderKey;
     private readonly ICompensationPlanRepository _compensationPlanRepository;
+    private readonly ReviewRoadmapBuilder _roadmapBuilder;
+    private readonly IOrchestrationArtifactPayloadFactory _artifactPayloads;
+    private readonly ArtifactRoadmapSetBuilder _roadmapSets;
 
     public DetailsModel(
         IOrchestrationApplicationService orchestrationService,
@@ -68,7 +74,12 @@ public sealed class DetailsModel : PageModel
         ITriggerBindingApplicationService triggerBindingService,
         ISchemaContractCatalog schemaContractCatalog,
         IOptions<OrchestratorDesignWebUIOptions> uiOptions,
-        ICompensationPlanRepository compensationPlanRepository = null)
+        ICompensationPlanRepository compensationPlanRepository = null,
+        ReviewRoadmapBuilder roadmapBuilder = null,
+        IOrchestrationArtifactPayloadFactory artifactPayloads = null,
+        ArtifactRoadmapSetBuilder roadmapSets = null,
+        IBranchRuleApplicationService branchRuleService = null,
+        IParallelGroupApplicationService parallelGroupService = null)
     {
         _orchestrationService = orchestrationService ?? throw new ArgumentNullException(nameof(orchestrationService));
         _versionService = versionService ?? throw new ArgumentNullException(nameof(versionService));
@@ -76,9 +87,14 @@ public sealed class DetailsModel : PageModel
         _stageService = stageService ?? throw new ArgumentNullException(nameof(stageService));
         _taskService = taskService ?? throw new ArgumentNullException(nameof(taskService));
         _triggerBindingService = triggerBindingService ?? throw new ArgumentNullException(nameof(triggerBindingService));
+        _branchRuleService = branchRuleService;
+        _parallelGroupService = parallelGroupService;
         _schemaContractCatalog = schemaContractCatalog ?? throw new ArgumentNullException(nameof(schemaContractCatalog));
         _defaultSchemaRegistryProviderKey = NormalizeProviderKey(uiOptions?.Value?.DefaultSchemaRegistryProviderKey);
         _compensationPlanRepository = compensationPlanRepository;
+        _roadmapBuilder = roadmapBuilder ?? new ReviewRoadmapBuilder();
+        _artifactPayloads = artifactPayloads;
+        _roadmapSets = roadmapSets ?? new ArtifactRoadmapSetBuilder();
     }
 
     [BindProperty(SupportsGet = true)]
@@ -131,6 +147,8 @@ public sealed class DetailsModel : PageModel
     public IReadOnlyCollection<TaskDefinitionModel> ForwardTasks { get; private set; } = Array.Empty<TaskDefinitionModel>();
 
     public CompensationPlanDefinition CompensationPlan { get; private set; }
+
+    public OrchestrationRoadmapSet Roadmaps { get; private set; }
 
     [BindProperty]
     public CreateStageInput NewStage { get; set; } = new();
@@ -301,8 +319,205 @@ public sealed class DetailsModel : PageModel
             key = stage.Key,
             name = stage.Name,
             description = stage.Description ?? string.Empty,
+            isEnabled = stage.IsEnabled,
             hasExecutionCondition = stage.HasExecutionCondition,
+            conditionExpression = ConditionExpression(stage.ExecutionCondition),
         });
+    }
+
+    /// <summary>Creates or updates a forward stage from the unified visual editor.</summary>
+    public async Task<IActionResult> OnPostSaveStageAsync(
+        [FromBody] SaveStageRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.VersionId) ||
+            string.IsNullOrWhiteSpace(request.Key) || string.IsNullOrWhiteSpace(request.Name))
+            return BadRequest("Capture the stage key and name.");
+
+        var condition = request.HasExecutionCondition
+            ? BuildExecutionCondition(request.ConditionExpression)
+            : null;
+        string id;
+        if (string.IsNullOrWhiteSpace(request.StageId))
+        {
+            var stages = (await _stageService.GetAll(
+                new GetStageDefinitionsQuery(request.VersionId), cancellationToken)).ToArray();
+            id = await _stageService.Create(new CreateStageDefinitionCommand(
+                request.VersionId,
+                request.Key.Trim(),
+                request.Name.Trim(),
+                request.Description?.Trim() ?? string.Empty,
+                stages.Length,
+                condition), cancellationToken);
+        }
+        else
+        {
+            var current = await _stageService.GetById(
+                new GetStageDefinitionByIdQuery(request.StageId), cancellationToken);
+            if (current is null) return NotFound();
+            id = current.Id;
+            await _stageService.Update(new UpdateStageDefinitionCommand(
+                current.Id,
+                request.Key.Trim(),
+                request.Name.Trim(),
+                request.Description?.Trim() ?? string.Empty,
+                current.Order,
+                condition,
+                request.HasExecutionCondition), cancellationToken);
+        }
+
+        if (request.IsEnabled) await _stageService.Enable(new EnableStageDefinitionCommand(id), cancellationToken);
+        else await _stageService.Disable(new DisableStageDefinitionCommand(id), cancellationToken);
+        return new JsonResult(new { success = true, id });
+    }
+
+    /// <summary>Returns conditional routes owned by one forward stage.</summary>
+    public async Task<IActionResult> OnGetStageRoutesAsync(
+        string stageId,
+        string versionId,
+        CancellationToken cancellationToken = default)
+    {
+        if (_branchRuleService is null || string.IsNullOrWhiteSpace(stageId)) return new JsonResult(Array.Empty<object>());
+        var stage = await _stageService.GetById(new GetStageDefinitionByIdQuery(stageId), cancellationToken);
+        if (stage is null) return NotFound();
+        var stages = (await _stageService.GetAll(new GetStageDefinitionsQuery(versionId), cancellationToken))
+            .OrderBy(candidate => candidate.Order).ToArray();
+        var tasks = (await _taskService.GetAll(new GetTaskDefinitionsQuery(stageId), cancellationToken))
+            .OrderBy(task => task.Order).ToArray();
+        var routes = (await _branchRuleService.GetAll(new GetBranchRuleDefinitionsQuery(stageId), cancellationToken)).ToArray();
+        return new JsonResult(new
+        {
+            routes = routes.Select(route => new
+            {
+                id = route.Id,
+                source = $"{route.FromType}:{route.FromId}",
+                targetStageId = route.NavigateToId,
+                conditionExpression = ConditionExpression(route.Condition)
+            }),
+            sourceOptions = new[] { new { value = $"Stage:{stage.Id}", label = $"Stage / {stage.Name}" } }
+                .Concat(tasks.Select(task => new { value = $"Task:{task.Id}", label = $"Task / {task.Name}" })),
+            targetOptions = stages.Where(candidate => candidate.Order > stage.Order)
+                .Select(candidate => new { id = candidate.Id, label = candidate.Name })
+        });
+    }
+
+    /// <summary>Creates or updates a route in the forward roadmap.</summary>
+    public async Task<IActionResult> OnPostSaveStageRouteAsync(
+        [FromBody] SaveStageRouteRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (_branchRuleService is null) return BadRequest("Branch editing is not configured.");
+        if (request is null || string.IsNullOrWhiteSpace(request.Source) || string.IsNullOrWhiteSpace(request.TargetStageId))
+            return BadRequest("Select a route source and target.");
+        var parts = request.Source.Split(':', 2, StringSplitOptions.TrimEntries);
+        if (parts.Length != 2 || !Enum.TryParse<ElementType>(parts[0], true, out var sourceType))
+            return BadRequest("Select a valid route source.");
+        var condition = BuildExecutionCondition(request.ConditionExpression);
+        string id;
+        if (string.IsNullOrWhiteSpace(request.RouteId))
+        {
+            id = await _branchRuleService.Create(new CreateBranchRuleDefinitionCommand(
+                sourceType, parts[1], condition, ElementType.Stage, request.TargetStageId), cancellationToken);
+        }
+        else
+        {
+            id = request.RouteId;
+            await _branchRuleService.Update(new UpdateBranchRuleDefinitionCommand(
+                request.RouteId, sourceType, parts[1], condition, ElementType.Stage, request.TargetStageId), cancellationToken);
+        }
+        return new JsonResult(new { success = true, id });
+    }
+
+    /// <summary>Deletes a route from the forward roadmap.</summary>
+    public async Task<IActionResult> OnPostDeleteStageRouteAsync(
+        [FromBody] DeleteStageRouteRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (_branchRuleService is null || request is null || string.IsNullOrWhiteSpace(request.RouteId)) return BadRequest();
+        var deleted = await _branchRuleService.Delete(
+            new DeleteBranchRuleDefinitionCommand(request.RouteId), cancellationToken);
+        return new JsonResult(new { success = deleted });
+    }
+
+    /// <summary>Removes one visual gate without rewriting unrelated roadmap state.</summary>
+    public async Task<IActionResult> OnPostDeleteGateAsync(
+        [FromBody] DeleteGateRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.GateType) || string.IsNullOrWhiteSpace(request.OwnerId))
+            return BadRequest("Select a gate to delete.");
+
+        var ownerId = RoadmapElementId(request.OwnerId);
+        if (string.Equals(request.View, "compensation", StringComparison.OrdinalIgnoreCase))
+        {
+            var plan = await GetEditableCompensationPlanAsync(
+                request.OrchestrationId, request.VersionId, cancellationToken);
+            var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == ParseId(
+                string.IsNullOrWhiteSpace(request.StageId) ? ownerId : request.StageId));
+            if (request.OwnerId.StartsWith("stage-", StringComparison.OrdinalIgnoreCase))
+            {
+                stage ??= plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == ParseId(ownerId));
+                if (stage is null) return NotFound();
+                stage.ExecutionCondition = null;
+                stage.HasExecutionCondition = false;
+            }
+            else
+            {
+                stage ??= plan.StageDefinitions.SingleOrDefault(candidate =>
+                    candidate.TaskDefinitions.Any(task => task.Id == ParseId(ownerId)));
+                var task = stage?.TaskDefinitions.SingleOrDefault(candidate => candidate.Id == ParseId(ownerId));
+                if (task is null) return NotFound();
+                RemoveTaskGate(task, request);
+            }
+
+            await _compensationPlanRepository.Upsert(plan, cancellationToken);
+            return new JsonResult(new { success = true });
+        }
+
+        if (string.Equals(request.GateType, "condition", StringComparison.OrdinalIgnoreCase))
+        {
+            var updated = request.OwnerId.StartsWith("stage-", StringComparison.OrdinalIgnoreCase)
+                ? await _stageService.SetExecutionCondition(new SetStageExecutionConditionCommand(ownerId, null), cancellationToken)
+                : await _taskService.SetExecutionCondition(new SetTaskExecutionConditionCommand(ownerId, null), cancellationToken);
+            return new JsonResult(new { success = updated });
+        }
+
+        if (string.Equals(request.GateType, "transformation", StringComparison.OrdinalIgnoreCase))
+        {
+            var updated = await _taskService.SetTransformation(new SetTaskTransformationCommand(ownerId, null), cancellationToken);
+            return new JsonResult(new { success = updated });
+        }
+
+        if (request.OwnerId.StartsWith("trigger-", StringComparison.OrdinalIgnoreCase))
+        {
+            var trigger = await _triggerBindingService.GetById(new GetTriggerBindingByIdQuery(ownerId), cancellationToken);
+            if (trigger is null || trigger.TriggerChannel is not EventTriggerChannel channel) return NotFound();
+            if (request.GateId.Contains("schema", StringComparison.OrdinalIgnoreCase))
+            {
+                channel.HasSchemaValidation = false;
+                if (channel.SchemaBinding is not null) channel.SchemaBinding.IsValidationEnabled = false;
+            }
+            else
+            {
+                channel.HasValidation = false;
+                channel.Validation = null;
+            }
+            var updated = await _triggerBindingService.Update(new UpdateTriggerBindingCommand(
+                trigger.Id, trigger.Key, trigger.TriggerType, channel, trigger.IsEnabled,
+                trigger.Description ?? string.Empty, trigger.CompensationDefinition), cancellationToken);
+            return new JsonResult(new { success = updated });
+        }
+
+        var current = await _taskService.GetById(new GetTaskDefinitionByIdQuery(ownerId), cancellationToken);
+        if (current is null) return NotFound();
+        RemoveValidationGate(current.Configuration, request);
+        var taskUpdated = await _taskService.Update(new UpdateTaskDefinitionCommand(
+            current.Id, current.Key, current.Name, current.Order, current.Notes ?? string.Empty,
+            current.Kind, current.ExecutionMode, current.ParallelGroupId, current.ExecutionCondition,
+            current.Transformation, current.Configuration, current.RetryPolicy, current.TimeoutPolicy,
+            current.OnErrorPolicy, current.CompensationDefinition, current.DispatchType, current.IsEnabled,
+            current.HasExecutionCondition, current.HasTransformation), cancellationToken);
+        return new JsonResult(new { success = taskUpdated });
     }
 
     /// <summary>
@@ -469,6 +684,56 @@ public sealed class DetailsModel : PageModel
         return new JsonResult(BuildTriggerEditPayload(trigger));
     }
 
+    /// <summary>Creates or updates a forward trigger from the unified visual editor.</summary>
+    public async Task<IActionResult> OnPostSaveTriggerAsync(
+        string orchestrationId,
+        string versionId,
+        [FromBody] UpsertTriggerInput request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null) return BadRequest();
+        TriggerInput = request;
+        ModelState.Clear();
+        ValidateInputModel(TriggerInput, nameof(TriggerInput));
+        ValidateTriggerInput();
+        if (!ModelState.IsValid)
+        {
+            var message = ModelState.Values.SelectMany(state => state.Errors)
+                .Select(error => error.ErrorMessage)
+                .FirstOrDefault(error => !string.IsNullOrWhiteSpace(error))
+                ?? "Review the trigger configuration.";
+            return BadRequest(message);
+        }
+
+        TriggerBindingModel existing = null;
+        if (!string.IsNullOrWhiteSpace(request.TriggerId))
+        {
+            existing = await _triggerBindingService.GetById(
+                new GetTriggerBindingByIdQuery(request.TriggerId), cancellationToken);
+            if (existing is null) return NotFound();
+        }
+        var key = request.Key.Trim();
+        var triggerType = ResolveTriggerType(ParseEnum(request.TriggerType, TriggerType.Event));
+        var channel = BuildTriggerChannel(triggerType, request, orchestrationId, _defaultSchemaRegistryProviderKey);
+        var compensation = BuildTriggerCompensationDefinition(
+            request, orchestrationId, _defaultSchemaRegistryProviderKey, existing?.CompensationDefinition);
+        string id;
+        if (existing is null)
+        {
+            id = await _triggerBindingService.Create(new CreateTriggerBindingCommand(
+                versionId, key, triggerType, channel, request.IsEnabled,
+                request.Description ?? string.Empty, compensation), cancellationToken);
+        }
+        else
+        {
+            id = existing.Id;
+            await _triggerBindingService.Update(new UpdateTriggerBindingCommand(
+                existing.Id, key, triggerType, channel, request.IsEnabled,
+                request.Description ?? string.Empty, compensation), cancellationToken);
+        }
+        return new JsonResult(new { success = true, id });
+    }
+
     /// <summary>
     /// Reorders stages using drag and drop sequence.
     /// </summary>
@@ -485,18 +750,19 @@ public sealed class DetailsModel : PageModel
         var ordered = request.StageIds.Where(stages.ContainsKey).ToArray();
         for (var index = 0; index < ordered.Length; index++)
         {
-            var stage = stages[ordered[index]];
-
-            await _stageService.Update(
-                new UpdateStageDefinitionCommand(
-                    stage.Id,
-                    stage.Key,
-                    stage.Name,
-                    stage.Description,
-                    index,
-                    stage.ExecutionCondition,
-                    stage.HasExecutionCondition),
+            await _stageService.Reorder(
+                new ReorderStageDefinitionCommand(ordered[index], index),
                 cancellationToken);
+        }
+
+        if (_compensationPlanRepository is not null)
+        {
+            var compensation = await _compensationPlanRepository.GetByVersionId(ParseId(request.VersionId), cancellationToken);
+            if (compensation is not null)
+            {
+                await SynchronizeInverseBackboneAsync(compensation, request.VersionId, cancellationToken);
+                await _compensationPlanRepository.Upsert(compensation, cancellationToken);
+            }
         }
 
         return new JsonResult(new { success = true });
@@ -530,6 +796,160 @@ public sealed class DetailsModel : PageModel
         });
         await _compensationPlanRepository.Upsert(plan, cancellationToken);
         return CompensationRedirect(orchestrationId, versionId);
+    }
+
+    /// <summary>
+    /// Activates one projected inverse-backbone anchor. Projection itself is read-only and is
+    /// never persisted; only this explicit action creates compensation configuration.
+    /// </summary>
+    public async Task<IActionResult> OnPostActivateCompensationAnchorAsync(
+        [FromBody] ActivateCompensationAnchorRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.OrchestrationId) ||
+            string.IsNullOrWhiteSpace(request.VersionId) || string.IsNullOrWhiteSpace(request.ForwardNodeId))
+        {
+            return BadRequest(new { message = "Select a forward trigger, stage, or task." });
+        }
+
+        var plan = await GetEditableCompensationPlanAsync(
+            request.OrchestrationId, request.VersionId, cancellationToken);
+        var forwardNodeId = request.ForwardNodeId.Trim();
+
+        if (forwardNodeId.StartsWith("stage-", StringComparison.OrdinalIgnoreCase))
+        {
+            var forwardStageId = ParseId(forwardNodeId["stage-".Length..]);
+            var forwardStage = (await _stageService.GetAll(
+                    new GetStageDefinitionsQuery(request.VersionId), cancellationToken))
+                .SingleOrDefault(stage => ParseId(stage.Id) == forwardStageId);
+            if (forwardStage is null) return NotFound(new { message = "The forward stage was not found." });
+            var stage = EnsureMappedCompensationStage(plan, forwardStage);
+            await SynchronizeInverseBackboneAsync(plan, request.VersionId, cancellationToken);
+            await _compensationPlanRepository.Upsert(plan, cancellationToken);
+            return new JsonResult(new
+            {
+                success = true,
+                elementType = "stage",
+                elementId = stage.Id.ToString(),
+                nodeId = $"stage-{stage.Id}",
+                view = "compensation"
+            });
+        }
+
+        ForwardElementType sourceType;
+        string sourceIdText;
+        CompensationStageDefinition owner;
+        Id? forwardParallelGroupId = null;
+        string forwardParallelGroupName = string.Empty;
+        string sourceKey;
+        string sourceName;
+        if (forwardNodeId.StartsWith("task-", StringComparison.OrdinalIgnoreCase))
+        {
+            sourceType = ForwardElementType.Task;
+            sourceIdText = forwardNodeId["task-".Length..];
+            var stages = (await _stageService.GetAll(
+                    new GetStageDefinitionsQuery(request.VersionId), cancellationToken))
+                .OrderBy(stage => stage.Order)
+                .ToArray();
+            StageDefinitionModel forwardStage = null;
+            TaskDefinitionModel forwardTask = null;
+            foreach (var candidate in stages)
+            {
+                forwardTask = (await _taskService.GetAll(
+                        new GetTaskDefinitionsQuery(candidate.Id), cancellationToken))
+                    .SingleOrDefault(task => string.Equals(task.Id, sourceIdText, StringComparison.Ordinal));
+                if (forwardTask is null) continue;
+                forwardStage = candidate;
+                break;
+            }
+            if (forwardTask is null || forwardStage is null)
+                return NotFound(new { message = "The forward task was not found." });
+            owner = EnsureMappedCompensationStage(plan, forwardStage);
+            forwardParallelGroupId = ParseOptionalId(forwardTask.ParallelGroupId);
+            if (forwardParallelGroupId.HasValue && _parallelGroupService is not null)
+            {
+                var groups = await _parallelGroupService.GetAll(
+                    new GetParallelGroupDefinitionsQuery(forwardStage.Id), cancellationToken);
+                forwardParallelGroupName = groups.SingleOrDefault(group =>
+                    ParseId(group.Id) == forwardParallelGroupId.Value)?.Name ?? string.Empty;
+            }
+            sourceKey = forwardTask.Key;
+            sourceName = forwardTask.Name;
+        }
+        else if (forwardNodeId.StartsWith("trigger-", StringComparison.OrdinalIgnoreCase))
+        {
+            sourceType = ForwardElementType.Trigger;
+            sourceIdText = forwardNodeId["trigger-".Length..];
+            var trigger = await _triggerBindingService.GetById(
+                new GetTriggerBindingByIdQuery(sourceIdText), cancellationToken);
+            if (trigger is null || !string.Equals(trigger.OrchestrationVersionId, request.VersionId, StringComparison.Ordinal))
+                return NotFound(new { message = "The forward trigger was not found." });
+            owner = EnsureTriggerCompensationStage(plan);
+            sourceKey = trigger.Key;
+            sourceName = trigger.Key;
+        }
+        else
+        {
+            return BadRequest(new { message = "Only trigger, stage, and task anchors can be activated." });
+        }
+
+        var sourceId = ParseId(sourceIdText);
+        var existingRelation = plan.Relations.FirstOrDefault(relation =>
+            relation.ForwardElementType == sourceType && relation.ForwardElementId == sourceId);
+        var task = existingRelation is null
+            ? null
+            : plan.StageDefinitions.SelectMany(stage => stage.TaskDefinitions)
+                .SingleOrDefault(candidate => candidate.Id == existingRelation.CompensationTaskId);
+        CompensationParallelGroupDefinition mappedGroup = null;
+        if (forwardParallelGroupId.HasValue)
+        {
+            mappedGroup = owner.ParallelGroups.SingleOrDefault(group =>
+                group.ForwardParallelGroupId == forwardParallelGroupId.Value);
+            if (mappedGroup is null)
+            {
+                mappedGroup = new CompensationParallelGroupDefinition
+                {
+                    Id = Id.New(),
+                    CompensationStageDefinitionId = owner.Id,
+                    Order = owner.ParallelGroups.Count,
+                    ForwardParallelGroupId = forwardParallelGroupId,
+                    Name = string.IsNullOrWhiteSpace(forwardParallelGroupName)
+                        ? "Parallel compensation"
+                        : forwardParallelGroupName,
+                    JoinPolicy = ParallelJoinPolicy.WaitAll
+                };
+                owner.ParallelGroups.Add(mappedGroup);
+            }
+        }
+        if (task is null)
+        {
+            task = CreateAnchoredCompensationTask(owner, sourceKey, sourceName, mappedGroup?.Id);
+            plan.Relations.Add(new CompensationRelation
+            {
+                Id = Id.New(),
+                CompensationPlanId = plan.Id,
+                CompensationTaskId = task.Id,
+                ForwardElementType = sourceType,
+                ForwardElementId = sourceId,
+                ActivationPolicy = CompensationActivationPolicy.AnyCompleted
+            });
+        }
+        else if (mappedGroup is not null)
+        {
+            task.ParallelGroupId = mappedGroup.Id;
+            task.ExecutionMode = TaskExecutionMode.Parallel;
+        }
+
+        await SynchronizeInverseBackboneAsync(plan, request.VersionId, cancellationToken);
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return new JsonResult(new
+        {
+            success = true,
+            elementType = "task",
+            elementId = task.Id.ToString(),
+            nodeId = $"task-{task.Id}",
+            view = "compensation"
+        });
     }
 
     public async Task<IActionResult> OnPostUpdateCompensationStageAsync(
@@ -587,7 +1007,7 @@ public sealed class DetailsModel : PageModel
         }
         plan.StageDefinitions.Remove(stage);
         NormalizeCompensationStageOrder(plan);
-        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        await PersistOrDeleteCompensationPlanAsync(plan, cancellationToken);
         return CompensationRedirect(orchestrationId, versionId);
     }
 
@@ -895,6 +1315,639 @@ public sealed class DetailsModel : PageModel
         return CompensationRedirect(orchestrationId, versionId);
     }
 
+    /// <summary>Reorders compensation stages from the shared visual designer.</summary>
+    public async Task<IActionResult> OnPostReorderCompensationStagesAsync(
+        [FromBody] ReorderCompensationStagesRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null || request.StageIds.Count == 0 && request.Items.Count == 0) return BadRequest();
+        var plan = await GetEditableCompensationPlanAsync(
+            request.OrchestrationId,
+            request.VersionId,
+            cancellationToken);
+        var stages = plan.StageDefinitions.ToDictionary(stage => stage.Id.ToString(), StringComparer.Ordinal);
+        var requestedIds = request.Items.Count > 0
+            ? request.Items.Select(item => item.StageId).ToList()
+            : request.StageIds;
+        var ordered = requestedIds
+            .Where(stages.ContainsKey)
+            .Distinct(StringComparer.Ordinal)
+            .Select(id => stages[id])
+            .Concat(plan.StageDefinitions.Where(stage => !requestedIds.Contains(stage.Id.ToString(), StringComparer.Ordinal)))
+            .ToList();
+        if (!await PreservesInverseStageOrderAsync(ordered, request.VersionId, cancellationToken))
+            return BadRequest(new { message = "Forward-linked compensation stages must remain in reverse forward order." });
+        plan.StageDefinitions = ordered;
+        foreach (var item in request.Items)
+        {
+            if (!stages.TryGetValue(item.StageId, out var stage) || stage.ForwardStageId.HasValue) continue;
+            stage.InsertBeforeForwardStageId = ParseOptionalId(item.InsertBeforeForwardStageId);
+        }
+        NormalizeCompensationStageOrder(plan);
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return new JsonResult(new { success = true });
+    }
+
+    /// <summary>Moves a compensation task within or between stages.</summary>
+    public async Task<IActionResult> OnPostMoveCompensationTaskAsync(
+        [FromBody] MoveCompensationTaskRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.TaskId) ||
+            string.IsNullOrWhiteSpace(request.TargetStageId)) return BadRequest();
+        var plan = await GetEditableCompensationPlanAsync(
+            request.OrchestrationId,
+            request.VersionId,
+            cancellationToken);
+        var taskId = ParseId(request.TaskId);
+        var source = plan.StageDefinitions.SingleOrDefault(stage => stage.TaskDefinitions.Any(task => task.Id == taskId));
+        var target = plan.StageDefinitions.SingleOrDefault(stage => stage.Id == ParseId(request.TargetStageId));
+        if (source is null || target is null) return NotFound();
+        var task = source.TaskDefinitions.Single(item => item.Id == taskId);
+        var anchored = plan.Relations.Any(relation => relation.CompensationTaskId == taskId);
+        if (anchored && source.Id != target.Id)
+            return BadRequest(new { message = "A forward-linked compensation task cannot move outside its inverse-backbone stage." });
+        var requestedGroup = ParseOptionalId(request.ParallelGroupId);
+        var parallelGroupId = requestedGroup.HasValue && target.ParallelGroups.Any(group => group.Id == requestedGroup.Value)
+            ? requestedGroup
+            : null;
+        var targetId = ParseOptionalId(request.TargetTaskId);
+        var proposedTarget = target.TaskDefinitions.Where(item => item.Id != taskId).ToList();
+        var targetIndex = targetId.HasValue
+            ? proposedTarget.FindIndex(item => item.Id == targetId.Value)
+            : -1;
+        if (targetIndex < 0) proposedTarget.Add(task);
+        else proposedTarget.Insert(request.Before ? targetIndex : targetIndex + 1, task);
+        if (!await PreservesInverseTaskOrderAsync(plan, target, request.VersionId, cancellationToken, proposedTarget))
+            return BadRequest(new { message = "Forward-linked compensation tasks must remain in reverse forward order." });
+
+        task.ParallelGroupId = parallelGroupId;
+        task.ExecutionMode = parallelGroupId.HasValue ? TaskExecutionMode.Parallel : TaskExecutionMode.Sequential;
+        task.InsertBeforeForwardTaskId = anchored ? null : ParseOptionalId(request.InsertBeforeForwardTaskId);
+        if (source.Id != target.Id)
+        {
+            source.TaskDefinitions.Remove(task);
+            NormalizeCompensationTaskOrder(source);
+        }
+        target.TaskDefinitions = proposedTarget;
+        NormalizeCompensationTaskOrder(target);
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return new JsonResult(new { success = true });
+    }
+
+    /// <summary>Persists the complete ordered task flow of one compensation stage.</summary>
+    public async Task<IActionResult> OnPostReorderCompensationTasksAsync(
+        [FromBody] ReorderCompensationTasksRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.StageId)) return BadRequest();
+        var plan = await GetEditableCompensationPlanAsync(
+            request.OrchestrationId, request.VersionId, cancellationToken);
+        var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == ParseId(request.StageId));
+        if (stage is null) return NotFound();
+        var tasks = stage.TaskDefinitions.ToDictionary(task => task.Id);
+        if (request.Items.Count != tasks.Count || request.Items.Any(item => !tasks.ContainsKey(ParseId(item.TaskId))))
+            return BadRequest("The compensation task order is incomplete.");
+        var groups = stage.ParallelGroups.Select(group => group.Id).ToHashSet();
+        var requestedTasks = request.Items.Select(item => tasks[ParseId(item.TaskId)]).ToArray();
+        if (!await PreservesInverseTaskOrderAsync(plan, stage, request.VersionId, cancellationToken, requestedTasks))
+            return BadRequest(new { message = "Forward-linked compensation tasks must remain in reverse forward order." });
+        stage.TaskDefinitions = request.Items.Select((item, index) =>
+        {
+            var task = tasks[ParseId(item.TaskId)];
+            var groupId = ParseOptionalId(item.ParallelGroupId);
+            task.Order = index;
+            task.ParallelGroupId = groupId.HasValue && groups.Contains(groupId.Value) ? groupId : null;
+            task.ExecutionMode = task.ParallelGroupId.HasValue ? TaskExecutionMode.Parallel : TaskExecutionMode.Sequential;
+            task.InsertBeforeForwardTaskId = plan.Relations.Any(relation => relation.CompensationTaskId == task.Id)
+                ? null
+                : ParseOptionalId(item.InsertBeforeForwardTaskId);
+            return task;
+        }).ToList();
+        var groupOrder = 0;
+        foreach (var groupItems in request.Items.Where(item => !string.IsNullOrWhiteSpace(item.ParallelGroupId))
+                     .GroupBy(item => item.ParallelGroupId, StringComparer.Ordinal))
+        {
+            var group = stage.ParallelGroups.SingleOrDefault(candidate => candidate.Id == ParseId(groupItems.Key));
+            if (group is null) continue;
+            group.Order = groupOrder++;
+            if (!group.ForwardParallelGroupId.HasValue)
+                group.InsertBeforeForwardTaskId = ParseOptionalId(groupItems.First().InsertBeforeForwardTaskId);
+        }
+        foreach (var placement in request.Groups.OrderBy(item => item.Order))
+        {
+            var group = stage.ParallelGroups.SingleOrDefault(candidate =>
+                string.Equals(candidate.Id.ToString(), placement.GroupId, StringComparison.Ordinal));
+            if (group is null || group.ForwardParallelGroupId.HasValue) continue;
+            group.Order = placement.Order;
+            group.InsertBeforeForwardTaskId = ParseOptionalId(placement.InsertBeforeForwardTaskId);
+        }
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return new JsonResult(new { success = true });
+    }
+
+    /// <summary>Returns one compensation element for the progressive visual editor.</summary>
+    public async Task<IActionResult> OnGetCompensationElementAsync(
+        string orchestrationId,
+        string versionId,
+        string elementType,
+        string elementId,
+        string stageId,
+        CancellationToken cancellationToken = default)
+    {
+        var plan = await GetEditableCompensationPlanAsync(orchestrationId, versionId, cancellationToken);
+        var stages = plan.StageDefinitions.OrderBy(stage => stage.Order).ToArray();
+        var forwardStages = (await _stageService.GetAll(
+                new GetStageDefinitionsQuery(versionId),
+                cancellationToken))
+            .OrderBy(stage => stage.Order)
+            .ToArray();
+        var forwardTasks = new List<object>();
+        foreach (var forwardStage in forwardStages)
+        {
+            var tasks = await _taskService.GetAll(
+                new GetTaskDefinitionsQuery(forwardStage.Id),
+                cancellationToken);
+            forwardTasks.AddRange(tasks.OrderBy(task => task.Order).Select(task => new
+            {
+                id = task.Id,
+                label = $"{forwardStage.Name} / {task.Name}",
+                type = ForwardElementType.Task.ToString()
+            }));
+        }
+        var triggers = await _triggerBindingService.GetAll(
+            new GetTriggerBindingsQuery(versionId),
+            cancellationToken);
+        var forwardElements = triggers.Select(trigger => new
+            {
+                id = trigger.Id,
+                label = $"Trigger / {trigger.Key}",
+                type = ForwardElementType.Trigger.ToString()
+            })
+            .Cast<object>()
+            .Concat(forwardTasks)
+            .ToArray();
+
+        if (string.Equals(elementType, "stage", StringComparison.OrdinalIgnoreCase))
+        {
+            var stage = string.IsNullOrWhiteSpace(elementId)
+                ? null
+                : stages.SingleOrDefault(candidate => candidate.Id == ParseId(elementId));
+            return new JsonResult(new
+            {
+                kind = "stage",
+                id = stage?.Id.ToString() ?? string.Empty,
+                key = stage?.Key ?? string.Empty,
+                name = stage?.Name ?? string.Empty,
+                description = stage?.Description ?? string.Empty,
+                order = stage?.Order ?? stages.Length,
+                insertBeforeForwardStageId = stage?.InsertBeforeForwardStageId?.ToString() ?? string.Empty,
+                isEnabled = stage?.IsEnabled ?? true,
+                hasExecutionCondition = stage?.HasExecutionCondition ?? false,
+                conditionExpression = ConditionExpression(stage?.ExecutionCondition),
+                parallelGroups = stage?.ParallelGroups.Select(group => new
+                {
+                    id = group.Id.ToString(),
+                    name = group.Name,
+                    maxParallelAgents = group.MaxParallelAgents,
+                    taskCount = stage.TaskDefinitions.Count(task => task.ParallelGroupId == group.Id)
+                }).ToArray() ?? [],
+                branches = stage?.BranchRules.Select(branch => new
+                {
+                    id = branch.Id.ToString(),
+                    fromType = branch.FromType.ToString(),
+                    fromId = branch.FromId.ToString(),
+                    targetStageId = branch.NavigateToId.ToString(),
+                    conditionExpression = ConditionExpression(branch.Condition)
+                }).ToArray() ?? [],
+                sourceOptions = stage is null
+                    ? []
+                    : new[] { new { value = $"Stage:{stage.Id}", label = $"Stage / {stage.Name}" } }
+                        .Concat(stage.TaskDefinitions.OrderBy(task => task.Order).Select(task => new
+                        {
+                            value = $"Task:{task.Id}",
+                            label = $"Task / {task.Name}"
+                        })).ToArray(),
+                stageOptions = stages.Select(candidate => new
+                {
+                    id = candidate.Id.ToString(),
+                    label = candidate.Name,
+                    order = candidate.Order
+                }).ToArray()
+            });
+        }
+
+        if (string.Equals(elementType, "parallelGroup", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(elementId)) return BadRequest("Select a compensation parallel group.");
+            var groupId = ParseId(elementId);
+            var groupOwner = stages.SingleOrDefault(candidate => candidate.ParallelGroups.Any(group => group.Id == groupId));
+            var group = groupOwner?.ParallelGroups.SingleOrDefault(candidate => candidate.Id == groupId);
+            if (groupOwner is null || group is null) return NotFound();
+            return new JsonResult(new
+            {
+                kind = "parallelGroup",
+                id = group.Id.ToString(),
+                stageId = groupOwner.Id.ToString(),
+                name = group.Name,
+                joinPolicy = group.JoinPolicy.ToString(),
+                maxParallelAgents = group.MaxParallelAgents,
+                order = group.Order,
+                forwardParallelGroupId = group.ForwardParallelGroupId?.ToString() ?? string.Empty,
+                insertBeforeForwardTaskId = group.InsertBeforeForwardTaskId?.ToString() ?? string.Empty,
+                taskCount = groupOwner.TaskDefinitions.Count(task => task.ParallelGroupId == group.Id)
+            });
+        }
+
+        if (!string.Equals(elementType, "task", StringComparison.OrdinalIgnoreCase))
+        {
+            return BadRequest("Select a compensation stage or task.");
+        }
+
+        var owner = string.IsNullOrWhiteSpace(elementId)
+            ? stages.SingleOrDefault(candidate => candidate.Id == ParseId(stageId))
+            : stages.SingleOrDefault(candidate => candidate.TaskDefinitions.Any(task => task.Id == ParseId(elementId)));
+        if (owner is null) return NotFound();
+        var task = string.IsNullOrWhiteSpace(elementId)
+            ? null
+            : owner.TaskDefinitions.Single(candidate => candidate.Id == ParseId(elementId));
+        var messaging = task?.Configuration as MessagingTaskConfiguration;
+        var http = task?.Configuration as HttpTaskConfiguration;
+        var plugin = task?.Configuration as PluginTaskConfiguration;
+        var transformation = task?.Transformation?.Configuration as DslTransformationConfiguration;
+        var requestValidation = messaging?.RequestValidation?.Configuration as DslValidationConfiguration;
+        var responseValidation = messaging?.ResponseValidation?.Configuration as DslValidationConfiguration;
+        var retry = task?.RetryPolicy;
+        var timeout = task?.TimeoutPolicy;
+        var fail = timeout?.TimeoutBehaviorPolicy as FailTimeoutBehaviorPolicy;
+        var wait = timeout?.TimeoutBehaviorPolicy as WaitTimeoutBehaviorPolicy;
+        var reconcile = timeout?.TimeoutBehaviorPolicy as ReconcileTimeoutBehaviorPolicy;
+        var relations = task is null
+            ? []
+            : plan.Relations.Where(relation => relation.CompensationTaskId == task.Id)
+                .Select(relation => $"{relation.ForwardElementType}:{relation.ForwardElementId}")
+                .ToArray();
+
+        return new JsonResult(new
+        {
+            kind = "task",
+            id = task?.Id.ToString() ?? string.Empty,
+            stageId = owner.Id.ToString(),
+            key = task?.Key ?? string.Empty,
+            name = task?.Name ?? string.Empty,
+            notes = task?.Notes ?? string.Empty,
+            order = task?.Order ?? owner.TaskDefinitions.Count,
+            insertBeforeForwardTaskId = task?.InsertBeforeForwardTaskId?.ToString() ?? string.Empty,
+            taskKind = task?.Kind.ToString() ?? TaskKind.Messaging.ToString(),
+            dispatchType = task?.DispatchType.ToString() ?? TaskDispatchType.FireAndForget.ToString(),
+            topic = messaging?.Topic ?? string.Empty,
+            messagingVersion = messaging?.Version.ToString() ?? "1.0.0",
+            hasMessagingSchemaValidation = messaging?.HasSchemaValidation ?? false,
+            messagingSchemaContractKey = messaging?.SchemaBinding?.ContractKey ?? string.Empty,
+            messagingSchemaContractVersion = messaging?.SchemaBinding?.ContractVersion.ToString() ?? "1.0.0",
+            messagingSchemaRegistryProviderId = messaging?.SchemaBinding?.RegistryProviderId.ToString() ?? string.Empty,
+            messagingSchemaStrictMode = messaging?.SchemaBinding?.StrictMode ?? false,
+            httpBaseUrlVariableRef = http?.BaseUrlVariableRef ?? string.Empty,
+            httpRelativePath = http?.RelativePath ?? string.Empty,
+            httpMethod = http?.Method ?? "POST",
+            httpExpectedStatusCodes = string.Join(',', http?.ExpectedStatusCodes ?? [200]),
+            httpAllowSyncResponse = http?.AllowSyncResponse ?? false,
+            hasHttpSchemaValidation = http?.HasSchemaValidation ?? false,
+            httpSchemaContractKey = http?.SchemaBinding?.ContractKey ?? string.Empty,
+            httpSchemaContractVersion = http?.SchemaBinding?.ContractVersion.ToString() ?? "1.0.0",
+            httpSchemaRegistryProviderId = http?.SchemaBinding?.RegistryProviderId.ToString() ?? string.Empty,
+            httpSchemaStrictMode = http?.SchemaBinding?.StrictMode ?? false,
+            pluginId = plugin?.PluginId.ToString() ?? string.Empty,
+            parallelGroupId = task?.ParallelGroupId?.ToString() ?? string.Empty,
+            onErrorPolicy = task?.OnErrorPolicy.ToString() ?? OnErrorPolicy.Stop.ToString(),
+            isEnabled = task?.IsEnabled ?? true,
+            hasExecutionCondition = task?.HasExecutionCondition ?? false,
+            conditionExpression = ConditionExpression(task?.ExecutionCondition),
+            hasTransformation = task?.HasTransformation ?? false,
+            transformationDsl = transformation?.Dsl ?? string.Empty,
+            hasRequestValidation = messaging?.HasRequestValidation ?? false,
+            requestValidationDsl = requestValidation?.Dsl ?? string.Empty,
+            requestValidationErrorCode = messaging?.RequestValidation?.ErrorCode ?? "RequestValidationFailed",
+            hasResponseValidation = messaging?.HasResponseValidation ?? false,
+            responseValidationDsl = responseValidation?.Dsl ?? string.Empty,
+            responseValidationErrorCode = messaging?.ResponseValidation?.ErrorCode ?? "ResponseValidationFailed",
+            hasRetryPolicy = retry is not null,
+            retryMaxRetries = retry?.MaxRetries ?? 0,
+            retryDelaySeconds = (retry?.Strategy as FixedRetryStrategy)?.Delay.Value.TotalSeconds ?? 1d,
+            retryableErrorCodes = string.Join(',', retry?.RetryableErrorCodes ?? []),
+            retryStopOnNonRetryableError = retry?.StopOnNonRetryableError ?? false,
+            hasTimeoutPolicy = timeout is not null,
+            timeoutSeconds = timeout?.Timeout.Value.TotalSeconds ?? 30d,
+            timeoutBehavior = timeout?.TimeoutBehavior.ToString() ?? TimeoutBehavior.Fail.ToString(),
+            timeoutFailErrorCode = fail?.ErrorCode ?? "TIMEOUT",
+            timeoutWaitSeconds = wait?.WaitingTime.Value.TotalSeconds ?? 15d,
+            timeoutAction = (wait?.OrchestrationAction ?? reconcile?.OrchestrationAction ?? OrchestrationActionOnTimeout.Block).ToString(),
+            timeoutReconcileRetries = reconcile?.RetryPolicy?.MaxRetries ?? 3,
+            timeoutReconcileDelaySeconds = (reconcile?.RetryPolicy?.Strategy as FixedRetryStrategy)?.Delay.Value.TotalSeconds ?? 5d,
+            timeoutReconcileRetryableErrorCodes = string.Join(',', reconcile?.RetryPolicy?.RetryableErrorCodes ?? []),
+            parallelGroups = owner.ParallelGroups.Select(group => new { id = group.Id.ToString(), label = group.Name }).ToArray(),
+            relations,
+            activationPolicy = task is null
+                ? CompensationActivationPolicy.AnyCompleted.ToString()
+                : plan.Relations.FirstOrDefault(relation => relation.CompensationTaskId == task.Id)?.ActivationPolicy.ToString()
+                    ?? CompensationActivationPolicy.AnyCompleted.ToString(),
+            forwardElements
+        });
+    }
+
+    /// <summary>Creates or updates a compensation stage from the unified visual editor.</summary>
+    public async Task<IActionResult> OnPostSaveCompensationStageAsync(
+        [FromBody] SaveCompensationStageRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.Key)) return BadRequest("Capture a stage key.");
+        var plan = await GetEditableCompensationPlanAsync(request.OrchestrationId, request.VersionId, cancellationToken);
+        var id = ParseOptionalId(request.StageId);
+        var stage = id.HasValue
+            ? plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == id.Value)
+            : null;
+        if (id.HasValue && stage is null) return NotFound();
+        var key = request.Key.Trim();
+        if (plan.StageDefinitions.Any(candidate => candidate.Id != id &&
+                string.Equals(candidate.Key, key, StringComparison.OrdinalIgnoreCase)))
+        {
+            return BadRequest("The compensation stage key must be unique.");
+        }
+        if (stage is null)
+        {
+            stage = new CompensationStageDefinition
+            {
+                Id = Id.New(),
+                CompensationPlanId = plan.Id,
+                Key = key,
+                Name = string.IsNullOrWhiteSpace(request.Name) ? key : request.Name.Trim(),
+                Order = plan.StageDefinitions.Count,
+                InsertBeforeForwardStageId = ParseOptionalId(request.InsertBeforeForwardStageId)
+            };
+            plan.StageDefinitions.Add(stage);
+        }
+        stage.Key = key;
+        stage.Name = string.IsNullOrWhiteSpace(request.Name) ? key : request.Name.Trim();
+        stage.Description = request.Description?.Trim() ?? string.Empty;
+        if (!stage.ForwardStageId.HasValue)
+            stage.InsertBeforeForwardStageId = ParseOptionalId(request.InsertBeforeForwardStageId);
+        stage.IsEnabled = request.IsEnabled;
+        stage.HasExecutionCondition = request.HasExecutionCondition;
+        stage.ExecutionCondition = request.HasExecutionCondition
+            ? BuildExecutionCondition(request.ConditionExpression)
+            : null;
+        NormalizeCompensationStageOrder(plan);
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return new JsonResult(new { success = true, id = stage.Id.ToString() });
+    }
+
+    /// <summary>Creates or updates a compensation task and its forward relations.</summary>
+    public async Task<IActionResult> OnPostSaveCompensationTaskAsync(
+        [FromBody] SaveCompensationTaskRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.StageId) ||
+            string.IsNullOrWhiteSpace(request.Key))
+        {
+            return BadRequest("Capture the task key.");
+        }
+        if (!string.Equals(request.TaskKind, TaskKind.Messaging.ToString(), StringComparison.OrdinalIgnoreCase))
+            return BadRequest("Explicit compensation tasks currently support Messaging only.");
+        var plan = await GetEditableCompensationPlanAsync(request.OrchestrationId, request.VersionId, cancellationToken);
+        var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == ParseId(request.StageId));
+        if (stage is null) return NotFound();
+        var id = ParseOptionalId(request.TaskId);
+        var task = id.HasValue
+            ? plan.StageDefinitions.SelectMany(candidate => candidate.TaskDefinitions)
+                .SingleOrDefault(candidate => candidate.Id == id.Value)
+            : null;
+        if (id.HasValue && task is null) return NotFound();
+        var key = request.Key.Trim();
+        if (stage.TaskDefinitions.Any(candidate => candidate.Id != id &&
+                string.Equals(candidate.Key, key, StringComparison.OrdinalIgnoreCase)))
+        {
+            return BadRequest("The compensation task key must be unique within its stage.");
+        }
+        if (task is null)
+        {
+            task = new CompensationTaskDefinition
+            {
+                Id = Id.New(),
+                CompensationStageDefinitionId = stage.Id,
+                Key = key,
+                Name = key,
+                Order = stage.TaskDefinitions.Count,
+                Kind = TaskKind.Messaging,
+                DispatchType = TaskDispatchType.FireAndForget,
+                InsertBeforeForwardTaskId = ParseOptionalId(request.InsertBeforeForwardTaskId)
+            };
+            stage.TaskDefinitions.Add(task);
+        }
+        else if (task.CompensationStageDefinitionId != stage.Id)
+        {
+            return BadRequest("Move the task to this stage before editing it.");
+        }
+
+        var selectedGroup = ParseOptionalId(request.ParallelGroupId);
+        if (selectedGroup.HasValue && stage.ParallelGroups.All(group => group.Id != selectedGroup.Value))
+            return BadRequest("Select a parallel group that belongs to this stage.");
+        task.Key = key;
+        task.Name = string.IsNullOrWhiteSpace(request.Name) ? key : request.Name.Trim();
+        task.Notes = request.Notes?.Trim() ?? string.Empty;
+        if (plan.Relations.All(relation => relation.CompensationTaskId != task.Id))
+            task.InsertBeforeForwardTaskId = ParseOptionalId(request.InsertBeforeForwardTaskId);
+        else
+            task.InsertBeforeForwardTaskId = null;
+        task.Kind = TaskKind.Messaging;
+        var configurationError = ValidateCompensationTaskConfiguration(request, task.Kind);
+        if (configurationError is not null) return BadRequest(configurationError);
+        task.DispatchType = ParseEnum(request.DispatchType, TaskDispatchType.FireAndForget);
+        task.Configuration = BuildExplicitCompensationTaskConfiguration(
+            request,
+            task.Kind,
+            task.Id,
+            _defaultSchemaRegistryProviderKey);
+        task.ParallelGroupId = selectedGroup;
+        task.ExecutionMode = selectedGroup.HasValue ? TaskExecutionMode.Parallel : TaskExecutionMode.Sequential;
+        task.OnErrorPolicy = ParseEnum(request.OnErrorPolicy, OnErrorPolicy.Stop);
+        task.IsEnabled = request.IsEnabled;
+        task.HasExecutionCondition = request.HasExecutionCondition;
+        task.ExecutionCondition = request.HasExecutionCondition ? BuildExecutionCondition(request.ConditionExpression) : null;
+        task.HasTransformation = request.HasTransformation;
+        task.Transformation = request.HasTransformation ? BuildTransformation(request.TransformationDsl) : null;
+        task.RetryPolicy = request.HasRetryPolicy
+            ? BuildRetryPolicy("Fixed", request.RetryMaxRetries, request.RetryDelaySeconds,
+                request.RetryableErrorCodes, request.RetryStopOnNonRetryableError)
+            : null;
+        task.TimeoutPolicy = request.HasTimeoutPolicy
+            ? BuildTimeoutPolicy(request.TimeoutSeconds, request.TimeoutBehavior, request.TimeoutFailErrorCode,
+                request.TimeoutWaitSeconds, request.TimeoutAction, "Fixed", request.TimeoutReconcileRetries,
+                request.TimeoutReconcileDelaySeconds, request.TimeoutReconcileRetryableErrorCodes, false)
+            : null;
+
+        plan.Relations.RemoveAll(relation => relation.CompensationTaskId == task.Id);
+        foreach (var relationValue in request.Relations.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var parts = relationValue.Split(':', 2, StringSplitOptions.TrimEntries);
+            if (parts.Length != 2 || !Enum.TryParse<ForwardElementType>(parts[0], true, out var forwardType)) continue;
+            plan.Relations.Add(new CompensationRelation
+            {
+                Id = Id.New(),
+                CompensationPlanId = plan.Id,
+                CompensationTaskId = task.Id,
+                ForwardElementType = forwardType,
+                ForwardElementId = ParseId(parts[1]),
+                ActivationPolicy = ParseEnum(request.ActivationPolicy, CompensationActivationPolicy.AnyCompleted)
+            });
+        }
+        NormalizeCompensationTaskOrder(stage);
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return new JsonResult(new { success = true, id = task.Id.ToString() });
+    }
+
+    /// <summary>Creates a parallel lane in one compensation stage.</summary>
+    public async Task<IActionResult> OnPostSaveCompensationParallelGroupAsync(
+        [FromBody] SaveCompensationParallelGroupRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.StageId)) return BadRequest();
+        var plan = await GetEditableCompensationPlanAsync(request.OrchestrationId, request.VersionId, cancellationToken);
+        var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == ParseId(request.StageId));
+        if (stage is null) return NotFound();
+        if (request.MaxParallelAgents is <= 0) return BadRequest("Maximum parallel agents must be greater than zero.");
+        CompensationParallelGroupDefinition group;
+        if (string.IsNullOrWhiteSpace(request.GroupId))
+        {
+            group = new CompensationParallelGroupDefinition
+            {
+                Id = Id.New(),
+                CompensationStageDefinitionId = stage.Id,
+                Order = stage.ParallelGroups.Count,
+                ForwardParallelGroupId = ParseOptionalId(request.ForwardParallelGroupId),
+                InsertBeforeForwardTaskId = ParseOptionalId(request.InsertBeforeForwardTaskId)
+            };
+            stage.ParallelGroups.Add(group);
+        }
+        else
+        {
+            group = stage.ParallelGroups.SingleOrDefault(candidate => candidate.Id == ParseId(request.GroupId));
+            if (group is null) return NotFound();
+        }
+        group.Name = string.IsNullOrWhiteSpace(request.Name)
+            ? $"Parallel group {Math.Max(1, stage.ParallelGroups.Count)}"
+            : request.Name.Trim();
+        group.JoinPolicy = ParseEnum(request.JoinPolicy, ParallelJoinPolicy.WaitAll);
+        group.MaxParallelAgents = request.MaxParallelAgents;
+        if (!group.ForwardParallelGroupId.HasValue)
+            group.InsertBeforeForwardTaskId = ParseOptionalId(request.InsertBeforeForwardTaskId);
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return new JsonResult(new { success = true, id = group.Id.ToString() });
+    }
+
+    /// <summary>Creates or updates a conditional route in the compensation graph.</summary>
+    public async Task<IActionResult> OnPostSaveCompensationBranchAsync(
+        [FromBody] SaveCompensationBranchRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.StageId) ||
+            string.IsNullOrWhiteSpace(request.Source) || string.IsNullOrWhiteSpace(request.TargetStageId))
+            return BadRequest("Select a route source and target.");
+        var plan = await GetEditableCompensationPlanAsync(request.OrchestrationId, request.VersionId, cancellationToken);
+        var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == ParseId(request.StageId));
+        var target = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == ParseId(request.TargetStageId));
+        if (stage is null || target is null) return NotFound();
+        if (target.Order <= stage.Order) return BadRequest("A route must target a later compensation stage.");
+        var sourceParts = request.Source.Split(':', 2, StringSplitOptions.TrimEntries);
+        if (sourceParts.Length != 2 || !Enum.TryParse<ElementType>(sourceParts[0], true, out var sourceType) ||
+            sourceType is not (ElementType.Stage or ElementType.Task))
+            return BadRequest("Select a valid route source.");
+        var sourceId = ParseId(sourceParts[1]);
+        if (sourceType == ElementType.Stage && sourceId != stage.Id ||
+            sourceType == ElementType.Task && stage.TaskDefinitions.All(task => task.Id != sourceId))
+            return BadRequest("The route source does not belong to this stage.");
+        var branchId = ParseOptionalId(request.BranchId);
+        var branch = branchId.HasValue
+            ? stage.BranchRules.SingleOrDefault(candidate => candidate.Id == branchId.Value)
+            : null;
+        if (branchId.HasValue && branch is null) return NotFound();
+        if (branch is null)
+        {
+            branch = new CompensationBranchRuleDefinition
+            {
+                Id = Id.New(),
+                CompensationStageDefinitionId = stage.Id,
+                Condition = BuildExecutionCondition(request.ConditionExpression),
+                NavigateToType = ElementType.Stage
+            };
+            stage.BranchRules.Add(branch);
+        }
+        branch.FromType = sourceType;
+        branch.FromId = sourceId;
+        branch.Condition = BuildExecutionCondition(request.ConditionExpression);
+        branch.NavigateToType = ElementType.Stage;
+        branch.NavigateToId = target.Id;
+        await _compensationPlanRepository.Upsert(plan, cancellationToken);
+        return new JsonResult(new { success = true, id = branch.Id.ToString() });
+    }
+
+    /// <summary>Deletes one compensation stage, task, or unused parallel lane.</summary>
+    public async Task<IActionResult> OnPostDeleteCompensationElementAsync(
+        [FromBody] DeleteCompensationElementRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.ElementId)) return BadRequest();
+        var plan = await GetEditableCompensationPlanAsync(request.OrchestrationId, request.VersionId, cancellationToken);
+        var id = ParseId(request.ElementId);
+        switch (request.ElementType?.Trim().ToLowerInvariant())
+        {
+            case "stage":
+            {
+                var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == id);
+                if (stage is null) return NotFound();
+                var taskIds = stage.TaskDefinitions.Select(task => task.Id).ToHashSet();
+                plan.Relations.RemoveAll(relation => taskIds.Contains(relation.CompensationTaskId));
+                plan.StageDefinitions.Remove(stage);
+                foreach (var candidate in plan.StageDefinitions)
+                    candidate.BranchRules.RemoveAll(branch => branch.NavigateToId == id);
+                NormalizeCompensationStageOrder(plan);
+                break;
+            }
+            case "task":
+            {
+                var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.TaskDefinitions.Any(task => task.Id == id));
+                if (stage is null) return NotFound();
+                stage.TaskDefinitions.RemoveAll(task => task.Id == id);
+                stage.BranchRules.RemoveAll(branch => branch.FromType == ElementType.Task && branch.FromId == id);
+                plan.Relations.RemoveAll(relation => relation.CompensationTaskId == id);
+                NormalizeCompensationTaskOrder(stage);
+                break;
+            }
+            case "parallelgroup":
+            {
+                var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.ParallelGroups.Any(group => group.Id == id));
+                if (stage is null) return NotFound();
+                foreach (var task in stage.TaskDefinitions.Where(task => task.ParallelGroupId == id))
+                {
+                    task.ParallelGroupId = null;
+                    task.ExecutionMode = TaskExecutionMode.Sequential;
+                }
+                stage.ParallelGroups.RemoveAll(group => group.Id == id);
+                break;
+            }
+            case "branch":
+            {
+                var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.BranchRules.Any(branch => branch.Id == id));
+                if (stage is null) return NotFound();
+                stage.BranchRules.RemoveAll(branch => branch.Id == id);
+                break;
+            }
+            default:
+                return BadRequest("Select a compensation stage, task, branch, or parallel group.");
+        }
+        await PersistOrDeleteCompensationPlanAsync(plan, cancellationToken);
+        return new JsonResult(new { success = true });
+    }
+
     public IEnumerable<string> GetAllowedActions(OrchestrationVersionStatus status)
     {
         return status switch
@@ -953,6 +2006,205 @@ public sealed class DetailsModel : PageModel
             new { area = "OrchestratorDesign", orchestrationId, versionId, designView = "compensation" },
             "compensation-designer");
 
+    private Task PersistOrDeleteCompensationPlanAsync(
+        CompensationPlanDefinition plan,
+        CancellationToken cancellationToken)
+        => plan.StageDefinitions.Count == 0
+            ? _compensationPlanRepository.DeleteByVersionId(plan.OrchestrationVersionId, cancellationToken)
+            : _compensationPlanRepository.Upsert(plan, cancellationToken);
+
+    private static CompensationStageDefinition EnsureMappedCompensationStage(
+        CompensationPlanDefinition plan,
+        StageDefinitionModel forwardStage)
+    {
+        var forwardStageId = ParseId(forwardStage.Id);
+        var existing = plan.StageDefinitions.SingleOrDefault(stage => stage.ForwardStageId == forwardStageId);
+        if (existing is not null) return existing;
+        var baseKey = $"compensate-{NormalizeCompensationKey(forwardStage.Key)}";
+        var stage = new CompensationStageDefinition
+        {
+            Id = Id.New(),
+            CompensationPlanId = plan.Id,
+            ForwardStageId = forwardStageId,
+            Key = UniqueCompensationStageKey(plan, baseKey),
+            Name = $"Compensate {forwardStage.Name}",
+            Description = $"Compensation anchored to forward stage {forwardStage.Name}.",
+            Order = plan.StageDefinitions.Count,
+            IsEnabled = true
+        };
+        plan.StageDefinitions.Add(stage);
+        return stage;
+    }
+
+    private static CompensationStageDefinition EnsureTriggerCompensationStage(CompensationPlanDefinition plan)
+    {
+        const string key = "trigger-compensation";
+        var existing = plan.StageDefinitions.SingleOrDefault(stage =>
+            !stage.ForwardStageId.HasValue && string.Equals(stage.Key, key, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null) return existing;
+        var stage = new CompensationStageDefinition
+        {
+            Id = Id.New(),
+            CompensationPlanId = plan.Id,
+            Key = UniqueCompensationStageKey(plan, key),
+            Name = "Trigger compensation",
+            Description = "Compensation tasks anchored to forward triggers.",
+            Order = plan.StageDefinitions.Count,
+            IsEnabled = true
+        };
+        plan.StageDefinitions.Add(stage);
+        return stage;
+    }
+
+    private static CompensationTaskDefinition CreateAnchoredCompensationTask(
+        CompensationStageDefinition owner,
+        string sourceKey,
+        string sourceName,
+        Id? parallelGroupId = null)
+    {
+        var normalized = NormalizeCompensationKey(sourceKey);
+        var baseKey = $"compensate-{normalized}";
+        var key = baseKey;
+        for (var suffix = 2; owner.TaskDefinitions.Any(task =>
+                 string.Equals(task.Key, key, StringComparison.OrdinalIgnoreCase)); suffix++)
+        {
+            key = $"{baseKey}-{suffix}";
+        }
+        var task = new CompensationTaskDefinition
+        {
+            Id = Id.New(),
+            CompensationStageDefinitionId = owner.Id,
+            Key = key,
+            Name = $"Compensate {sourceName}",
+            Notes = $"Anchored compensation for {sourceName}.",
+            Order = owner.TaskDefinitions.Count,
+            Kind = TaskKind.Messaging,
+            ExecutionMode = parallelGroupId.HasValue ? TaskExecutionMode.Parallel : TaskExecutionMode.Sequential,
+            ParallelGroupId = parallelGroupId,
+            Configuration = new MessagingTaskConfiguration
+            {
+                Topic = $"compensations.{normalized}",
+                Version = new SemanticVersion(1, 0, 0)
+            },
+            DispatchType = TaskDispatchType.FireAndForget,
+            OnErrorPolicy = OnErrorPolicy.Stop,
+            IsEnabled = true
+        };
+        owner.TaskDefinitions.Add(task);
+        return task;
+    }
+
+    private static string UniqueCompensationStageKey(CompensationPlanDefinition plan, string baseKey)
+    {
+        var key = baseKey;
+        for (var suffix = 2; plan.StageDefinitions.Any(stage =>
+                 string.Equals(stage.Key, key, StringComparison.OrdinalIgnoreCase)); suffix++)
+        {
+            key = $"{baseKey}-{suffix}";
+        }
+        return key;
+    }
+
+    private static string NormalizeCompensationKey(string value)
+    {
+        var normalized = new string((value ?? string.Empty).Trim().ToLowerInvariant()
+            .Select(character => char.IsLetterOrDigit(character) ? character : '-')
+            .ToArray()).Trim('-');
+        return string.IsNullOrWhiteSpace(normalized) ? "element" : normalized;
+    }
+
+    private async Task<bool> PreservesInverseStageOrderAsync(
+        IReadOnlyList<CompensationStageDefinition> orderedStages,
+        string versionId,
+        CancellationToken cancellationToken)
+    {
+        var forwardOrder = (await _stageService.GetAll(
+                new GetStageDefinitionsQuery(versionId), cancellationToken))
+            .ToDictionary(stage => ParseId(stage.Id), stage => stage.Order);
+        var linked = orderedStages.Where(stage => stage.ForwardStageId.HasValue)
+            .Select(stage => stage.ForwardStageId!.Value)
+            .Where(forwardOrder.ContainsKey)
+            .ToArray();
+        var expected = linked.OrderByDescending(stageId => forwardOrder[stageId]).ToArray();
+        return linked.SequenceEqual(expected);
+    }
+
+    private async Task SynchronizeInverseBackboneAsync(
+        CompensationPlanDefinition plan,
+        string versionId,
+        CancellationToken cancellationToken)
+    {
+        var forwardStages = (await _stageService.GetAll(
+                new GetStageDefinitionsQuery(versionId), cancellationToken))
+            .OrderBy(stage => stage.Order)
+            .ToArray();
+        var stageOrder = forwardStages.ToDictionary(stage => ParseId(stage.Id), stage => stage.Order);
+        var stageSlots = plan.StageDefinitions.Select((stage, index) => (stage, index))
+            .Where(item => item.stage.ForwardStageId.HasValue && stageOrder.ContainsKey(item.stage.ForwardStageId.Value))
+            .Select(item => item.index)
+            .ToArray();
+        var mappedStages = stageSlots.Select(index => plan.StageDefinitions[index])
+            .OrderByDescending(stage => stageOrder[stage.ForwardStageId!.Value])
+            .ToArray();
+        for (var index = 0; index < stageSlots.Length; index++)
+            plan.StageDefinitions[stageSlots[index]] = mappedStages[index];
+        NormalizeCompensationStageOrder(plan);
+
+        foreach (var compensationStage in plan.StageDefinitions.Where(stage => stage.ForwardStageId.HasValue))
+        {
+            var forwardStage = forwardStages.SingleOrDefault(stage =>
+                ParseId(stage.Id) == compensationStage.ForwardStageId!.Value);
+            if (forwardStage is null) continue;
+            var forwardTasks = (await _taskService.GetAll(
+                    new GetTaskDefinitionsQuery(forwardStage.Id), cancellationToken))
+                .ToDictionary(task => ParseId(task.Id), task => task.Order);
+            var forwardByCompensation = plan.Relations
+                .Where(relation => relation.ForwardElementType == ForwardElementType.Task &&
+                                   forwardTasks.ContainsKey(relation.ForwardElementId))
+                .GroupBy(relation => relation.CompensationTaskId)
+                .ToDictionary(group => group.Key, group => group.First().ForwardElementId);
+            var taskSlots = compensationStage.TaskDefinitions.Select((task, index) => (task, index))
+                .Where(item => forwardByCompensation.ContainsKey(item.task.Id))
+                .Select(item => item.index)
+                .ToArray();
+            var anchored = taskSlots.Select(index => compensationStage.TaskDefinitions[index])
+                .OrderByDescending(task => forwardTasks[forwardByCompensation[task.Id]])
+                .ToArray();
+            for (var index = 0; index < taskSlots.Length; index++)
+                compensationStage.TaskDefinitions[taskSlots[index]] = anchored[index];
+            for (var index = 0; index < compensationStage.TaskDefinitions.Count; index++)
+                compensationStage.TaskDefinitions[index].Order = index;
+        }
+    }
+
+    private async Task<bool> PreservesInverseTaskOrderAsync(
+        CompensationPlanDefinition plan,
+        CompensationStageDefinition stage,
+        string versionId,
+        CancellationToken cancellationToken,
+        IReadOnlyList<CompensationTaskDefinition> orderedTasks = null)
+    {
+        if (!stage.ForwardStageId.HasValue) return true;
+        var forwardStage = (await _stageService.GetAll(
+                new GetStageDefinitionsQuery(versionId), cancellationToken))
+            .SingleOrDefault(candidate => ParseId(candidate.Id) == stage.ForwardStageId.Value);
+        if (forwardStage is null) return true;
+        var forwardOrder = (await _taskService.GetAll(
+                new GetTaskDefinitionsQuery(forwardStage.Id), cancellationToken))
+            .ToDictionary(task => ParseId(task.Id), task => task.Order);
+        var forwardByCompensation = plan.Relations
+            .Where(relation => relation.ForwardElementType == ForwardElementType.Task &&
+                               forwardOrder.ContainsKey(relation.ForwardElementId))
+            .GroupBy(relation => relation.CompensationTaskId)
+            .ToDictionary(group => group.Key, group => group.First().ForwardElementId);
+        var linked = (orderedTasks ?? stage.TaskDefinitions.OrderBy(task => task.Order).ToArray())
+            .Where(task => forwardByCompensation.ContainsKey(task.Id))
+            .Select(task => task.Id)
+            .ToArray();
+        var expected = linked.OrderByDescending(taskId => forwardOrder[forwardByCompensation[taskId]]).ToArray();
+        return linked.SequenceEqual(expected);
+    }
+
     private static void NormalizeCompensationStageOrder(CompensationPlanDefinition plan)
     {
         var ordered = plan.StageDefinitions.OrderBy(stage => stage.Order).ThenBy(stage => stage.Key, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -999,12 +2251,26 @@ public sealed class DetailsModel : PageModel
                 .ToArray();
 
             var stageTaskCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var tasksByStage = new Dictionary<string, IReadOnlyCollection<TaskDefinitionModel>>(StringComparer.Ordinal);
+            var branchesByStage = new Dictionary<string, IReadOnlyCollection<BranchRuleDefinitionModel>>(StringComparer.Ordinal);
+            var parallelGroupsByStage = new Dictionary<string, IReadOnlyCollection<ParallelGroupDefinitionModel>>(StringComparer.Ordinal);
             var forwardTasks = new List<TaskDefinitionModel>();
             foreach (var stage in Stages)
             {
-                var tasks = (await _taskService.GetAll(new GetTaskDefinitionsQuery(stage.Id), cancellationToken)).ToArray();
+                var tasks = (await _taskService.GetAll(new GetTaskDefinitionsQuery(stage.Id), cancellationToken))
+                    .OrderBy(task => task.Order)
+                    .ToArray();
                 stageTaskCounts[stage.Id] = tasks.Length;
+                tasksByStage[stage.Id] = tasks;
                 forwardTasks.AddRange(tasks);
+                branchesByStage[stage.Id] = _branchRuleService is null
+                    ? Array.Empty<BranchRuleDefinitionModel>()
+                    : (await _branchRuleService.GetAll(
+                        new GetBranchRuleDefinitionsQuery(stage.Id), cancellationToken)).ToArray();
+                parallelGroupsByStage[stage.Id] = _parallelGroupService is null
+                    ? Array.Empty<ParallelGroupDefinitionModel>()
+                    : (await _parallelGroupService.GetAll(
+                        new GetParallelGroupDefinitionsQuery(stage.Id), cancellationToken)).ToArray();
             }
 
             StageTaskCounts = stageTaskCounts;
@@ -1016,6 +2282,21 @@ public sealed class DetailsModel : PageModel
             CompensationPlan = _compensationPlanRepository is null
                 ? null
                 : await _compensationPlanRepository.GetByVersionId(ParseId(SelectedVersion.Id), cancellationToken);
+
+            var forwardRoadmap = _roadmapBuilder.Build(
+                SelectedVersion.Version,
+                Orchestration.Name,
+                TriggerBindings,
+                Stages,
+                tasksByStage,
+                branchesByStage,
+                parallelGroupsByStage);
+            Roadmaps = _roadmapSets.Build(
+                forwardRoadmap,
+                _artifactPayloads?.CreateCompensationPlanArtifact(CompensationPlan),
+                SelectedVersion.Version,
+                Orchestration.Name,
+                projectForwardBackbone: true);
 
         }
         catch (Exception ex)
@@ -1154,6 +2435,7 @@ public sealed class DetailsModel : PageModel
             Key = trigger.Key ?? string.Empty,
             TriggerType = trigger.TriggerType.ToString(),
             Description = trigger.Description ?? string.Empty,
+            IsEnabled = trigger.IsEnabled,
             EventTopic = eventChannel?.Topic ?? string.Empty,
             EventVersion = eventChannel?.Version.ToString() ?? "1.0.0",
             HasEventSchemaValidation = eventChannel?.HasSchemaValidation ?? false,
@@ -1345,6 +2627,115 @@ public sealed class DetailsModel : PageModel
                     SemanticDiagnosticsJson = "{}"
                 }
             };
+
+    private static string ValidateCompensationTaskConfiguration(
+        SaveCompensationTaskRequest request,
+        TaskKind kind)
+        => kind switch
+        {
+            TaskKind.Messaging when string.IsNullOrWhiteSpace(request.Topic)
+                => "Capture the messaging destination.",
+            TaskKind.Http when string.IsNullOrWhiteSpace(request.HttpBaseUrlVariableRef) ||
+                               string.IsNullOrWhiteSpace(request.HttpRelativePath)
+                => "Capture the HTTP base URL variable and relative path.",
+            TaskKind.Http when ParseIntList(request.HttpExpectedStatusCodes, []).Count == 0
+                => "Capture at least one valid HTTP status code.",
+            TaskKind.Plugin when !Ulid.TryParse(request.PluginId, out _)
+                => "Capture a valid plugin id.",
+            _ => null
+        };
+
+    private static ITaskConfiguration BuildExplicitCompensationTaskConfiguration(
+        SaveCompensationTaskRequest request,
+        TaskKind kind,
+        Id taskId,
+        string defaultSchemaRegistryProviderKey)
+        => kind switch
+        {
+            TaskKind.Http => new HttpTaskConfiguration
+            {
+                BaseUrlVariableRef = request.HttpBaseUrlVariableRef.Trim(),
+                RelativePath = request.HttpRelativePath.Trim(),
+                Method = string.IsNullOrWhiteSpace(request.HttpMethod)
+                    ? "POST"
+                    : request.HttpMethod.Trim().ToUpperInvariant(),
+                ExpectedStatusCodes = ParseIntList(request.HttpExpectedStatusCodes, [200]),
+                AllowSyncResponse = request.HttpAllowSyncResponse,
+                HasSchemaValidation = request.HasHttpSchemaValidation,
+                SchemaBinding = HasExplicitSchemaBinding(
+                    request.HttpSchemaContractKey,
+                    request.HasHttpSchemaValidation)
+                    ? CreateTaskSchemaBinding(
+                        taskId,
+                        request.HttpSchemaContractKey,
+                        request.HttpSchemaContractVersion,
+                        request.HttpSchemaRegistryProviderId,
+                        request.HttpSchemaStrictMode,
+                        request.HasHttpSchemaValidation,
+                        defaultSchemaRegistryProviderKey,
+                        SchemaContractKind.CommandRequest)
+                    : null
+            },
+            TaskKind.Plugin => new PluginTaskConfiguration
+            {
+                PluginId = ParseId(request.PluginId)
+            },
+            TaskKind.HumanApproval => new HumanApprovalTaskConfiguration(),
+            _ => new MessagingTaskConfiguration
+            {
+                Topic = request.Topic.Trim(),
+                Version = ParseSemanticVersion(request.MessagingVersion, new SemanticVersion(1, 0, 0)),
+                HasSchemaValidation = request.HasMessagingSchemaValidation,
+                SchemaBinding = HasExplicitSchemaBinding(
+                    request.MessagingSchemaContractKey,
+                    request.HasMessagingSchemaValidation)
+                    ? CreateTaskSchemaBinding(
+                        taskId,
+                        request.MessagingSchemaContractKey,
+                        request.MessagingSchemaContractVersion,
+                        request.MessagingSchemaRegistryProviderId,
+                        request.MessagingSchemaStrictMode,
+                        request.HasMessagingSchemaValidation,
+                        defaultSchemaRegistryProviderKey,
+                        SchemaContractKind.Command)
+                    : null,
+                HasRequestValidation = request.HasRequestValidation,
+                RequestValidation = request.HasRequestValidation
+                    ? BuildValidation(request.RequestValidationDsl, request.RequestValidationErrorCode)
+                    : null,
+                HasResponseValidation = request.HasResponseValidation,
+                ResponseValidation = request.HasResponseValidation
+                    ? BuildValidation(request.ResponseValidationDsl, request.ResponseValidationErrorCode)
+                    : null
+            }
+        };
+
+    private static bool HasExplicitSchemaBinding(string contractKey, bool validationEnabled)
+        => validationEnabled || !string.IsNullOrWhiteSpace(contractKey);
+
+    private static SchemaBinding CreateTaskSchemaBinding(
+        Id taskId,
+        string contractKey,
+        string contractVersion,
+        string registryProviderId,
+        bool strictMode,
+        bool validationEnabled,
+        string defaultSchemaRegistryProviderKey,
+        SchemaContractKind contractKind)
+        => new()
+        {
+            Id = Id.New(),
+            ElementType = ElementType.Task,
+            ElementId = taskId,
+            ContractId = Id.New(),
+            ContractKey = contractKey?.Trim() ?? string.Empty,
+            ContractVersion = ParseSemanticVersion(contractVersion, new SemanticVersion(1, 0, 0)),
+            RegistryProviderId = ParseId(registryProviderId),
+            RegistryProviderKey = defaultSchemaRegistryProviderKey,
+            ContractKind = contractKind,
+            StrictMode = strictMode,
+            IsValidationEnabled = validationEnabled
+        };
 
     private void ValidateRetryPolicy(
         string retriesField,
@@ -1603,6 +2994,62 @@ public sealed class DetailsModel : PageModel
         return new SemanticVersion(Math.Max(0, major), Math.Max(0, minor), Math.Max(0, patch));
     }
 
+    private static void RemoveTaskGate(CompensationTaskDefinition task, DeleteGateRequest request)
+    {
+        if (string.Equals(request.GateType, "condition", StringComparison.OrdinalIgnoreCase))
+        {
+            task.ExecutionCondition = null;
+            task.HasExecutionCondition = false;
+        }
+        else if (string.Equals(request.GateType, "transformation", StringComparison.OrdinalIgnoreCase))
+        {
+            task.Transformation = null;
+            task.HasTransformation = false;
+        }
+        else
+        {
+            RemoveValidationGate(task.Configuration, request);
+        }
+    }
+
+    private static void RemoveValidationGate(ITaskConfiguration configuration, DeleteGateRequest request)
+    {
+        if (configuration is MessagingTaskConfiguration messaging)
+        {
+            if (request.GateType.Contains("schema", StringComparison.OrdinalIgnoreCase))
+            {
+                messaging.HasSchemaValidation = false;
+                if (messaging.SchemaBinding is not null)
+                    messaging.SchemaBinding.IsValidationEnabled = false;
+                return;
+            }
+
+            if (string.Equals(request.Phase, "Response", StringComparison.OrdinalIgnoreCase))
+            {
+                messaging.HasResponseValidation = false;
+                messaging.ResponseValidation = null;
+                return;
+            }
+
+            messaging.HasRequestValidation = false;
+            messaging.RequestValidation = null;
+        }
+        else if (configuration is HttpTaskConfiguration http &&
+                 request.GateType.Contains("schema", StringComparison.OrdinalIgnoreCase))
+        {
+            http.HasSchemaValidation = false;
+            if (http.SchemaBinding is not null)
+                http.SchemaBinding.IsValidationEnabled = false;
+        }
+    }
+
+    private static string RoadmapElementId(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return string.Empty;
+        var separator = value.IndexOf('-');
+        return separator < 0 ? value : value[(separator + 1)..];
+    }
+
     private static Id ParseId(string value)
     {
         return Ulid.TryParse(value, out var parsed)
@@ -1618,6 +3065,18 @@ public sealed class DetailsModel : PageModel
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
+    }
+
+    private static List<int> ParseIntList(string value, IEnumerable<int> fallback)
+    {
+        var parsed = string.IsNullOrWhiteSpace(value)
+            ? []
+            : value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(item => int.TryParse(item, out var number) ? number : 0)
+                .Where(number => number is >= 100 and <= 599)
+                .Distinct()
+                .ToList();
+        return parsed.Count > 0 ? parsed : fallback.Distinct().ToList();
     }
 
     public sealed class CreateStageInput
@@ -1648,6 +3107,8 @@ public sealed class DetailsModel : PageModel
         public string TriggerType { get; set; } = Krackend.Sagas.Orchestrations.Abstractions.Primitives.TriggerType.Event.ToString();
 
         public string Description { get; set; } = string.Empty;
+
+        public bool IsEnabled { get; set; } = true;
 
         [Required]
         [MaxLength(512)]
@@ -1762,6 +3223,206 @@ public sealed class DetailsModel : PageModel
         /// Gets or sets ordered stage identifiers.
         /// </summary>
         public List<string> StageIds { get; set; } = new();
+    }
+
+    public sealed class SaveStageRequest
+    {
+        public string VersionId { get; set; } = string.Empty;
+        public string StageId { get; set; } = string.Empty;
+        public string Key { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
+        public bool IsEnabled { get; set; } = true;
+        public bool HasExecutionCondition { get; set; }
+        public string ConditionExpression { get; set; } = "true";
+    }
+
+    public sealed class SaveStageRouteRequest
+    {
+        public string RouteId { get; set; } = string.Empty;
+        public string Source { get; set; } = string.Empty;
+        public string TargetStageId { get; set; } = string.Empty;
+        public string ConditionExpression { get; set; } = "true";
+    }
+
+    public sealed class DeleteStageRouteRequest
+    {
+        public string RouteId { get; set; } = string.Empty;
+    }
+
+    public sealed class ReorderCompensationStagesRequest
+    {
+        public string OrchestrationId { get; set; } = string.Empty;
+        public string VersionId { get; set; } = string.Empty;
+        public List<string> StageIds { get; set; } = new();
+        public List<ReorderCompensationStageItem> Items { get; set; } = new();
+    }
+
+    public sealed class ReorderCompensationStageItem
+    {
+        public string StageId { get; set; } = string.Empty;
+        public string InsertBeforeForwardStageId { get; set; } = string.Empty;
+    }
+
+    public sealed class ActivateCompensationAnchorRequest
+    {
+        public string OrchestrationId { get; set; } = string.Empty;
+        public string VersionId { get; set; } = string.Empty;
+        public string ForwardNodeId { get; set; } = string.Empty;
+    }
+
+    public sealed class MoveCompensationTaskRequest
+    {
+        public string OrchestrationId { get; set; } = string.Empty;
+        public string VersionId { get; set; } = string.Empty;
+        public string TaskId { get; set; } = string.Empty;
+        public string TargetStageId { get; set; } = string.Empty;
+        public string TargetTaskId { get; set; } = string.Empty;
+        public string ParallelGroupId { get; set; } = string.Empty;
+        public string InsertBeforeForwardTaskId { get; set; } = string.Empty;
+        public bool Before { get; set; }
+    }
+
+    public sealed class ReorderCompensationTasksRequest
+    {
+        public string OrchestrationId { get; set; } = string.Empty;
+        public string VersionId { get; set; } = string.Empty;
+        public string StageId { get; set; } = string.Empty;
+        public List<ReorderCompensationTaskItem> Items { get; set; } = new();
+        public List<ReorderCompensationGroupItem> Groups { get; set; } = new();
+    }
+
+    public sealed class ReorderCompensationTaskItem
+    {
+        public string TaskId { get; set; } = string.Empty;
+        public string ParallelGroupId { get; set; } = string.Empty;
+        public string InsertBeforeForwardTaskId { get; set; } = string.Empty;
+    }
+
+    public sealed class ReorderCompensationGroupItem
+    {
+        public string GroupId { get; set; } = string.Empty;
+        public int Order { get; set; }
+        public string InsertBeforeForwardTaskId { get; set; } = string.Empty;
+    }
+
+    public sealed class SaveCompensationStageRequest
+    {
+        public string OrchestrationId { get; set; } = string.Empty;
+        public string VersionId { get; set; } = string.Empty;
+        public string StageId { get; set; } = string.Empty;
+        public string Key { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
+        public string InsertBeforeForwardStageId { get; set; } = string.Empty;
+        public bool IsEnabled { get; set; } = true;
+        public bool HasExecutionCondition { get; set; }
+        public string ConditionExpression { get; set; } = "true";
+    }
+
+    public sealed class SaveCompensationTaskRequest
+    {
+        public string OrchestrationId { get; set; } = string.Empty;
+        public string VersionId { get; set; } = string.Empty;
+        public string StageId { get; set; } = string.Empty;
+        public string TaskId { get; set; } = string.Empty;
+        public string Key { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public string Notes { get; set; } = string.Empty;
+        public string TaskKind { get; set; } = nameof(Krackend.Sagas.Orchestrations.Abstractions.Primitives.TaskKind.Messaging);
+        public string DispatchType { get; set; } = nameof(TaskDispatchType.FireAndForget);
+        public string Topic { get; set; } = string.Empty;
+        public string MessagingVersion { get; set; } = "1.0.0";
+        public bool HasMessagingSchemaValidation { get; set; }
+        public string MessagingSchemaContractKey { get; set; } = string.Empty;
+        public string MessagingSchemaContractVersion { get; set; } = "1.0.0";
+        public string MessagingSchemaRegistryProviderId { get; set; } = string.Empty;
+        public bool MessagingSchemaStrictMode { get; set; }
+        public string HttpBaseUrlVariableRef { get; set; } = string.Empty;
+        public string HttpRelativePath { get; set; } = string.Empty;
+        public string HttpMethod { get; set; } = "POST";
+        public string HttpExpectedStatusCodes { get; set; } = "200";
+        public bool HttpAllowSyncResponse { get; set; }
+        public bool HasHttpSchemaValidation { get; set; }
+        public string HttpSchemaContractKey { get; set; } = string.Empty;
+        public string HttpSchemaContractVersion { get; set; } = "1.0.0";
+        public string HttpSchemaRegistryProviderId { get; set; } = string.Empty;
+        public bool HttpSchemaStrictMode { get; set; }
+        public string PluginId { get; set; } = string.Empty;
+        public string ParallelGroupId { get; set; } = string.Empty;
+        public string InsertBeforeForwardTaskId { get; set; } = string.Empty;
+        public string OnErrorPolicy { get; set; } = "Stop";
+        public bool IsEnabled { get; set; } = true;
+        public bool HasExecutionCondition { get; set; }
+        public string ConditionExpression { get; set; } = "true";
+        public bool HasTransformation { get; set; }
+        public string TransformationDsl { get; set; } = string.Empty;
+        public bool HasRequestValidation { get; set; }
+        public string RequestValidationDsl { get; set; } = string.Empty;
+        public string RequestValidationErrorCode { get; set; } = "RequestValidationFailed";
+        public bool HasResponseValidation { get; set; }
+        public string ResponseValidationDsl { get; set; } = string.Empty;
+        public string ResponseValidationErrorCode { get; set; } = "ResponseValidationFailed";
+        public bool HasRetryPolicy { get; set; }
+        public int RetryMaxRetries { get; set; }
+        public double RetryDelaySeconds { get; set; } = 1;
+        public string RetryableErrorCodes { get; set; } = string.Empty;
+        public bool RetryStopOnNonRetryableError { get; set; }
+        public bool HasTimeoutPolicy { get; set; }
+        public double TimeoutSeconds { get; set; } = 30;
+        public string TimeoutBehavior { get; set; } = "Fail";
+        public string TimeoutFailErrorCode { get; set; } = "TIMEOUT";
+        public double TimeoutWaitSeconds { get; set; } = 15;
+        public string TimeoutAction { get; set; } = "Block";
+        public int TimeoutReconcileRetries { get; set; } = 3;
+        public double TimeoutReconcileDelaySeconds { get; set; } = 5;
+        public string TimeoutReconcileRetryableErrorCodes { get; set; } = string.Empty;
+        public List<string> Relations { get; set; } = new();
+        public string ActivationPolicy { get; set; } = nameof(CompensationActivationPolicy.AnyCompleted);
+    }
+
+    public sealed class SaveCompensationParallelGroupRequest
+    {
+        public string OrchestrationId { get; set; } = string.Empty;
+        public string VersionId { get; set; } = string.Empty;
+        public string StageId { get; set; } = string.Empty;
+        public string GroupId { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public string ForwardParallelGroupId { get; set; } = string.Empty;
+        public string InsertBeforeForwardTaskId { get; set; } = string.Empty;
+        public string JoinPolicy { get; set; } = nameof(ParallelJoinPolicy.WaitAll);
+        public int? MaxParallelAgents { get; set; }
+    }
+
+    public sealed class SaveCompensationBranchRequest
+    {
+        public string OrchestrationId { get; set; } = string.Empty;
+        public string VersionId { get; set; } = string.Empty;
+        public string StageId { get; set; } = string.Empty;
+        public string BranchId { get; set; } = string.Empty;
+        public string Source { get; set; } = string.Empty;
+        public string TargetStageId { get; set; } = string.Empty;
+        public string ConditionExpression { get; set; } = "true";
+    }
+
+    public sealed class DeleteCompensationElementRequest
+    {
+        public string OrchestrationId { get; set; } = string.Empty;
+        public string VersionId { get; set; } = string.Empty;
+        public string ElementType { get; set; } = string.Empty;
+        public string ElementId { get; set; } = string.Empty;
+    }
+
+    public sealed class DeleteGateRequest
+    {
+        public string OrchestrationId { get; set; } = string.Empty;
+        public string VersionId { get; set; } = string.Empty;
+        public string View { get; set; } = "forward";
+        public string GateType { get; set; } = string.Empty;
+        public string GateId { get; set; } = string.Empty;
+        public string OwnerId { get; set; } = string.Empty;
+        public string StageId { get; set; } = string.Empty;
+        public string Phase { get; set; } = string.Empty;
     }
 
     /// <summary>

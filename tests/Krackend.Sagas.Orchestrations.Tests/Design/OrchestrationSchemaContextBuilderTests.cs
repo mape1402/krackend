@@ -478,6 +478,157 @@ public sealed class OrchestrationSchemaContextBuilderTests
         Assert.Equal("sale-created.undo.request", context.Target.SchemaBinding.ContractKey);
     }
 
+    [Fact]
+    public async Task BuildForCompensationPlanTask_ExposesForwardAndEarlierCompensationSnapshots()
+    {
+        var version = CreateVersion();
+        var planId = Id.New();
+        var firstStageId = Id.New();
+        var targetStageId = Id.New();
+        var release = CompensationPlanTask(firstStageId, "release-stock", 0);
+        var noSnapshot = CompensationPlanTask(firstStageId, "reference-only", 1);
+        ((MessagingTaskConfiguration)noSnapshot.Configuration).ResponseSchemaBinding = BindingWithoutSnapshot(
+            "reference-only.response",
+            SchemaContractKind.CommandResponse);
+        var disabled = CompensationPlanTask(firstStageId, "disabled-cleanup", 2, isEnabled: false);
+        var audit = CompensationPlanTask(targetStageId, "audit-rollback", 0);
+        var target = CompensationPlanTask(targetStageId, "refund-payment", 1);
+        var plan = new CompensationPlanDefinition
+        {
+            Id = planId,
+            OrchestrationVersionId = version.Id,
+            StageDefinitions =
+            [
+                new CompensationStageDefinition
+                {
+                    Id = firstStageId,
+                    CompensationPlanId = planId,
+                    Key = "inventory-rollback",
+                    Name = "Inventory rollback",
+                    Order = 0,
+                    TaskDefinitions = [release, noSnapshot, disabled]
+                },
+                new CompensationStageDefinition
+                {
+                    Id = targetStageId,
+                    CompensationPlanId = planId,
+                    Key = "payment-rollback",
+                    Name = "Payment rollback",
+                    Order = 1,
+                    TaskDefinitions = [audit, target]
+                }
+            ]
+        };
+        var builder = new OrchestrationSchemaContextBuilder();
+
+        var context = await builder.BuildForCompensationPlanTask(version, plan, target.Id);
+
+        Assert.Equal("payment-rollback", context.StageKey);
+        Assert.Equal("refund-payment", context.TaskKey);
+        Assert.Equal("refund_payment_compensation_request", context.Target.Alias);
+        Assert.Equal("refund-payment.request", context.Target.SchemaBinding.ContractKey);
+        Assert.Contains(context.Sources, source => source.Alias == "trigger");
+        Assert.Contains(context.Sources, source => source.Alias == TriggerMetadataAlias);
+        Assert.Contains(context.Sources, source => source.Alias == "reserve_inventory");
+        Assert.Contains(context.Sources, source => source.Alias == "close_sale_reply");
+        Assert.Contains(context.Sources, source => source.Alias == "compensation_release_stock_reply");
+        Assert.Contains(context.Sources, source => source.Alias == "compensation_audit_rollback_reply");
+        Assert.DoesNotContain(context.Sources, source => source.Alias == "compensation_reference_only_reply");
+        Assert.DoesNotContain(context.Sources, source => source.Alias == "compensation_disabled_cleanup_reply");
+        Assert.False(string.IsNullOrWhiteSpace(context.Signature));
+    }
+
+    [Fact]
+    public async Task BuildForCompensationPlanStage_ExposesOnlyEarlierCompensationStages()
+    {
+        var version = CreateVersion();
+        var planId = Id.New();
+        var firstStageId = Id.New();
+        var targetStageId = Id.New();
+        var plan = new CompensationPlanDefinition
+        {
+            Id = planId,
+            OrchestrationVersionId = version.Id,
+            StageDefinitions =
+            [
+                new CompensationStageDefinition
+                {
+                    Id = firstStageId,
+                    CompensationPlanId = planId,
+                    Key = "inventory-rollback",
+                    Name = "Inventory rollback",
+                    Order = 0,
+                    TaskDefinitions = [CompensationPlanTask(firstStageId, "release-stock", 0)]
+                },
+                new CompensationStageDefinition
+                {
+                    Id = targetStageId,
+                    CompensationPlanId = planId,
+                    Key = "payment-rollback",
+                    Name = "Payment rollback",
+                    Order = 1,
+                    TaskDefinitions = [CompensationPlanTask(targetStageId, "refund-payment", 0)]
+                }
+            ]
+        };
+        var builder = new OrchestrationSchemaContextBuilder();
+
+        var context = await builder.BuildForCompensationPlanStage(version, plan, targetStageId);
+
+        Assert.Equal("payment-rollback", context.StageKey);
+        Assert.Equal(string.Empty, context.TaskKey);
+        Assert.Null(context.Target);
+        Assert.Contains(context.Sources, source => source.Alias == "compensation_release_stock_reply");
+        Assert.DoesNotContain(context.Sources, source => source.Alias == "compensation_refund_payment_reply");
+        Assert.False(string.IsNullOrWhiteSpace(context.Signature));
+    }
+
+    [Fact]
+    public async Task CompensationPlanContexts_RejectNullMissingDisabledAndCancelledTargets()
+    {
+        var version = CreateVersion();
+        var planId = Id.New();
+        var stageId = Id.New();
+        var disabledTask = CompensationPlanTask(stageId, "disabled", 0, isEnabled: false);
+        var disabledStage = new CompensationStageDefinition
+        {
+            Id = stageId,
+            CompensationPlanId = planId,
+            Key = "disabled-stage",
+            Name = "Disabled stage",
+            Order = 0,
+            IsEnabled = false,
+            TaskDefinitions = [disabledTask]
+        };
+        var plan = new CompensationPlanDefinition
+        {
+            Id = planId,
+            OrchestrationVersionId = version.Id,
+            StageDefinitions = [disabledStage]
+        };
+        var builder = new OrchestrationSchemaContextBuilder();
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            builder.BuildForCompensationPlanTask(null!, plan, disabledTask.Id));
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            builder.BuildForCompensationPlanTask(version, null!, disabledTask.Id));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            builder.BuildForCompensationPlanTask(version, plan, disabledTask.Id));
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            builder.BuildForCompensationPlanStage(null!, plan, stageId));
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            builder.BuildForCompensationPlanStage(version, null!, stageId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            builder.BuildForCompensationPlanStage(version, plan, stageId));
+
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            builder.BuildForCompensationPlanTask(version, plan, disabledTask.Id, cancellation.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            builder.BuildForCompensationPlanStage(version, plan, stageId, cancellation.Token));
+    }
+
     private static OrchestrationVersion CreateVersion()
     {
         var versionId = Id.New();
@@ -586,6 +737,30 @@ public sealed class OrchestrationSchemaContextBuilderTests
                 Topic = topic,
                 Version = new SemanticVersion(1, 0, 0),
                 RequestSchemaBinding = Binding($"{topic}.request", SchemaContractKind.CommandRequest)
+            }
+        };
+
+    private static CompensationTaskDefinition CompensationPlanTask(
+        Id stageId,
+        string key,
+        int order,
+        bool isEnabled = true)
+        => new()
+        {
+            Id = Id.New(),
+            CompensationStageDefinitionId = stageId,
+            Key = key,
+            Name = key,
+            Order = order,
+            Kind = TaskKind.Messaging,
+            ExecutionMode = TaskExecutionMode.Sequential,
+            IsEnabled = isEnabled,
+            Configuration = new MessagingTaskConfiguration
+            {
+                Topic = $"compensations.{key}",
+                Version = new SemanticVersion(1, 0, 0),
+                RequestSchemaBinding = Binding($"{key}.request", SchemaContractKind.CommandRequest),
+                ResponseSchemaBinding = Binding($"{key}.response", SchemaContractKind.CommandResponse)
             }
         };
 

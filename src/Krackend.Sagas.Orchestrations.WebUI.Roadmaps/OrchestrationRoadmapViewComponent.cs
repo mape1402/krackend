@@ -43,6 +43,8 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
                 InitialZoom = options.InitialZoom,
                 ShowLegend = options.ShowLegend,
                 Size = options.Size,
+                Interaction = options.Interaction,
+                CanEdit = options.CanEdit,
                 Roadmap = options.CompensationRoadmap,
                 Relations = options.Relations,
             };
@@ -57,12 +59,13 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
 
         var document = options.Roadmap.Document;
         if (document.Nodes.Count == 0)
-            return new OrchestrationRoadmapViewModel(options, [], [], [], 720m, 320m);
+            return new OrchestrationRoadmapViewModel(options, [], [], [], [], 720m, 320m);
 
         var nodeOrder = document.Nodes.Select((node, index) => (node.Id, index))
             .ToDictionary(item => item.Id, item => item.index, StringComparer.OrdinalIgnoreCase);
         var renderedNodes = new List<OrchestrationRoadmapRenderNode>(document.Nodes.Count);
         var groups = new List<OrchestrationRoadmapRenderGroup>();
+        var parallelGroups = new List<OrchestrationRoadmapRenderParallelGroup>();
         var triggers = document.Nodes
             .Where(node => node.Kind == OrchestrationRoadmapNodeKind.Trigger)
             .OrderBy(node => nodeOrder[node.Id])
@@ -73,6 +76,13 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
             .ThenBy(node => nodeOrder[node.Id])
             .ToArray();
 
+        var triggerGates = document.Nodes
+            .Where(IsGate)
+            .Where(node => triggers.Any(trigger => Targets(node, trigger.Id)))
+            .GroupBy(node => node.Data.GetValueOrDefault("Target node")!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.OrderBy(ConditionRank).ToArray(),
+                StringComparer.OrdinalIgnoreCase);
+
         var groupY = triggers.Length > 0 ? EntryTop + CardHeight + 116m : CanvasPadding;
         foreach (var stage in stages)
         {
@@ -82,13 +92,19 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
                 .ToArray();
             var layout = LayoutStage(stage, children, CanvasPadding, groupY);
             renderedNodes.AddRange(layout.Nodes);
+            parallelGroups.AddRange(layout.ParallelGroups);
             groups.Add(layout.Group);
             groupY += layout.Group.Height + StageGap;
         }
 
+        decimal TriggerBlockWidth(OrchestrationRoadmapNode trigger)
+            => CardWidth + (triggerGates.TryGetValue(trigger.Id, out var gates)
+                ? gates.Length * (ConditionGap + ConditionWidth)
+                : 0m);
+
         var triggerContentWidth = triggers.Length == 0
             ? 0m
-            : (triggers.Length * CardWidth) + ((triggers.Length - 1) * TriggerGap);
+            : triggers.Sum(TriggerBlockWidth) + ((triggers.Length - 1) * TriggerGap);
         var commonGroupWidth = Math.Max(720m, Math.Max(triggerContentWidth + (StagePadding * 2m),
             groups.Count == 0 ? 0m : groups.Max(group => group.Width)));
 
@@ -103,8 +119,23 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         {
             var triggerX = CanvasPadding + ((commonGroupWidth - triggerContentWidth) / 2m);
             for (var index = 0; index < triggers.Length; index++)
-                renderedNodes.Add(RenderNode(triggers[index],
-                    triggerX + (index * (CardWidth + TriggerGap)), EntryTop, CardWidth, CardHeight));
+            {
+                var trigger = triggers[index];
+                renderedNodes.Add(RenderNode(trigger, triggerX, EntryTop, CardWidth, CardHeight));
+                triggerX += CardWidth;
+                if (triggerGates.TryGetValue(trigger.Id, out var gates))
+                {
+                    foreach (var gate in gates)
+                    {
+                        triggerX += ConditionGap;
+                        renderedNodes.Add(RenderNode(gate, triggerX,
+                            EntryTop + ((CardHeight - ConditionHeight) / 2m),
+                            ConditionWidth, ConditionHeight));
+                        triggerX += ConditionWidth;
+                    }
+                }
+                triggerX += TriggerGap;
+            }
         }
 
         var positioned = renderedNodes.Select(node => node.Node.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -123,30 +154,31 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         var canvasHeight = Math.Max(360m, Math.Max(
             renderedNodes.Max(node => node.Y + node.Height),
             groups.Count == 0 ? 0m : groups.Max(group => group.Y + group.Height)) + CanvasPadding);
-        return new OrchestrationRoadmapViewModel(options, groups, renderedNodes, edges, canvasWidth, canvasHeight);
+        return new OrchestrationRoadmapViewModel(options, groups, parallelGroups, renderedNodes, edges, canvasWidth, canvasHeight);
     }
 
     private static StageLayout LayoutStage(OrchestrationRoadmapNode stage,
         IReadOnlyList<OrchestrationRoadmapNode> children, decimal frameX, decimal frameY)
     {
         var nodes = new List<OrchestrationRoadmapRenderNode>(children.Count + 1);
-        var conditionChildren = children.Where(node => node.Kind == OrchestrationRoadmapNodeKind.Condition).ToArray();
-        var stageConditions = conditionChildren.Where(node => Targets(node, stage.Id))
+        var parallelGroups = new List<OrchestrationRoadmapRenderParallelGroup>();
+        var gateChildren = children.Where(IsGate).ToArray();
+        var stageConditions = gateChildren.Where(node => Targets(node, stage.Id))
             .OrderBy(ConditionRank)
             .ToArray();
-        var conditionsByTarget = conditionChildren
+        var gatesByTarget = gateChildren
             .Where(node => !string.IsNullOrWhiteSpace(node.Data.GetValueOrDefault("Target node")))
             .GroupBy(node => node.Data.GetValueOrDefault("Target node")!, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.OrderBy(ConditionRank).ToArray(),
                 StringComparer.OrdinalIgnoreCase);
-        var placedConditions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var placedGates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         var entryY = frameY + StagePadding;
         var entranceX = frameX + StagePadding;
         foreach (var condition in stageConditions)
         {
             nodes.Add(RenderNode(condition, entranceX, entryY, ConditionWidth, ConditionHeight));
-            placedConditions.Add(condition.Id);
+            placedGates.Add(condition.Id);
             entranceX += ConditionWidth + ConditionGap;
         }
 
@@ -154,35 +186,69 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         var stageNode = RenderNode(stage, frameX + StagePadding, stageY, CardWidth, CardHeight);
         nodes.Add(stageNode);
 
-        var flowY = stageNode.Y + CardHeight + 74m;
+        var flowChildren = children.Where(node => !IsGate(node)).ToArray();
+        var maximumLaneCount = 1;
+        for (var childIndex = 0; childIndex < flowChildren.Length; childIndex++)
+        {
+            if (flowChildren[childIndex].Kind != OrchestrationRoadmapNodeKind.ParallelSplit) continue;
+            var matchingJoin = FindJoin(flowChildren, childIndex + 1);
+            var parallelEnd = matchingJoin >= 0 ? matchingJoin : flowChildren.Length;
+            maximumLaneCount = Math.Max(maximumLaneCount, flowChildren
+                .Skip(childIndex + 1)
+                .Take(parallelEnd - childIndex - 1)
+                .Count(node => node.Kind == OrchestrationRoadmapNodeKind.Task));
+            childIndex = matchingJoin >= 0 ? matchingJoin : parallelEnd - 1;
+        }
+
+        var maximumLaneHeight = (maximumLaneCount * CardHeight) +
+            (Math.Max(0, maximumLaneCount - 1) * LaneGap);
+        var flowTop = stageNode.Y + CardHeight + 74m;
+        var flowCenterY = flowTop + (maximumLaneHeight / 2m);
+        var flowY = flowCenterY - (CardHeight / 2m);
         var cursorX = frameX + StagePadding;
-        var flowChildren = children.Where(node => node.Kind != OrchestrationRoadmapNodeKind.Condition).ToArray();
         var flowBottom = flowY + CardHeight;
 
-        decimal ConditionPrefix(OrchestrationRoadmapNode task)
-            => conditionsByTarget.TryGetValue(task.Id, out var conditions)
-                ? conditions.Length * (ConditionWidth + ConditionGap)
+        decimal GatePrefix(OrchestrationRoadmapNode task)
+            => gatesByTarget.TryGetValue(task.Id, out var gates)
+                ? gates.Count(IsBeforeGate) * (ConditionWidth + ConditionGap)
+                : 0m;
+
+        decimal GateSuffix(OrchestrationRoadmapNode task)
+            => gatesByTarget.TryGetValue(task.Id, out var gates)
+                ? gates.Count(gate => !IsBeforeGate(gate)) * (ConditionWidth + ConditionGap)
                 : 0m;
 
         TaskBlock PlaceTask(OrchestrationRoadmapNode task, decimal startX, decimal taskY,
             decimal? reservedPrefix = null)
         {
-            var prefix = ConditionPrefix(task);
+            var prefix = GatePrefix(task);
             var taskOffset = Math.Max(prefix, reservedPrefix ?? prefix);
             var blockX = startX + taskOffset - prefix;
-            if (conditionsByTarget.TryGetValue(task.Id, out var taskConditions))
+            if (gatesByTarget.TryGetValue(task.Id, out var taskGates))
             {
-                foreach (var condition in taskConditions)
+                foreach (var gate in taskGates.Where(IsBeforeGate))
                 {
-                    nodes.Add(RenderNode(condition, blockX, taskY + ((CardHeight - ConditionHeight) / 2m),
+                    nodes.Add(RenderNode(gate, blockX, taskY + ((CardHeight - ConditionHeight) / 2m),
                         ConditionWidth, ConditionHeight));
-                    placedConditions.Add(condition.Id);
+                    placedGates.Add(gate.Id);
                     blockX += ConditionWidth + ConditionGap;
                 }
             }
 
             nodes.Add(RenderNode(task, blockX, taskY, CardWidth, CardHeight));
-            return new TaskBlock(taskOffset + CardWidth, taskY + CardHeight);
+            blockX += CardWidth + ConditionGap;
+            if (gatesByTarget.TryGetValue(task.Id, out taskGates))
+            {
+                foreach (var gate in taskGates.Where(gate => !IsBeforeGate(gate)))
+                {
+                    nodes.Add(RenderNode(gate, blockX, taskY + ((CardHeight - ConditionHeight) / 2m),
+                        ConditionWidth, ConditionHeight));
+                    placedGates.Add(gate.Id);
+                    blockX += ConditionWidth + ConditionGap;
+                }
+            }
+
+            return new TaskBlock(taskOffset + CardWidth + GateSuffix(task), taskY + CardHeight);
         }
 
         for (var index = 0; index < flowChildren.Length; index++)
@@ -211,26 +277,46 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
             var tasks = flowChildren.Skip(index + 1).Take(groupEnd - index - 1)
                 .Where(node => node.Kind == OrchestrationRoadmapNodeKind.Task)
                 .ToArray();
-            nodes.Add(RenderNode(child, cursorX, flowY + ((CardHeight - ConnectorHeight) / 2m),
+            var laneContentHeight = (Math.Max(1, tasks.Length) * CardHeight) +
+                (Math.Max(0, tasks.Length - 1) * LaneGap);
+            var laneTop = flowCenterY - (laneContentHeight / 2m);
+            var connectorY = flowCenterY - (ConnectorHeight / 2m);
+            nodes.Add(RenderNode(child, cursorX, connectorY,
                 ConnectorWidth, ConnectorHeight));
             cursorX += ConnectorWidth + FlowGap;
 
             var laneX = cursorX;
-            var laneWidth = 0m;
-            var reservedPrefix = tasks.Length == 0 ? 0m : tasks.Max(ConditionPrefix);
+            var laneWidth = tasks.Length == 0 ? CardWidth : 0m;
+            var reservedPrefix = tasks.Length == 0 ? 0m : tasks.Max(GatePrefix);
             for (var lane = 0; lane < tasks.Length; lane++)
             {
-                var laneY = flowY + (lane * (CardHeight + LaneGap));
+                var laneY = laneTop + (lane * (CardHeight + LaneGap));
                 var block = PlaceTask(tasks[lane], laneX, laneY, reservedPrefix);
                 laneWidth = Math.Max(laneWidth, block.Width);
                 flowBottom = Math.Max(flowBottom, block.Bottom);
             }
+            var groupId = child.Data.GetValueOrDefault("Group") ??
+                child.Id.Replace("parallel-split-", string.Empty, StringComparison.OrdinalIgnoreCase);
+            var groupName = child.Data.GetValueOrDefault("Group name") ?? "Parallel group";
+            // Keep a dedicated footer below the lanes. The add-task affordance belongs to
+            // the group, but must never overlay its last task.
+            var groupHeight = laneContentHeight + 82m;
+            parallelGroups.Add(new OrchestrationRoadmapRenderParallelGroup(
+                groupId,
+                stage.Id,
+                groupName,
+                laneX - 24m,
+                laneTop - 30m,
+                laneWidth + 48m,
+                groupHeight,
+                tasks.Length));
+            flowBottom = Math.Max(flowBottom, laneTop - 30m + groupHeight);
             cursorX += laneWidth + FlowGap;
 
             if (joinIndex >= 0)
             {
                 var join = flowChildren[joinIndex];
-                nodes.Add(RenderNode(join, cursorX, flowY + ((CardHeight - ConnectorHeight) / 2m),
+                nodes.Add(RenderNode(join, cursorX, connectorY,
                     ConnectorWidth, ConnectorHeight));
                 cursorX += ConnectorWidth + FlowGap;
                 index = joinIndex;
@@ -241,25 +327,31 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
             }
         }
 
-        var looseConditions = conditionChildren.Where(condition => !placedConditions.Contains(condition.Id)).ToArray();
-        if (looseConditions.Length > 0)
+        var looseGates = gateChildren.Where(gate => !placedGates.Contains(gate.Id)).ToArray();
+        if (looseGates.Length > 0)
         {
             var looseY = flowBottom + 48m;
             var looseX = frameX + StagePadding;
-            foreach (var condition in looseConditions)
+            foreach (var gate in looseGates)
             {
-                nodes.Add(RenderNode(condition, looseX, looseY, ConditionWidth, ConditionHeight));
+                nodes.Add(RenderNode(gate, looseX, looseY, ConditionWidth, ConditionHeight));
                 looseX += ConditionWidth + FlowGap;
             }
         }
 
         var contentRight = Math.Max(stageNode.X + stageNode.Width, nodes.Max(node => node.X + node.Width));
-        var contentBottom = Math.Max(stageNode.Y + stageNode.Height, nodes.Max(node => node.Y + node.Height));
+        // An empty stage still needs a real flow row. The designer renders its first-item
+        // insertion slot there; reserving the row in layout keeps the control inside the
+        // stage frame instead of overlaying the stage card.
+        var emptyFlowBottom = flowChildren.Length == 0 ? flowY + 46m : 0m;
+        var contentBottom = Math.Max(flowBottom,
+            Math.Max(emptyFlowBottom,
+                Math.Max(stageNode.Y + stageNode.Height, nodes.Max(node => node.Y + node.Height))));
         var width = Math.Max(720m, contentRight - frameX + StagePadding);
         var height = contentBottom - frameY + StagePadding;
         var order = Number(stage.Data.GetValueOrDefault("Order"));
         var label = order == int.MaxValue ? "Stage" : $"Stage {order}";
-        return new StageLayout(new OrchestrationRoadmapRenderGroup(stage.Id, label, frameX, frameY, width, height), nodes);
+        return new StageLayout(new OrchestrationRoadmapRenderGroup(stage.Id, label, frameX, frameY, width, height), nodes, parallelGroups);
     }
 
     private static void CenterStageEntrance(List<OrchestrationRoadmapRenderNode> nodes,
@@ -272,7 +364,7 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
 
         var conditions = nodes
             .Select((node, index) => (Node: node, Index: index))
-            .Where(item => item.Node.Node.Kind == OrchestrationRoadmapNodeKind.Condition && Targets(item.Node.Node, stageNodeId))
+            .Where(item => IsGate(item.Node.Node) && Targets(item.Node.Node, stageNodeId))
             .OrderBy(item => ConditionRank(item.Node.Node))
             .ThenBy(item => nodeOrder[item.Node.Node.Id])
             .ToArray();
@@ -290,9 +382,26 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         => string.Equals(condition.Data.GetValueOrDefault("Target node"), targetNodeId,
             StringComparison.OrdinalIgnoreCase);
 
+    private static bool IsGate(OrchestrationRoadmapNode node)
+        => node.Kind is OrchestrationRoadmapNodeKind.Condition
+            or OrchestrationRoadmapNodeKind.Transformation
+            or OrchestrationRoadmapNodeKind.Validation;
+
+    private static bool IsBeforeGate(OrchestrationRoadmapNode node)
+        => !string.Equals(node.Data.GetValueOrDefault("Gate position"), "After", StringComparison.OrdinalIgnoreCase);
+
     private static int ConditionRank(OrchestrationRoadmapNode condition)
-        => string.Equals(condition.Data.GetValueOrDefault("Condition kind"), "Branch route",
-            StringComparison.OrdinalIgnoreCase) ? 0 : 1;
+        => condition.Kind switch
+        {
+            OrchestrationRoadmapNodeKind.Condition when string.Equals(
+                condition.Data.GetValueOrDefault("Condition kind"), "Branch route",
+                StringComparison.OrdinalIgnoreCase) => 0,
+            OrchestrationRoadmapNodeKind.Condition => 10,
+            OrchestrationRoadmapNodeKind.Transformation => 20,
+            OrchestrationRoadmapNodeKind.Validation when IsBeforeGate(condition) => 30,
+            OrchestrationRoadmapNodeKind.Validation => 40,
+            _ => 50
+        };
 
     private static int FindJoin(IReadOnlyList<OrchestrationRoadmapNode> children, int start)
     {
@@ -305,7 +414,8 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
     {
         OrchestrationRoadmapNodeKind.ParallelSplit or OrchestrationRoadmapNodeKind.ParallelJoin
             => (ConnectorWidth, ConnectorHeight),
-        OrchestrationRoadmapNodeKind.Condition => (ConditionWidth, ConditionHeight),
+        OrchestrationRoadmapNodeKind.Condition or OrchestrationRoadmapNodeKind.Transformation
+            or OrchestrationRoadmapNodeKind.Validation => (ConditionWidth, ConditionHeight),
         _ => (CardWidth, CardHeight)
     };
 
@@ -318,6 +428,9 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         IReadOnlyDictionary<string, OrchestrationRoadmapRenderNode> nodes)
     {
         var routes = edges
+            .GroupBy(edge => $"{edge.FromNodeId}\u001f{edge.ToNodeId}\u001f{edge.Label}\u001f{edge.IsBranch}",
+                StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First())
             .Where(edge => nodes.ContainsKey(edge.FromNodeId) && nodes.ContainsKey(edge.ToNodeId))
             .Select(edge => new EdgeRoute(edge, nodes[edge.FromNodeId], nodes[edge.ToNodeId],
                 Orientation(nodes[edge.FromNodeId], nodes[edge.ToNodeId])))
@@ -439,6 +552,8 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         OrchestrationRoadmapNodeKind.Stage => "stage",
         OrchestrationRoadmapNodeKind.Task => "task",
         OrchestrationRoadmapNodeKind.Condition => "condition",
+        OrchestrationRoadmapNodeKind.Transformation => "transformation",
+        OrchestrationRoadmapNodeKind.Validation => "validation",
         OrchestrationRoadmapNodeKind.ParallelSplit => "parallel split",
         OrchestrationRoadmapNodeKind.ParallelJoin => "parallel join",
         _ => "node"
@@ -449,6 +564,8 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         OrchestrationRoadmapNodeKind.ParallelSplit => "Fork",
         OrchestrationRoadmapNodeKind.ParallelJoin => "Join",
         OrchestrationRoadmapNodeKind.Condition => "Condition",
+        OrchestrationRoadmapNodeKind.Transformation => "Transformation",
+        OrchestrationRoadmapNodeKind.Validation => "Validation",
         _ => node.Data.GetValueOrDefault("Element") ?? node.Kind.ToString()
     };
 
@@ -458,7 +575,9 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
             return CountMeta(node.Data.GetValueOrDefault("Tasks"), "task", "tasks");
         if (node.Kind is OrchestrationRoadmapNodeKind.ParallelSplit or OrchestrationRoadmapNodeKind.ParallelJoin)
             return CountMeta(node.Data.GetValueOrDefault("Tasks"), "lane", "lanes");
-        if (node.Kind == OrchestrationRoadmapNodeKind.Condition)
+        if (node.Kind is OrchestrationRoadmapNodeKind.Condition
+            or OrchestrationRoadmapNodeKind.Transformation
+            or OrchestrationRoadmapNodeKind.Validation)
             return node.Data.GetValueOrDefault("Expression") ?? node.Data.GetValueOrDefault("Engine");
         if (node.Kind == OrchestrationRoadmapNodeKind.Task)
             return node.Data.GetValueOrDefault("Kind") ?? node.Data.GetValueOrDefault("Execution");
@@ -471,7 +590,8 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
     private static string N(decimal value) => value.ToString("0.##", CultureInfo.InvariantCulture);
 
     private sealed record StageLayout(OrchestrationRoadmapRenderGroup Group,
-        IReadOnlyList<OrchestrationRoadmapRenderNode> Nodes);
+        IReadOnlyList<OrchestrationRoadmapRenderNode> Nodes,
+        IReadOnlyList<OrchestrationRoadmapRenderParallelGroup> ParallelGroups);
 
     private sealed record TaskBlock(decimal Width, decimal Bottom);
 

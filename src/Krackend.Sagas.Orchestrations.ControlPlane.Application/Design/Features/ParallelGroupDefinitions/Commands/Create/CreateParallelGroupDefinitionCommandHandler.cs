@@ -33,11 +33,14 @@ public sealed class CreateParallelGroupDefinitionCommandHandler : IRequestHandle
             ? Id.New()
             : PrimitiveParser.ParseId(request.Id);
 
+        var stageId = PrimitiveParser.ParseId(request.StageDefinitionId);
+        var existing = await _repository.GetAll(stageId, cancellationToken);
         ParallelGroupDefinition model = new()
         {
             Id = id,
-            StageDefinitionId = PrimitiveParser.ParseId(request.StageDefinitionId),
+            StageDefinitionId = stageId,
             Name = request.Name ?? string.Empty,
+            Order = request.Order ?? existing.Select(group => group.Order).DefaultIfEmpty(-1).Max() + 1,
             JoinPolicy = request.JoinPolicy,
             MaxParallelAgents = request.MaxParallelAgents,
         };

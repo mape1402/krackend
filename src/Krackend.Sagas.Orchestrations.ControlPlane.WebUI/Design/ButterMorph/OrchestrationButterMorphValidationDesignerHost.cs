@@ -6,6 +6,9 @@ using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ConditionConfigurations;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TriggerChannels;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ValidationConfigurations;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 
 /// <summary>
 /// Provides ButterMorph validation designer integration for orchestration execution conditions.
@@ -19,6 +22,7 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
     private readonly IOrchestrationButterMorphDesignerContextParser _contextParser;
     private readonly IOrchestrationButterMorphSchemaImporter _schemaImporter;
     private readonly IOrchestrationButterMorphSourceMetadataFactory _sourceMetadataFactory;
+    private readonly ICompensationPlanRepository _compensationPlanRepository;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="OrchestrationButterMorphValidationDesignerHost"/> class.
@@ -37,7 +41,8 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
         ITriggerBindingApplicationService triggerBindingApplicationService,
         IOrchestrationButterMorphDesignerContextParser contextParser,
         IOrchestrationButterMorphSchemaImporter schemaImporter,
-        IOrchestrationButterMorphSourceMetadataFactory sourceMetadataFactory)
+        IOrchestrationButterMorphSourceMetadataFactory sourceMetadataFactory,
+        ICompensationPlanRepository compensationPlanRepository = null)
     {
         _schemaContextService = schemaContextService ?? throw new ArgumentNullException(nameof(schemaContextService));
         _stageApplicationService = stageApplicationService ?? throw new ArgumentNullException(nameof(stageApplicationService));
@@ -46,6 +51,7 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
         _contextParser = contextParser ?? throw new ArgumentNullException(nameof(contextParser));
         _schemaImporter = schemaImporter ?? throw new ArgumentNullException(nameof(schemaImporter));
         _sourceMetadataFactory = sourceMetadataFactory ?? throw new ArgumentNullException(nameof(sourceMetadataFactory));
+        _compensationPlanRepository = compensationPlanRepository;
     }
 
     /// <inheritdoc />
@@ -53,6 +59,18 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
     {
         try
         {
+            if (_contextParser.TryParseCompensationPlanStageExecutionCondition(request.ContextKey, out var planStageContext))
+                return await LoadCompensationPlanStageCondition(planStageContext);
+
+            if (_contextParser.TryParseCompensationPlanTaskExecutionCondition(request.ContextKey, out var planTaskContext))
+                return await LoadCompensationPlanTaskCondition(planTaskContext);
+
+            if (_contextParser.TryParseCompensationPlanTaskRequestValidation(request.ContextKey, out var planRequestContext))
+                return await LoadCompensationPlanTaskValidation(planRequestContext, false);
+
+            if (_contextParser.TryParseCompensationPlanTaskResponseValidation(request.ContextKey, out var planResponseContext))
+                return await LoadCompensationPlanTaskValidation(planResponseContext, true);
+
             if (_contextParser.TryParseStageExecutionCondition(request.ContextKey, out var stageContext))
             {
                 return await LoadStageCondition(stageContext);
@@ -61,6 +79,21 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
             if (_contextParser.TryParseTaskExecutionCondition(request.ContextKey, out var taskContext))
             {
                 return await LoadTaskCondition(taskContext);
+            }
+
+            if (_contextParser.TryParseTaskRequestValidation(request.ContextKey, out var requestValidationContext))
+            {
+                return await LoadTaskPayloadValidation(requestValidationContext, false);
+            }
+
+            if (_contextParser.TryParseTaskResponseValidation(request.ContextKey, out var responseValidationContext))
+            {
+                return await LoadTaskPayloadValidation(responseValidationContext, true);
+            }
+
+            if (_contextParser.TryParseTriggerInputValidation(request.ContextKey, out var triggerValidationContext))
+            {
+                return await LoadTriggerInputValidation(triggerValidationContext);
             }
 
             if (_contextParser.TryParseTaskCompensationExecutionCondition(request.ContextKey, out var taskCompensationContext))
@@ -104,13 +137,41 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
             }
 
             ButterMorphValidationDesignerSaveResult result;
-            if (_contextParser.TryParseStageExecutionCondition(request.ContextKey, out var stageContext))
+            if (_contextParser.TryParseCompensationPlanStageExecutionCondition(request.ContextKey, out var planStageContext))
+            {
+                result = await SaveCompensationPlanStageCondition(request, planStageContext);
+            }
+            else if (_contextParser.TryParseCompensationPlanTaskExecutionCondition(request.ContextKey, out var planTaskContext))
+            {
+                result = await SaveCompensationPlanTaskCondition(request, planTaskContext);
+            }
+            else if (_contextParser.TryParseCompensationPlanTaskRequestValidation(request.ContextKey, out var planRequestContext))
+            {
+                result = await SaveCompensationPlanTaskValidation(request, planRequestContext, false);
+            }
+            else if (_contextParser.TryParseCompensationPlanTaskResponseValidation(request.ContextKey, out var planResponseContext))
+            {
+                result = await SaveCompensationPlanTaskValidation(request, planResponseContext, true);
+            }
+            else if (_contextParser.TryParseStageExecutionCondition(request.ContextKey, out var stageContext))
             {
                 result = await SaveStageCondition(request, stageContext);
             }
             else if (_contextParser.TryParseTaskExecutionCondition(request.ContextKey, out var taskContext))
             {
                 result = await SaveTaskCondition(request, taskContext);
+            }
+            else if (_contextParser.TryParseTaskRequestValidation(request.ContextKey, out var requestValidationContext))
+            {
+                result = await SaveTaskPayloadValidation(request, requestValidationContext, false);
+            }
+            else if (_contextParser.TryParseTaskResponseValidation(request.ContextKey, out var responseValidationContext))
+            {
+                result = await SaveTaskPayloadValidation(request, responseValidationContext, true);
+            }
+            else if (_contextParser.TryParseTriggerInputValidation(request.ContextKey, out var triggerValidationContext))
+            {
+                result = await SaveTriggerInputValidation(request, triggerValidationContext);
             }
             else if (_contextParser.TryParseTaskCompensationExecutionCondition(request.ContextKey, out var taskCompensationContext))
             {
@@ -147,6 +208,117 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
             return CreateSaveFailure(exception.Message);
         }
     }
+
+    private async Task<ButterMorphValidationDesignerLoadResult> LoadCompensationPlanStageCondition(
+        OrchestrationButterMorphDesignerContext designerContext)
+    {
+        var schemaContext = await _schemaContextService.GetForCompensationPlanStage(
+            new GetCompensationPlanStageSchemaContextQuery(
+                designerContext.OrchestrationVersionId, designerContext.StageDefinitionId));
+        var plan = await GetCompensationPlan(designerContext.OrchestrationVersionId);
+        var stage = FindCompensationStage(plan, designerContext.StageDefinitionId);
+        return LoadCondition(schemaContext,
+            (stage.ExecutionCondition?.Configuration as DslConditionConfiguration)?.Expression.ToString() ?? string.Empty);
+    }
+
+    private async Task<ButterMorphValidationDesignerLoadResult> LoadCompensationPlanTaskCondition(
+        OrchestrationButterMorphDesignerContext designerContext)
+    {
+        var schemaContext = await GetCompensationTaskSchemaContext(designerContext);
+        var plan = await GetCompensationPlan(designerContext.OrchestrationVersionId);
+        var task = FindCompensationTask(plan, designerContext.TaskDefinitionId);
+        return LoadCondition(schemaContext,
+            (task.ExecutionCondition?.Configuration as DslConditionConfiguration)?.Expression.ToString() ?? string.Empty);
+    }
+
+    private async Task<ButterMorphValidationDesignerLoadResult> LoadCompensationPlanTaskValidation(
+        OrchestrationButterMorphDesignerContext designerContext,
+        bool response)
+    {
+        var schemaContext = await GetCompensationTaskSchemaContext(designerContext);
+        var plan = await GetCompensationPlan(designerContext.OrchestrationVersionId);
+        var task = FindCompensationTask(plan, designerContext.TaskDefinitionId);
+        if (task.Configuration is not MessagingTaskConfiguration messaging)
+            return CreateLoadFailure("Payload validation is available only for messaging compensation tasks.");
+        var validation = response ? messaging.ResponseValidation : messaging.RequestValidation;
+        return LoadCondition(schemaContext,
+            (validation?.Configuration as DslValidationConfiguration)?.Dsl ?? string.Empty);
+    }
+
+    private async Task<ButterMorphValidationDesignerSaveResult> SaveCompensationPlanStageCondition(
+        ButterMorphValidationDesignerSaveRequest request,
+        OrchestrationButterMorphDesignerContext designerContext)
+    {
+        var plan = await GetCompensationPlan(designerContext.OrchestrationVersionId);
+        var stage = FindCompensationStage(plan, designerContext.StageDefinitionId);
+        stage.ExecutionCondition = CreateCondition(request.DslContent);
+        stage.HasExecutionCondition = stage.ExecutionCondition is not null;
+        await _compensationPlanRepository.Upsert(plan);
+        return CreateSaveSuccess("Compensation stage condition saved.");
+    }
+
+    private async Task<ButterMorphValidationDesignerSaveResult> SaveCompensationPlanTaskCondition(
+        ButterMorphValidationDesignerSaveRequest request,
+        OrchestrationButterMorphDesignerContext designerContext)
+    {
+        var plan = await GetCompensationPlan(designerContext.OrchestrationVersionId);
+        var task = FindCompensationTask(plan, designerContext.TaskDefinitionId);
+        task.ExecutionCondition = CreateCondition(request.DslContent);
+        task.HasExecutionCondition = task.ExecutionCondition is not null;
+        await _compensationPlanRepository.Upsert(plan);
+        return CreateSaveSuccess("Compensation task condition saved.");
+    }
+
+    private async Task<ButterMorphValidationDesignerSaveResult> SaveCompensationPlanTaskValidation(
+        ButterMorphValidationDesignerSaveRequest request,
+        OrchestrationButterMorphDesignerContext designerContext,
+        bool response)
+    {
+        var plan = await GetCompensationPlan(designerContext.OrchestrationVersionId);
+        var task = FindCompensationTask(plan, designerContext.TaskDefinitionId);
+        if (task.Configuration is not MessagingTaskConfiguration messaging)
+            return CreateSaveFailure("Payload validation is available only for messaging compensation tasks.");
+        var current = response ? messaging.ResponseValidation : messaging.RequestValidation;
+        var validation = CreateValidation(request.DslContent, current?.ErrorCode ??
+            (response ? "ResponseValidationFailed" : "RequestValidationFailed"));
+        if (response)
+        {
+            messaging.ResponseValidation = validation;
+            messaging.HasResponseValidation = validation is not null;
+        }
+        else
+        {
+            messaging.RequestValidation = validation;
+            messaging.HasRequestValidation = validation is not null;
+        }
+        await _compensationPlanRepository.Upsert(plan);
+        return CreateSaveSuccess($"Compensation task {(response ? "response" : "request")} validation saved.");
+    }
+
+    private Task<OrchestrationSchemaContext> GetCompensationTaskSchemaContext(
+        OrchestrationButterMorphDesignerContext designerContext)
+        => _schemaContextService.GetForCompensationPlanTask(new GetCompensationPlanTaskSchemaContextQuery(
+            designerContext.OrchestrationVersionId, designerContext.TaskDefinitionId));
+
+    private async Task<CompensationPlanDefinition> GetCompensationPlan(string versionId)
+    {
+        if (_compensationPlanRepository is null)
+            throw new InvalidOperationException("Compensation-plan storage is not configured.");
+        return await _compensationPlanRepository.GetByVersionId(new Id(Ulid.Parse(versionId)))
+            ?? throw new InvalidOperationException("The orchestration version does not define a compensation plan.");
+    }
+
+    private static CompensationStageDefinition FindCompensationStage(CompensationPlanDefinition plan, string stageId)
+        => plan.StageDefinitions.SingleOrDefault(stage => stage.Id == new Id(Ulid.Parse(stageId)))
+            ?? throw new InvalidOperationException("The compensation stage was not found.");
+
+    private static CompensationTaskDefinition FindCompensationTask(CompensationPlanDefinition plan, string taskId)
+        => plan.StageDefinitions.SelectMany(stage => stage.TaskDefinitions)
+            .SingleOrDefault(task => task.Id == new Id(Ulid.Parse(taskId)))
+            ?? throw new InvalidOperationException("The compensation task was not found.");
+
+    private static ButterMorphValidationDesignerSaveResult CreateSaveSuccess(string message)
+        => new() { Succeeded = true, Message = message };
 
     private async Task<ButterMorphValidationDesignerLoadResult> LoadStageCondition(
         OrchestrationButterMorphDesignerContext designerContext)
@@ -185,6 +357,54 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
         return LoadCondition(
             schemaContext,
             (task?.CompensationDefinition?.ExecutionCondition?.Configuration as DslConditionConfiguration)?.Expression.ToString() ?? string.Empty);
+    }
+
+    private async Task<ButterMorphValidationDesignerLoadResult> LoadTaskPayloadValidation(
+        OrchestrationButterMorphDesignerContext designerContext,
+        bool response)
+    {
+        var schemaContext = await _schemaContextService.GetForTask(new GetTaskSchemaContextQuery(
+            designerContext.OrchestrationVersionId,
+            designerContext.TaskDefinitionId));
+        var task = await _taskApplicationService.GetById(new GetTaskDefinitionByIdQuery(designerContext.TaskDefinitionId));
+        var messaging = task?.Configuration as MessagingTaskConfiguration;
+        var validation = response ? messaging?.ResponseValidation : messaging?.RequestValidation;
+        return LoadCondition(
+            schemaContext,
+            (validation?.Configuration as DslValidationConfiguration)?.Dsl ?? string.Empty);
+    }
+
+    private async Task<ButterMorphValidationDesignerLoadResult> LoadTriggerInputValidation(
+        OrchestrationButterMorphDesignerContext designerContext)
+    {
+        var trigger = await _triggerBindingApplicationService.GetById(
+            new GetTriggerBindingByIdQuery(designerContext.TriggerBindingId));
+        if (trigger?.TriggerChannel is not EventTriggerChannel channel)
+            return CreateLoadFailure("Trigger input validation requires an event trigger.");
+
+        var sources = channel.SchemaBinding is null
+            ? Array.Empty<OrchestrationSchemaSource>()
+            : new[]
+            {
+                new OrchestrationSchemaSource
+                {
+                    Alias = "trigger",
+                    SourceKind = OrchestrationSchemaContextSourceKind.Trigger,
+                    SchemaBinding = channel.SchemaBinding
+                }
+            };
+        var schemaContext = new OrchestrationSchemaContext
+        {
+            OrchestrationVersionId = designerContext.OrchestrationVersionId,
+            OrchestrationVersion = string.Empty,
+            StageKey = string.Empty,
+            TaskKey = trigger.Key,
+            Signature = channel.SchemaBinding?.Snapshot?.ContentHash ?? $"trigger:{designerContext.TriggerBindingId}",
+            Sources = sources
+        };
+        return LoadCondition(
+            schemaContext,
+            (channel.Validation?.Configuration as DslValidationConfiguration)?.Dsl ?? string.Empty);
     }
 
     private async Task<ButterMorphValidationDesignerLoadResult> LoadTriggerCompensationCondition(
@@ -270,6 +490,70 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
         };
     }
 
+    private async Task<ButterMorphValidationDesignerSaveResult> SaveTaskPayloadValidation(
+        ButterMorphValidationDesignerSaveRequest request,
+        OrchestrationButterMorphDesignerContext designerContext,
+        bool response)
+    {
+        var task = await _taskApplicationService.GetById(new GetTaskDefinitionByIdQuery(designerContext.TaskDefinitionId));
+        if (task?.Configuration is not MessagingTaskConfiguration messaging)
+            return CreateSaveFailure("Payload validation is available only for messaging tasks.");
+
+        var current = response ? messaging.ResponseValidation : messaging.RequestValidation;
+        var validation = CreateValidation(request.DslContent, current?.ErrorCode ??
+            (response ? "ResponseValidationFailed" : "RequestValidationFailed"));
+        if (response)
+        {
+            messaging.ResponseValidation = validation;
+            messaging.HasResponseValidation = validation is not null;
+        }
+        else
+        {
+            messaging.RequestValidation = validation;
+            messaging.HasRequestValidation = validation is not null;
+        }
+
+        var updated = await _taskApplicationService.Update(new UpdateTaskDefinitionCommand(
+            task.Id, task.Key, task.Name, task.Order, task.Notes ?? string.Empty,
+            task.Kind, task.ExecutionMode, task.ParallelGroupId, task.ExecutionCondition,
+            task.Transformation, messaging, task.RetryPolicy, task.TimeoutPolicy,
+            task.OnErrorPolicy, task.CompensationDefinition, task.DispatchType, task.IsEnabled,
+            task.HasExecutionCondition, task.HasTransformation));
+        return new ButterMorphValidationDesignerSaveResult
+        {
+            Succeeded = updated,
+            Message = updated
+                ? $"Task {(response ? "response" : "request")} validation saved."
+                : "Task validation could not be saved."
+        };
+    }
+
+    private async Task<ButterMorphValidationDesignerSaveResult> SaveTriggerInputValidation(
+        ButterMorphValidationDesignerSaveRequest request,
+        OrchestrationButterMorphDesignerContext designerContext)
+    {
+        var trigger = await _triggerBindingApplicationService.GetById(
+            new GetTriggerBindingByIdQuery(designerContext.TriggerBindingId));
+        if (trigger?.TriggerChannel is not EventTriggerChannel channel)
+            return CreateSaveFailure("Trigger input validation requires an event trigger.");
+
+        var validation = CreateValidation(
+            request.DslContent,
+            trigger.TriggerChannel is EventTriggerChannel current
+                ? current.Validation?.ErrorCode ?? "TriggerValidationFailed"
+                : "TriggerValidationFailed");
+        channel.Validation = validation;
+        channel.HasValidation = validation is not null;
+        var updated = await _triggerBindingApplicationService.Update(new UpdateTriggerBindingCommand(
+            trigger.Id, trigger.Key, trigger.TriggerType, channel, trigger.IsEnabled,
+            trigger.Description ?? string.Empty, trigger.CompensationDefinition));
+        return new ButterMorphValidationDesignerSaveResult
+        {
+            Succeeded = updated,
+            Message = updated ? "Trigger input validation saved." : "Trigger input validation could not be saved."
+        };
+    }
+
     private async Task<ButterMorphValidationDesignerSaveResult> SaveTriggerCompensationCondition(
         ButterMorphValidationDesignerSaveRequest request,
         OrchestrationButterMorphDesignerContext designerContext)
@@ -339,6 +623,17 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
             {
                 Expression = new Expression(dsl)
             }
+        };
+    }
+
+    private static ValidationDefinition CreateValidation(string dsl, string errorCode)
+    {
+        if (string.IsNullOrWhiteSpace(dsl)) return null;
+        return new ValidationDefinition
+        {
+            Engine = EngineType.DSL,
+            ErrorCode = errorCode,
+            Configuration = new DslValidationConfiguration { Dsl = dsl }
         };
     }
 

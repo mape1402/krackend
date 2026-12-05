@@ -30,6 +30,71 @@
         return node;
     };
     const roadmapUrl = id => root.dataset.roadmapUrl.replace('__versionId__', encodeURIComponent(id));
+    const propertiesDrawer = document.querySelector('[data-version-catalog-properties]');
+    const propertiesBackdrop = document.querySelector('[data-version-catalog-properties-backdrop]');
+    const propertiesBody = propertiesDrawer?.querySelector('[data-version-properties-body]');
+    const propertiesTitle = propertiesDrawer?.querySelector('[data-version-properties-title]');
+    const closeProperties = () => {
+        if (propertiesDrawer) propertiesDrawer.hidden = true;
+        if (propertiesBackdrop) propertiesBackdrop.hidden = true;
+        propertiesBody?.replaceChildren();
+    };
+    document.querySelectorAll('[data-close-version-catalog-properties]').forEach(button => button.addEventListener('click', closeProperties));
+    propertiesBackdrop?.addEventListener('click', closeProperties);
+    const versionField = (label, control) => {
+        const wrapper = make('label', 'od-element-editor-field'); wrapper.append(document.createTextNode(label), control); return wrapper;
+    };
+    const openProperties = async item => {
+        if (!propertiesDrawer || !propertiesBody) return;
+        const propertiesUrl = new URL(root.dataset.versionPropertiesUrl, window.location.origin);
+        propertiesUrl.searchParams.set('handler', 'VersionProperties');
+        propertiesUrl.searchParams.set('orchestrationId', root.dataset.orchestrationId);
+        propertiesUrl.searchParams.set('versionId', item.id);
+        const response = await fetch(propertiesUrl, { credentials: 'same-origin', cache: 'no-store' });
+        if (!response.ok) throw new Error((await response.text()) || 'The version properties could not be loaded.');
+        item = await response.json();
+        const editable = item.status === 'Draft';
+        propertiesTitle.textContent = item.version || 'Draft';
+        const form = make('div', 'od-element-editor-form');
+        const identity = make('section', 'od-element-editor-section');
+        const identityHeader = document.createElement('header'); const identityCopy = document.createElement('div');
+        identityCopy.append(make('h3', '', 'Identity'), make('p', '', 'Version metadata and immutable catalog state.')); identityHeader.append(identityCopy); identity.append(identityHeader);
+        const facts = make('dl', 'od-designer-property-list');
+        [['Status', item.statusLabel], ['Checksum', item.checksum || 'Pending generation'], ['Created by', item.createdBy || 'Unknown'], ['Updated by', item.updatedBy || 'Not updated'], ['Roadmap', `${item.triggerCount} triggers · ${item.stageCount} stages · ${item.taskCount} tasks`]].forEach(([label, fieldValue]) => {
+            const row = document.createElement('div'); row.append(make('dt', '', label), make('dd', '', String(fieldValue))); facts.append(row);
+        });
+        identity.append(facts); form.append(identity);
+        const configuration = make('section', 'od-element-editor-section');
+        const configHeader = document.createElement('header'); const configCopy = document.createElement('div');
+        configCopy.append(make('h3', '', 'Draft properties'), make('p', '', editable ? 'These values travel with the version.' : 'Deployed versions are read-only.')); configHeader.append(configCopy); configuration.append(configHeader);
+        const fields = make('div', 'od-element-editor-grid');
+        const label = document.createElement('input'); label.value = item.versionLabel || ''; label.disabled = !editable;
+        const description = document.createElement('textarea'); description.value = item.description || ''; description.disabled = !editable;
+        const notes = document.createElement('textarea'); notes.value = item.notes || ''; notes.disabled = !editable;
+        const maximum = document.createElement('input'); maximum.type = 'number'; maximum.min = '0'; maximum.value = item.maxInstanceDurationSeconds ?? ''; maximum.placeholder = 'Runtime default'; maximum.disabled = !editable;
+        const idle = document.createElement('input'); idle.type = 'number'; idle.min = '1'; idle.value = item.idleDurationSeconds ?? ''; idle.placeholder = 'Runtime default'; idle.disabled = !editable;
+        const descriptionField = versionField('Description', description); descriptionField.classList.add('is-wide');
+        const notesField = versionField('Deployment notes', notes); notesField.classList.add('is-wide');
+        fields.append(versionField('Label', label), versionField('Maximum lifetime (seconds)', maximum), versionField('Idle window (seconds)', idle), descriptionField, notesField);
+        configuration.append(fields); form.append(configuration);
+        if (editable) {
+            const footer = make('footer', 'od-element-editor-footer'); const statusText = make('span', 'od-item-meta', 'Changes apply to this draft only.'); const buttons = document.createElement('div');
+            const cancel = make('button', 'z-button z-button-ghost', 'Cancel'); cancel.type = 'button'; cancel.addEventListener('click', closeProperties);
+            const save = make('button', 'z-button z-button-primary', 'Save properties'); save.type = 'button';
+            save.addEventListener('click', async () => {
+                save.disabled = true; statusText.textContent = 'Saving…';
+                try {
+                    const token = document.querySelector('#version-catalog-token input[name="__RequestVerificationToken"]')?.value;
+                    const response = await fetch(root.dataset.propertiesUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { RequestVerificationToken: token } : {}) }, body: JSON.stringify({ orchestrationId: root.dataset.orchestrationId, versionId: item.id, versionLabel: label.value, description: description.value, notes: notes.value, maxInstanceDurationSeconds: maximum.value === '' ? null : Number(maximum.value), idleDurationSeconds: idle.value === '' ? null : Number(idle.value) }) });
+                    if (!response.ok) throw new Error((await response.text()) || 'The properties could not be saved.');
+                    closeProperties(); window.location.reload();
+                } catch (error) { statusText.textContent = error.message || 'The properties could not be saved.'; save.disabled = false; }
+            });
+            buttons.append(cancel, save); footer.append(statusText, buttons); form.append(footer);
+        }
+        propertiesBody.append(form); propertiesDrawer.hidden = false; propertiesBackdrop.hidden = false;
+        propertiesDrawer.querySelector('input:not([disabled]), button')?.focus({ preventScroll: true });
+    };
     const actionLabels = { RequestDeployment: 'Send to deployment review', RequestDeprecation: 'Request deprecation',
         RequestArchive: 'Request archive', OpenReview: 'Open review', Abandon: 'Abandon draft', ExportVersion: 'Export version' };
     const actions = item => {
@@ -42,6 +107,17 @@
         const roadmapEntry = document.createElement('li');
         const link = make('a', 'dropdown-item', 'Open roadmap'); link.href = roadmapUrl(item.id);
         roadmapEntry.append(link); menu.append(roadmapEntry);
+        const propertiesEntry = document.createElement('li');
+        const propertiesButton = make('button', 'dropdown-item', 'Properties & policies'); propertiesButton.type = 'button';
+        propertiesButton.addEventListener('click', async event => {
+            event.preventDefault();
+            event.stopPropagation();
+            propertiesButton.disabled = true;
+            try { await openProperties(item); }
+            catch (error) { window.OrchestratorMessages?.notify({ title: 'Version properties', message: error.message, type: 'error' }); }
+            finally { propertiesButton.disabled = false; }
+        });
+        propertiesEntry.append(propertiesButton); menu.append(propertiesEntry);
         item.actions.forEach(action => {
             const li = document.createElement('li'); const form = document.createElement('form');
             form.method = 'post'; form.action = action === 'ExportVersion' ? root.dataset.exportUrl : root.dataset.actionUrl;

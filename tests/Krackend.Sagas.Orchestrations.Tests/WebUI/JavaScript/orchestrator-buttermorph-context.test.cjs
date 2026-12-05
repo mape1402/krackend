@@ -2,29 +2,26 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 
-const source = fs.readFileSync(path.resolve(__dirname, '../../../..', 'src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/wwwroot/js/orchestrator-buttermorph-context.js'), 'utf8');
+const designer = fs.readFileSync(
+    path.resolve(__dirname, '../../../..', 'src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/wwwroot/js/orchestration-designer.js'),
+    'utf8');
+const pageModel = fs.readFileSync(
+    path.resolve(__dirname, '../../../..', 'src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/Areas/OrchestratorDesign/Pages/OrchestrationVersions/Details.cshtml.cs'),
+    'utf8');
 
-test('loads the current context without caching and preserves the page route', async () => {
-    let request;
-    const window = { location: { href: 'https://example.test/design/stage?versionId=v1' } };
-    vm.runInNewContext(source, { window, URL, fetch: async (url, options) => {
-        request = { url, options };
-        return { ok: true, json: async () => ({ context: 'updated-context' }) };
-    } });
-    assert.equal(await window.KrackendButterMorphContext('task:v1:t1'), 'updated-context');
-    assert.equal(request.url.pathname, '/design/stage');
-    assert.equal(request.url.searchParams.get('versionId'), 'v1');
-    assert.equal(request.url.searchParams.get('handler'), 'ButterMorphContext');
-    assert.equal(request.url.searchParams.get('context'), 'task:v1:t1');
-    assert.equal(request.options.cache, 'no-store');
+test('opens the current ButterMorph context directly from the unified editor', () => {
+    assert.match(designer, /const openButterMorph = \(contextKey, designerKind, title\)/);
+    assert.match(designer, /encodeURIComponent\(contextKey\)/);
+    assert.match(designer, /\/buttermorph\/validations\/designer/);
+    assert.match(designer, /\/buttermorph\/designer/);
+    assert.doesNotMatch(designer, /orchestrator-buttermorph-context\.js/);
 });
 
-test('does not open a stale context when the lookup fails', async () => {
-    let message;
-    const window = { location: { href: 'https://example.test/' }, OrchestratorMessages: { notify: value => { message = value; } } };
-    vm.runInNewContext(source, { window, URL, fetch: async () => ({ ok: false }) });
-    assert.equal(await window.KrackendButterMorphContext('task:v1:t1'), null);
-    assert.equal(message.type, 'error');
+test('resolves compatibility contexts on every page request and refreshes after a save', () => {
+    assert.match(pageModel, /OnGetButterMorphContext/);
+    assert.match(pageModel, /OrchestrationButterMorphContextCompatibility\.Resolve/);
+    assert.match(designer, /ButterMorphDesignerSaved/);
+    assert.match(designer, /ButterMorphValidationDesignerSaved/);
+    assert.match(designer, /refreshRoadmap\(activeDesignerView\(\)\)/);
 });

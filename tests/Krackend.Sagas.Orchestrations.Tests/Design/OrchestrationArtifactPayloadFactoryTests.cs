@@ -87,6 +87,7 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
         Assert.Equal((int)EngineType.DSL, stage["ExecutionCondition"]!["Engine"]!.GetValue<int>());
         Assert.Equal("payload.total > 0", stage["ExecutionCondition"]!["Configuration"]!["Expression"]!["Value"]!.GetValue<string>());
         Assert.Single(stage["ParallelGroups"]!.AsArray());
+        Assert.Equal(2, stage["ParallelGroups"]![0]!["Order"]!.GetValue<int>());
         Assert.Single(stage["BranchRules"]!.AsArray());
         Assert.Equal("outputs.reserveStock.reserved == true", stage["BranchRules"]!.AsArray()[0]!["Condition"]!["Configuration"]!["Expression"]!["Value"]!.GetValue<string>());
 
@@ -148,6 +149,9 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
         var version = CreateVersionWithoutOptionalTaskPolicies(definition.Id);
         var planId = Id.New();
         var stageId = Id.New();
+        var forwardStageId = Id.New();
+        var insertBeforeStageId = Id.New();
+        var forwardTaskId = Id.New();
         var compensationTaskId = Id.New();
         version.CompensationPlan = new CompensationPlanDefinition
         {
@@ -162,6 +166,8 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
                     Key = "release",
                     Name = "Release",
                     Order = 0,
+                    ForwardStageId = forwardStageId,
+                    InsertBeforeForwardStageId = insertBeforeStageId,
                     IsEnabled = true,
                     TaskDefinitions =
                     [
@@ -172,6 +178,7 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
                             Key = "release-stock",
                             Name = "Release stock",
                             Order = 0,
+                            InsertBeforeForwardTaskId = forwardTaskId,
                             Kind = TaskKind.Messaging,
                             ExecutionMode = TaskExecutionMode.Sequential,
                             Configuration = new MessagingTaskConfiguration
@@ -207,6 +214,13 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
         var plan = payload["CompensationPlan"]!.AsObject();
         Assert.Contains(planId.ToString(), plan["Id"]!.ToJsonString(), StringComparison.OrdinalIgnoreCase);
         Assert.Equal("release", plan["StageDefinitions"]![0]!["Key"]!.GetValue<string>());
+        Assert.Contains(forwardStageId.ToString(),
+            plan["StageDefinitions"]![0]!["ForwardStageId"]!.ToJsonString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(insertBeforeStageId.ToString(),
+            plan["StageDefinitions"]![0]!["InsertBeforeForwardStageId"]!.ToJsonString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(forwardTaskId.ToString(),
+            plan["StageDefinitions"]![0]!["TaskDefinitions"]![0]!["InsertBeforeForwardTaskId"]!.ToJsonString(),
+            StringComparison.OrdinalIgnoreCase);
         Assert.Equal("commands.stock.release",
             plan["StageDefinitions"]![0]!["TaskDefinitions"]![0]!["Configuration"]!["Topic"]!.GetValue<string>());
         Assert.Contains(version.StageDefinitions[0].TaskDefinitions[0].Id.ToString(),
@@ -703,6 +717,7 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
                             Id = parallelGroupId,
                             StageDefinitionId = stageId,
                             Name = "inventory-group",
+                            Order = 2,
                             JoinPolicy = ParallelJoinPolicy.WaitAll,
                             MaxParallelAgents = 2
                         }

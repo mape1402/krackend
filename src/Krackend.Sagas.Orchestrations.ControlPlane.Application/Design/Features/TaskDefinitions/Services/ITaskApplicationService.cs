@@ -21,6 +21,9 @@ public interface ITaskApplicationService
     /// <returns>True when the operation completes successfully.</returns>
     Task<bool> Update(UpdateTaskDefinitionCommand command, CancellationToken cancellationToken = default);
 
+    /// <summary>Updates only task order and execution lane.</summary>
+    Task<bool> Reorder(ReorderTaskDefinitionCommand command, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Deletes a resource.
     /// </summary>
