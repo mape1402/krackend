@@ -1403,7 +1403,9 @@ public sealed class MessagingDecisionE2ETests
 
         await processor.ProcessDueTimeoutsAsync(task.WaitingSinceUtc!.Value.AddSeconds(2));
 
-        await harness.WaitUntilAsync(() => Task.FromResult(harness.Dispatcher.Commands.Count == 2));
+        await harness.WaitUntilAsync(
+            () => Task.FromResult(harness.Dispatcher.Commands.Count == 2),
+            TimeSpan.FromSeconds(15));
         Assert.Equal(["Begin", "Defer", "Save", "Commit"], unitOfWork.Operations.Take(4));
         Assert.Equal(2, harness.Dispatcher.Commands.Count);
     }

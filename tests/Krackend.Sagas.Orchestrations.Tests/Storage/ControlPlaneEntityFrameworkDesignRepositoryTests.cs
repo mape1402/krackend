@@ -489,6 +489,8 @@ public sealed class ControlPlaneEntityFrameworkDesignRepositoryTests
             Order = 3,
             JoinPolicy = ParallelJoinPolicy.WaitAll,
             MaxParallelAgents = 4,
+            HasExecutionCondition = true,
+            ExecutionCondition = DslCondition("$trigger.captureGroup"),
         };
         await parallelRepository.Create(parallelGroup);
         parallelGroup.MaxParallelAgents = 8;
@@ -579,6 +581,9 @@ public sealed class ControlPlaneEntityFrameworkDesignRepositoryTests
         Assert.NotNull(persistedBranch.Condition);
         Assert.Equal(8, persistedParallelGroup.MaxParallelAgents);
         Assert.Equal(3, persistedParallelGroup.Order);
+        Assert.True(persistedParallelGroup.HasExecutionCondition);
+        Assert.Equal("$trigger.captureGroup",
+            Assert.IsType<DslConditionConfiguration>(persistedParallelGroup.ExecutionCondition.Configuration).Expression.ToString());
         Assert.False(persistedTrigger.IsEnabled);
         Assert.Equal("00:01:00", persistedVariable.DefaultValue);
 
@@ -1380,7 +1385,9 @@ public sealed class ControlPlaneEntityFrameworkDesignRepositoryTests
                             ForwardParallelGroupId = forwardGroupId,
                             InsertBeforeForwardTaskId = insertBeforeTaskId,
                             JoinPolicy = ParallelJoinPolicy.WaitAll,
-                            MaxParallelAgents = 2
+                            MaxParallelAgents = 2,
+                            HasExecutionCondition = true,
+                            ExecutionCondition = DslCondition("$trigger.releaseGroup")
                         }
                     ],
                     TaskDefinitions =
@@ -1461,6 +1468,9 @@ public sealed class ControlPlaneEntityFrameworkDesignRepositoryTests
         Assert.Equal(4, persistedGroup.Order);
         Assert.Equal(forwardGroupId, persistedGroup.ForwardParallelGroupId);
         Assert.Equal(insertBeforeTaskId, persistedGroup.InsertBeforeForwardTaskId);
+        Assert.True(persistedGroup.HasExecutionCondition);
+        Assert.Equal("$trigger.releaseGroup",
+            Assert.IsType<DslConditionConfiguration>(persistedGroup.ExecutionCondition.Configuration).Expression.ToString());
         var persistedTask = Assert.Single(persistedStage.TaskDefinitions);
         Assert.False(persistedTask.IsEnabled);
         Assert.Equal(groupId, persistedTask.ParallelGroupId);

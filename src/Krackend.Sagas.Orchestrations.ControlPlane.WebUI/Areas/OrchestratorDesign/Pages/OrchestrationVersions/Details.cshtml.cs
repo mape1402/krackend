@@ -461,6 +461,14 @@ public sealed class DetailsModel : PageModel
                 stage.ExecutionCondition = null;
                 stage.HasExecutionCondition = false;
             }
+            else if (request.OwnerId.StartsWith("parallel-group-", StringComparison.OrdinalIgnoreCase))
+            {
+                var group = plan.StageDefinitions.SelectMany(candidate => candidate.ParallelGroups)
+                    .SingleOrDefault(candidate => candidate.Id == ParseId(ownerId));
+                if (group is null) return NotFound();
+                group.ExecutionCondition = null;
+                group.HasExecutionCondition = false;
+            }
             else
             {
                 stage ??= plan.StageDefinitions.SingleOrDefault(candidate =>
@@ -476,9 +484,14 @@ public sealed class DetailsModel : PageModel
 
         if (string.Equals(request.GateType, "condition", StringComparison.OrdinalIgnoreCase))
         {
+            if (request.OwnerId.StartsWith("parallel-group-", StringComparison.OrdinalIgnoreCase) &&
+                _parallelGroupService is null)
+                return BadRequest("Parallel-group design services are not configured.");
             var updated = request.OwnerId.StartsWith("stage-", StringComparison.OrdinalIgnoreCase)
                 ? await _stageService.SetExecutionCondition(new SetStageExecutionConditionCommand(ownerId, null), cancellationToken)
-                : await _taskService.SetExecutionCondition(new SetTaskExecutionConditionCommand(ownerId, null), cancellationToken);
+                : request.OwnerId.StartsWith("parallel-group-", StringComparison.OrdinalIgnoreCase)
+                    ? await _parallelGroupService.SetExecutionCondition(new SetParallelGroupExecutionConditionCommand(ownerId, null), cancellationToken)
+                    : await _taskService.SetExecutionCondition(new SetTaskExecutionConditionCommand(ownerId, null), cancellationToken);
             return new JsonResult(new { success = updated });
         }
 
@@ -3046,6 +3059,8 @@ public sealed class DetailsModel : PageModel
     private static string RoadmapElementId(string value)
     {
         if (string.IsNullOrWhiteSpace(value)) return string.Empty;
+        if (value.StartsWith("parallel-group-", StringComparison.OrdinalIgnoreCase))
+            return value["parallel-group-".Length..];
         var separator = value.IndexOf('-');
         return separator < 0 ? value : value[(separator + 1)..];
     }

@@ -673,6 +673,38 @@ public sealed class MessagingRuntimeArtifactCompatibilityValidatorTests
     }
 
     [Fact]
+    public async Task ValidateAsync_WhenParallelGroupConditionExpressionIsMissing_ReturnsConditionExpressionMissing()
+    {
+        var group = new ParallelGroupArtifact(
+            Id.New(),
+            ParallelJoinPolicy.WaitAll,
+            null,
+            "fulfillment",
+            ExecutionCondition: EnabledCondition(string.Empty));
+        var artifact = CreateArtifact(stages:
+        [
+            Stage("stage-one", 1, parallelGroups: [group])
+        ]);
+
+        AssertFailure(await ValidateAsync(artifact), "ConditionExpressionMissing");
+    }
+
+    [Fact]
+    public async Task ValidateAsync_WhenCompensationParallelGroupConditionIsUnsupported_ReturnsConditionEngineNotSupported()
+    {
+        var group = new ParallelGroupArtifact(
+            Id.New(),
+            ParallelJoinPolicy.WaitAll,
+            null,
+            "rollback",
+            ExecutionCondition: EnabledCondition("true", EngineType.Plugin));
+
+        AssertFailure(
+            await ValidateAsync(WithCompensation([CompensationStage("rollback", 1, groups: [group])])),
+            "ConditionEngineNotSupported");
+    }
+
+    [Fact]
     public async Task ValidateAsync_WhenTaskKindIsNotMessaging_ReturnsTaskKindNotSupported()
     {
         var artifact = CreateArtifact(stages: [Stage("stage-one", 1, tasks: [HttpTask("task-http")])]);
@@ -1772,7 +1804,8 @@ public sealed class MessagingRuntimeArtifactCompatibilityValidatorTests
         int order,
         ExecutionConditionArtifact? condition = null,
         IReadOnlyList<TaskArtifact>? tasks = null,
-        IReadOnlyList<BranchRuleArtifact>? branchRules = null)
+        IReadOnlyList<BranchRuleArtifact>? branchRules = null,
+        IReadOnlyList<ParallelGroupArtifact>? parallelGroups = null)
         => new(
             Id.New(),
             key,
@@ -1781,7 +1814,7 @@ public sealed class MessagingRuntimeArtifactCompatibilityValidatorTests
             true,
             condition ?? DisabledCondition(),
             tasks ?? [],
-            [],
+            parallelGroups ?? [],
             branchRules ?? []);
 
     private static TaskArtifact MessagingTask(string key)

@@ -128,6 +128,9 @@ public sealed class OrchestrationDraftMutationPipelineBehaviorTests
             new DeleteParallelGroupDefinitionCommand(GroupId),
             guard => guard.Received(1).EnsureParallelGroupVersionIsDraft(GroupId, Arg.Any<CancellationToken>()));
         await AssertBooleanGuarded(
+            new SetParallelGroupExecutionConditionCommand(GroupId, Condition()),
+            guard => guard.Received(1).EnsureParallelGroupVersionIsDraft(GroupId, Arg.Any<CancellationToken>()));
+        await AssertBooleanGuarded(
             new UpdateBranchRuleDefinitionCommand(BranchId, ElementType.Task, TaskId, Condition(), ElementType.Stage, StageId),
             guard => guard.Received(1).EnsureBranchRuleVersionIsDraft(BranchId, Arg.Any<CancellationToken>()));
         await AssertBooleanGuarded(

@@ -88,6 +88,8 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
         Assert.Equal("payload.total > 0", stage["ExecutionCondition"]!["Configuration"]!["Expression"]!["Value"]!.GetValue<string>());
         Assert.Single(stage["ParallelGroups"]!.AsArray());
         Assert.Equal(2, stage["ParallelGroups"]![0]!["Order"]!.GetValue<int>());
+        Assert.True(stage["ParallelGroups"]![0]!["ExecutionCondition"]!["IsEnabled"]!.GetValue<bool>());
+        Assert.Equal("payload.groupReady", stage["ParallelGroups"]![0]!["ExecutionCondition"]!["Configuration"]!["Expression"]!["Value"]!.GetValue<string>());
         Assert.Single(stage["BranchRules"]!.AsArray());
         Assert.Equal("outputs.reserveStock.reserved == true", stage["BranchRules"]!.AsArray()[0]!["Condition"]!["Configuration"]!["Expression"]!["Value"]!.GetValue<string>());
 
@@ -153,6 +155,7 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
         var insertBeforeStageId = Id.New();
         var forwardTaskId = Id.New();
         var compensationTaskId = Id.New();
+        var compensationGroupId = Id.New();
         version.CompensationPlan = new CompensationPlanDefinition
         {
             Id = planId,
@@ -169,6 +172,19 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
                     ForwardStageId = forwardStageId,
                     InsertBeforeForwardStageId = insertBeforeStageId,
                     IsEnabled = true,
+                    ParallelGroups =
+                    [
+                        new CompensationParallelGroupDefinition
+                        {
+                            Id = compensationGroupId,
+                            CompensationStageDefinitionId = stageId,
+                            Name = "release-group",
+                            Order = 0,
+                            JoinPolicy = ParallelJoinPolicy.WaitAll,
+                            HasExecutionCondition = true,
+                            ExecutionCondition = DslCondition("payload.releaseGroup")
+                        }
+                    ],
                     TaskDefinitions =
                     [
                         new CompensationTaskDefinition
@@ -180,7 +196,8 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
                             Order = 0,
                             InsertBeforeForwardTaskId = forwardTaskId,
                             Kind = TaskKind.Messaging,
-                            ExecutionMode = TaskExecutionMode.Sequential,
+                            ExecutionMode = TaskExecutionMode.Parallel,
+                            ParallelGroupId = compensationGroupId,
                             Configuration = new MessagingTaskConfiguration
                             {
                                 Topic = "commands.stock.release",
@@ -221,6 +238,8 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
         Assert.Contains(forwardTaskId.ToString(),
             plan["StageDefinitions"]![0]!["TaskDefinitions"]![0]!["InsertBeforeForwardTaskId"]!.ToJsonString(),
             StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("payload.releaseGroup",
+            plan["StageDefinitions"]![0]!["ParallelGroups"]![0]!["ExecutionCondition"]!["Configuration"]!["Expression"]!["Value"]!.GetValue<string>());
         Assert.Equal("commands.stock.release",
             plan["StageDefinitions"]![0]!["TaskDefinitions"]![0]!["Configuration"]!["Topic"]!.GetValue<string>());
         Assert.Contains(version.StageDefinitions[0].TaskDefinitions[0].Id.ToString(),
@@ -719,7 +738,9 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
                             Name = "inventory-group",
                             Order = 2,
                             JoinPolicy = ParallelJoinPolicy.WaitAll,
-                            MaxParallelAgents = 2
+                            MaxParallelAgents = 2,
+                            HasExecutionCondition = true,
+                            ExecutionCondition = DslCondition("payload.groupReady")
                         }
                     ],
                     BranchRules =

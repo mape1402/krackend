@@ -107,6 +107,10 @@ namespace Krackend.Sagas.Orchestrations.ControlPlaneHost.Sample.Migrations.Contr
                         .IsRequired()
                         .HasColumnType("binary(16)");
 
+                    b.Property<string>("ExecutionCondition")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("ExecutionConditionJson");
+
                     b.Property<byte[]>("ForwardParallelGroupId")
                         .HasColumnType("binary(16)");
 
@@ -687,6 +691,10 @@ namespace Krackend.Sagas.Orchestrations.ControlPlaneHost.Sample.Migrations.Contr
                 {
                     b.Property<byte[]>("Id")
                         .HasColumnType("binary(16)");
+
+                    b.Property<string>("ExecutionCondition")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("ExecutionConditionJson");
 
                     b.Property<string>("JoinPolicy")
                         .IsRequired()

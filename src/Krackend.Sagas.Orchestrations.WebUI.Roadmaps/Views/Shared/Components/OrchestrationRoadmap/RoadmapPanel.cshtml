@@ -11,6 +11,17 @@
     var number = (decimal value) => value.ToString("0.##", CultureInfo.InvariantCulture);
     var payload = JsonSerializer.Serialize(roadmap.Document.Nodes);
     var renderedTriggers = Model.Nodes.Where(node => node.Node.Kind == OrchestrationRoadmapNodeKind.Trigger).ToArray();
+    var triggerIds = renderedTriggers.Select(node => node.Node.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    var triggerBandNodes = Model.Nodes.Where(node =>
+        node.Node.Kind == OrchestrationRoadmapNodeKind.Trigger ||
+        (!string.IsNullOrWhiteSpace(node.Node.Data.GetValueOrDefault("Target node")) &&
+         triggerIds.Contains(node.Node.Data.GetValueOrDefault("Target node")!))).ToArray();
+    const decimal cardWidth = 220m;
+    const decimal cardHeight = 82m;
+    const decimal triggerGap = 48m;
+    const decimal entryTop = 76m;
+    const decimal firstStageFrameTop = entryTop + cardHeight + 116m;
+    const decimal stagePadding = 34m;
 }
 <section id="@options.Id" class="ko-roadmap @sizeClass @interactionClass @options.CssClass" data-orchestration-roadmap data-roadmap-interaction="@options.Interaction.ToString().ToLowerInvariant()" data-roadmap-editable="@options.CanEdit.ToString().ToLowerInvariant()" data-initial-zoom="@number(options.InitialZoom)" aria-label="@options.AriaLabel">
     <header class="ko-roadmap-header">
@@ -53,15 +64,45 @@
             else
             {
                 <div class="ko-roadmap-canvas" data-roadmap-canvas style="width:@number(Model.CanvasWidth)px;height:@number(Model.CanvasHeight)px">
+                    @if (!isCompensationView && (renderedTriggers.Length > 0 || options.Interaction == OrchestrationRoadmapInteraction.Design))
+                    {
+                        var triggerFrameX = options.Interaction == OrchestrationRoadmapInteraction.Design ? 72m : triggerBandNodes.Min(node => node.X) - 24m;
+                        var triggerFrameY = options.Interaction == OrchestrationRoadmapInteraction.Design ? 46m : triggerBandNodes.Min(node => node.Y) - 30m;
+                        var triggerFrameRight = options.Interaction == OrchestrationRoadmapInteraction.Design ? Model.CanvasWidth - 72m : triggerBandNodes.Max(node => node.X + node.Width) + 24m;
+                        var triggerFrameBottom = options.Interaction == OrchestrationRoadmapInteraction.Design ? entryTop + cardHeight + 30m : triggerBandNodes.Max(node => node.Y + node.Height) + 30m;
+                        <div class="ko-roadmap-trigger-frame" style="left:@number(triggerFrameX)px;top:@number(triggerFrameY)px;width:@number(triggerFrameRight - triggerFrameX)px;height:@number(triggerFrameBottom - triggerFrameY)px" aria-hidden="true"></div>
+                    }
                     @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && options.Id.EndsWith("compensation", StringComparison.OrdinalIgnoreCase) == false)
                     {
-                        var triggerInsertX = renderedTriggers.Length == 0 ? 72m : renderedTriggers.Max(node => node.X + node.Width) + 34m;
-                        var triggerInsertY = renderedTriggers.Length == 0 ? 76m : renderedTriggers.Min(node => node.Y) + 18m;
-                        <button type="button" class="ko-roadmap-empty-insert is-trigger" data-roadmap-add-trigger style="left:@number(triggerInsertX)px;top:@number(triggerInsertY)px"><i class="bi bi-plus-lg" aria-hidden="true"></i><span>@(renderedTriggers.Length == 0 ? "Add first trigger" : "Add trigger")</span></button>
+                        var triggerInsertX = renderedTriggers.Length == 0
+                            ? (Model.CanvasWidth - cardWidth) / 2m
+                            : triggerBandNodes.Max(node => node.X + node.Width) + triggerGap;
+                        <div class="ko-roadmap-node-wrap ko-roadmap-placeholder-wrap" style="left:@number(triggerInsertX)px;top:@number(entryTop)px;width:@number(cardWidth)px;height:@number(cardHeight)px">
+                            <button type="button" class="ko-roadmap-node ko-roadmap-placeholder is-trigger" data-roadmap-insert data-roadmap-scope="triggers" aria-label="Add trigger">
+                                <span class="ko-roadmap-node-icon"><i class="bi bi-lightning-charge-fill" aria-hidden="true"></i></span>
+                                <span class="ko-roadmap-node-copy"><span class="ko-roadmap-node-eyebrow">Trigger</span><strong>Add trigger</strong><small>Create entry point</small></span>
+                                <i class="bi bi-plus-lg ko-roadmap-node-open" aria-hidden="true"></i>
+                            </button>
+                        </div>
                     }
                     @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && Model.Groups.Count == 0)
                     {
-                        <button type="button" class="ko-roadmap-empty-insert is-stage" data-roadmap-add-stage style="left:72px;top:210px"><i class="bi bi-plus-lg" aria-hidden="true"></i><span>Add first stage</span></button>
+                        var stageInsertX = (Model.CanvasWidth - cardWidth) / 2m;
+                        var stageInsertY = isCompensationView ? 106m : firstStageFrameTop + stagePadding;
+                        <div class="ko-roadmap-node-wrap ko-roadmap-placeholder-wrap" style="left:@number(stageInsertX)px;top:@number(stageInsertY)px;width:@number(cardWidth)px;height:@number(cardHeight)px">
+                            <button type="button" class="ko-roadmap-node ko-roadmap-placeholder is-stage" data-roadmap-insert data-roadmap-scope="stages" aria-label="Add stage">
+                                <span class="ko-roadmap-node-icon"><i class="bi bi-layers-fill" aria-hidden="true"></i></span>
+                                <span class="ko-roadmap-node-copy"><span class="ko-roadmap-node-eyebrow">Stage</span><strong>Add stage</strong><small>Create first stage</small></span>
+                                <i class="bi bi-plus-lg ko-roadmap-node-open" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                    }
+                    @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && Model.Groups.Count > 0)
+                    {
+                        var firstStageGroup = Model.Groups.OrderBy(group => group.Y).First();
+                        var firstStageInsertX = firstStageGroup.X + (firstStageGroup.Width / 2m) - 14m;
+                        var firstStageInsertY = firstStageGroup.Y - 46m;
+                        <button type="button" class="ko-roadmap-stage-insert is-before" data-roadmap-insert data-roadmap-scope="stages" data-roadmap-before-stage="@firstStageGroup.StageNodeId" style="left:@number(firstStageInsertX)px;top:@number(firstStageInsertY)px" aria-label="Insert before first stage" title="Insert before first stage"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
                     }
                     @foreach (var group in Model.Groups)
                     {
@@ -73,15 +114,21 @@
                             <span>@group.Label</span>
                             @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && string.IsNullOrWhiteSpace(stageBackboneState) && !stageHasTasks && !stageHasGroups)
                             {
-                                var firstFlowTop = stageNode.Y + stageNode.Height + 32m - group.Y;
-                                <button type="button" class="ko-roadmap-empty-flow" data-roadmap-add-flow data-roadmap-stage="@group.StageNodeId" style="top:@number(firstFlowTop)px"><i class="bi bi-plus-lg" aria-hidden="true"></i><span>Add first task or group</span></button>
+                                var firstFlowTop = stageNode.Y + stageNode.Height + 74m - group.Y;
+                                <div class="ko-roadmap-node-wrap ko-roadmap-placeholder-wrap is-flow" style="top:@number(firstFlowTop)px;width:@number(cardWidth)px;height:@number(cardHeight)px">
+                                    <button type="button" class="ko-roadmap-node ko-roadmap-placeholder is-task" data-roadmap-insert data-roadmap-scope="stage-flow" data-roadmap-stage="@group.StageNodeId" aria-label="Add task">
+                                        <span class="ko-roadmap-node-icon"><i class="bi bi-check2-square" aria-hidden="true"></i></span>
+                                        <span class="ko-roadmap-node-copy"><span class="ko-roadmap-node-eyebrow">Task</span><strong>Add task</strong><small>Create first task</small></span>
+                                        <i class="bi bi-plus-lg ko-roadmap-node-open" aria-hidden="true"></i>
+                                    </button>
+                                </div>
                             }
                         </div>
                         @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit)
                         {
                             var stageInsertX = group.X + (group.Width / 2m) - 14m;
                             var stageInsertY = group.Y + group.Height + 18m;
-                            <button type="button" class="ko-roadmap-stage-insert" data-roadmap-add-stage data-roadmap-after-stage="@group.StageNodeId" style="left:@number(stageInsertX)px;top:@number(stageInsertY)px" aria-label="Add stage after @group.Label" title="Add next stage"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
+                            <button type="button" class="ko-roadmap-stage-insert" data-roadmap-insert data-roadmap-scope="stages" data-roadmap-after-stage="@group.StageNodeId" style="left:@number(stageInsertX)px;top:@number(stageInsertY)px" aria-label="Insert after @group.Label" title="Insert after stage"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
                         }
                     }
                     @foreach (var parallel in Model.ParallelGroups)
@@ -97,13 +144,15 @@
                                 <span><i class="bi bi-grip-vertical" aria-hidden="true"></i><strong>@parallel.Name</strong><small>@parallel.TaskCount @(parallel.TaskCount == 1 ? "task" : "tasks")</small></span>
                                 @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && !isBackboneParallel)
                                 {
-                                    <button type="button" data-roadmap-edit-parallel-group aria-label="Edit parallel group" title="Edit parallel group"><i class="bi bi-pencil-square" aria-hidden="true"></i></button>
+                                    <button type="button" data-roadmap-group-condition aria-label="Add or edit group condition" title="Group execution condition"><i class="bi bi-signpost-split" aria-hidden="true"></i></button>
+                                    <button type="button" data-roadmap-group-menu aria-label="Parallel group actions" title="More actions"><i class="bi bi-three-dots" aria-hidden="true"></i></button>
                                 }
                             </header>
                             @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && !isBackboneParallel)
                             {
-                                <button type="button" class="ko-roadmap-group-add-task" data-roadmap-add-group-task data-roadmap-stage="@parallel.StageNodeId" data-roadmap-group="@parallel.Id"><i class="bi bi-plus-lg" aria-hidden="true"></i><span>@(parallel.TaskCount == 0 ? "Add first task" : "Add task")</span></button>
-                                <button type="button" class="ko-roadmap-next-add is-group" data-roadmap-add-flow data-roadmap-stage="@parallel.StageNodeId" data-roadmap-after-group="@parallel.Id" aria-label="Add after parallel group" title="Add after parallel group"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
+                                <button type="button" class="ko-roadmap-group-add-task" data-roadmap-insert data-roadmap-scope="parallel-group" data-roadmap-stage="@parallel.StageNodeId" data-roadmap-group="@parallel.Id"><i class="bi bi-check2-square" aria-hidden="true"></i><span>Add task</span></button>
+                                <button type="button" class="ko-roadmap-next-add is-group is-before" data-roadmap-insert data-roadmap-scope="stage-flow" data-roadmap-stage="@parallel.StageNodeId" data-roadmap-before-group="@parallel.Id" aria-label="Insert before parallel group" title="Insert before parallel group"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
+                                <button type="button" class="ko-roadmap-next-add is-group" data-roadmap-insert data-roadmap-scope="stage-flow" data-roadmap-stage="@parallel.StageNodeId" data-roadmap-after-group="@parallel.Id" aria-label="Insert after parallel group" title="Insert after parallel group"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
                             }
                         </section>
                     }
@@ -177,20 +226,11 @@
                                     {
                                         <button type="button" data-roadmap-add-compensation title="Add compensation" aria-label="Add compensation"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i></button>
                                     }
-                                    else if (node.Node.Kind == OrchestrationRoadmapNodeKind.Stage)
-                                    {
-                                        <button type="button" data-roadmap-gate-action="condition" title="Add or edit execution condition" aria-label="Add or edit execution condition"><i class="bi bi-signpost-split" aria-hidden="true"></i></button>
-                                    }
-                                    @if (!isBackboneProjected && node.Node.Kind == OrchestrationRoadmapNodeKind.Task)
-                                    {
-                                        <button type="button" data-roadmap-gate-action="condition" title="Add or edit execution condition" aria-label="Add or edit execution condition"><i class="bi bi-signpost-split" aria-hidden="true"></i></button>
-                                        <button type="button" data-roadmap-gate-action="transformation" title="Add or edit request transformation" aria-label="Add or edit request transformation"><i class="bi bi-bezier2" aria-hidden="true"></i></button>
-                                    }
                                     @if (!isBackboneProjected && isEditableOwner)
                                     {
                                         <button type="button" data-roadmap-context-menu title="More actions" aria-label="More actions"><i class="bi bi-three-dots" aria-hidden="true"></i></button>
                                     }
-                                    @if (!isBackboneProjected)
+                                    @if (!isBackboneProjected && isEditableGate)
                                     {
                                         <button type="button" class="is-danger" data-roadmap-delete-node title="Delete @node.Eyebrow.ToLowerInvariant()" aria-label="Delete @node.Eyebrow.ToLowerInvariant()"><i class="bi bi-trash3" aria-hidden="true"></i></button>
                                     }
@@ -198,7 +238,8 @@
                             }
                             @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && !isBackboneAnchor && node.Node.Kind == OrchestrationRoadmapNodeKind.Task)
                             {
-                                <button type="button" class="ko-roadmap-next-add is-task" data-roadmap-add-flow data-roadmap-stage="@node.Node.ParentNodeId" data-roadmap-after-node="@node.Node.Id" data-roadmap-group="@nodeParallelGroup" aria-label="Add after @node.Node.Title" title="Add next item"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
+                                <button type="button" class="ko-roadmap-next-add is-task is-before" data-roadmap-insert data-roadmap-scope="stage-flow" data-roadmap-stage="@node.Node.ParentNodeId" data-roadmap-before-node="@node.Node.Id" data-roadmap-group="@nodeParallelGroup" aria-label="Insert before @node.Node.Title" title="Insert before"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
+                                <button type="button" class="ko-roadmap-next-add is-task" data-roadmap-insert data-roadmap-scope="stage-flow" data-roadmap-stage="@node.Node.ParentNodeId" data-roadmap-after-node="@node.Node.Id" data-roadmap-group="@nodeParallelGroup" aria-label="Insert after @node.Node.Title" title="Insert after"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
                             }
                         </div>
                     }

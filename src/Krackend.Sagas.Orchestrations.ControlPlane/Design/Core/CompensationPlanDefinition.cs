@@ -173,6 +173,12 @@ public sealed class CompensationParallelGroupDefinition
 
     /// <summary>Gets or sets the optional parallelism ceiling.</summary>
     public int? MaxParallelAgents { get; set; }
+
+    /// <summary>Gets or sets the optional condition that guards the entire group.</summary>
+    public ExecutionCondition ExecutionCondition { get; set; }
+
+    /// <summary>Gets or sets whether the group execution condition is enabled.</summary>
+    public bool HasExecutionCondition { get; set; }
 }
 
 /// <summary>

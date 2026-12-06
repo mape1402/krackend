@@ -83,6 +83,37 @@ test('roadmap editor exposes its integrated import menu and task view keeps its 
     assert.match(tasks, /ZoorceSpeedDial[\s\S]*Value = "paste-task"/);
 });
 
+test('roadmap designer uses one contextual insertion control and complete group actions', () => {
+    const designer = fs.readFileSync(path.resolve(__dirname,
+        '../../../../src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/wwwroot/js/orchestration-designer.js'), 'utf8');
+    const panel = fs.readFileSync(path.resolve(__dirname,
+        '../../../../src/Krackend.Sagas.Orchestrations.WebUI.Roadmaps/Views/Shared/Components/OrchestrationRoadmap/RoadmapPanel.cshtml'), 'utf8');
+
+    assert.match(panel, /data-roadmap-insert data-roadmap-scope="triggers"/);
+    assert.match(panel, /data-roadmap-insert data-roadmap-scope="stages"/);
+    assert.match(panel, /data-roadmap-insert data-roadmap-scope="stage-flow"/);
+    assert.match(panel, /data-roadmap-insert data-roadmap-scope="parallel-group"/);
+    assert.match(panel, /data-roadmap-before-stage/);
+    assert.match(panel, /data-roadmap-group-condition/);
+    assert.doesNotMatch(panel, /data-roadmap-add-task|data-roadmap-add-stage|data-roadmap-add-trigger/);
+
+    assert.match(designer, /Duplicate previous[\s\S]*Paste[\s\S]*Import/);
+    assert.match(designer, /Copy parallel group[\s\S]*Export parallel group[\s\S]*Delete parallel group/);
+    assert.match(designer, /orchestration-parallel-group-execution-condition/);
+    assert.match(designer, /orchestration-compensation-parallel-group-execution-condition/);
+    assert.match(designer, /order: blockIndex/);
+    assert.match(designer, /placePastedRoadmapElement/);
+    assert.match(designer, /beforeStageId[\s\S]*afterStageId[\s\S]*reorderStagesUrl/);
+    assert.match(designer, /scope === 'parallel-group' \? \['task'\]/);
+    assert.match(designer, /PasteRoadmapElement[\s\S]*placement\?\.root[\s\S]*body\.id/);
+
+    const roadmap = fs.readFileSync(path.resolve(__dirname,
+        '../../../../src/Krackend.Sagas.Orchestrations.WebUI.Roadmaps/wwwroot/js/orchestration-roadmap.js'), 'utf8');
+    assert.match(roadmap, /Move after stage/);
+    assert.match(roadmap, /Move after block/);
+    assert.match(roadmap, /Move after parallel lane/);
+});
+
 test('dial paste rejects mismatched clipboard content', async () => {
     const ui = setup('trigger');
     ui.clipboard = JSON.stringify({ kind: 'krackend-roadmap-element', schemaVersion: 1, elementType: 'task' });

@@ -59,6 +59,7 @@ public sealed class CompensationParallelGroupDefinitionEntity
     public string Name { get; set; } = string.Empty;
     public ParallelJoinPolicy JoinPolicy { get; set; }
     public int? MaxParallelAgents { get; set; }
+    public ExecutionConditionJsonModel ExecutionCondition { get; set; }
 }
 
 /// <summary>Persistent branch rule in a compensation stage.</summary>

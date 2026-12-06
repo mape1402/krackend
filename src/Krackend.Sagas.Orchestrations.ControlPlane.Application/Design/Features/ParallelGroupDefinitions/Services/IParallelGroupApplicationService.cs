@@ -21,6 +21,9 @@ public interface IParallelGroupApplicationService
     /// <returns>True when the operation completes successfully.</returns>
     Task<bool> Update(UpdateParallelGroupDefinitionCommand command, CancellationToken cancellationToken = default);
 
+    /// <summary>Updates the condition that guards the complete parallel group.</summary>
+    Task<bool> SetExecutionCondition(SetParallelGroupExecutionConditionCommand command, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Deletes a resource.
     /// </summary>

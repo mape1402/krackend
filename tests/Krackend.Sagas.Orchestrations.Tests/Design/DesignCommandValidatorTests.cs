@@ -115,6 +115,9 @@ public sealed class DesignCommandValidatorTests
         Assert.True(new SetStageExecutionConditionCommandValidator()
             .Validate(new SetStageExecutionConditionCommand(ValidId, null!))
             .IsValid);
+        Assert.True(new SetParallelGroupExecutionConditionCommandValidator()
+            .Validate(new SetParallelGroupExecutionConditionCommand(ValidId, validCondition))
+            .IsValid);
 
         Assert.False(new CreateStageDefinitionCommandValidator()
             .Validate(new CreateStageDefinitionCommand("bad", "", "", "", -1, invalidCondition))
@@ -124,6 +127,9 @@ public sealed class DesignCommandValidatorTests
             .IsValid);
         Assert.False(new SetStageExecutionConditionCommandValidator()
             .Validate(new SetStageExecutionConditionCommand("bad", invalidCondition))
+            .IsValid);
+        Assert.False(new SetParallelGroupExecutionConditionCommandValidator()
+            .Validate(new SetParallelGroupExecutionConditionCommand("bad", invalidCondition))
             .IsValid);
     }
 

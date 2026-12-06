@@ -56,10 +56,15 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
 
     private static OrchestrationRoadmapViewModel Build(OrchestrationRoadmapOptions options)
     {
-
         var document = options.Roadmap.Document;
+        var reserveTriggerBand = options.Interaction == OrchestrationRoadmapInteraction.Design &&
+            options.CanEdit &&
+            !options.Id.EndsWith("-compensation", StringComparison.OrdinalIgnoreCase);
         if (document.Nodes.Count == 0)
-            return new OrchestrationRoadmapViewModel(options, [], [], [], [], 720m, 320m);
+        {
+            var emptyCanvasHeight = reserveTriggerBand ? 520m : 320m;
+            return new OrchestrationRoadmapViewModel(options, [], [], [], [], 864m, emptyCanvasHeight);
+        }
 
         var nodeOrder = document.Nodes.Select((node, index) => (node.Id, index))
             .ToDictionary(item => item.Id, item => item.index, StringComparer.OrdinalIgnoreCase);
@@ -83,7 +88,11 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
             .ToDictionary(group => group.Key, group => group.OrderBy(ConditionRank).ToArray(),
                 StringComparer.OrdinalIgnoreCase);
 
-        var groupY = triggers.Length > 0 ? EntryTop + CardHeight + 116m : CanvasPadding;
+        // The forward designer always owns a trigger band, even before the first trigger
+        // exists. Reserve it in layout so the first stage can never overlap that section.
+        var groupY = triggers.Length > 0 || reserveTriggerBand
+            ? EntryTop + CardHeight + 116m
+            : CanvasPadding;
         foreach (var stage in stages)
         {
             var children = document.Nodes
@@ -105,7 +114,11 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         var triggerContentWidth = triggers.Length == 0
             ? 0m
             : triggers.Sum(TriggerBlockWidth) + ((triggers.Length - 1) * TriggerGap);
-        var commonGroupWidth = Math.Max(720m, Math.Max(triggerContentWidth + (StagePadding * 2m),
+        var triggerInsertWidth = reserveTriggerBand
+            ? CardWidth + (triggers.Length > 0 ? TriggerGap : 0m)
+            : 0m;
+        var triggerLayoutWidth = triggerContentWidth + triggerInsertWidth;
+        var commonGroupWidth = Math.Max(720m, Math.Max(triggerLayoutWidth + (StagePadding * 2m),
             groups.Count == 0 ? 0m : groups.Max(group => group.Width)));
 
         for (var index = 0; index < groups.Count; index++)
@@ -117,7 +130,7 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
 
         if (triggers.Length > 0)
         {
-            var triggerX = CanvasPadding + ((commonGroupWidth - triggerContentWidth) / 2m);
+            var triggerX = CanvasPadding + ((commonGroupWidth - triggerLayoutWidth) / 2m);
             for (var index = 0; index < triggers.Length; index++)
             {
                 var trigger = triggers[index];
@@ -154,6 +167,8 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         var canvasHeight = Math.Max(360m, Math.Max(
             renderedNodes.Max(node => node.Y + node.Height),
             groups.Count == 0 ? 0m : groups.Max(group => group.Y + group.Height)) + CanvasPadding);
+        if (reserveTriggerBand && groups.Count == 0)
+            canvasHeight = Math.Max(canvasHeight, 520m);
         return new OrchestrationRoadmapViewModel(options, groups, parallelGroups, renderedNodes, edges, canvasWidth, canvasHeight);
     }
 
@@ -343,7 +358,7 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         // An empty stage still needs a real flow row. The designer renders its first-item
         // insertion slot there; reserving the row in layout keeps the control inside the
         // stage frame instead of overlaying the stage card.
-        var emptyFlowBottom = flowChildren.Length == 0 ? flowY + 46m : 0m;
+        var emptyFlowBottom = flowChildren.Length == 0 ? flowY + CardHeight : 0m;
         var contentBottom = Math.Max(flowBottom,
             Math.Max(emptyFlowBottom,
                 Math.Max(stageNode.Y + stageNode.Height, nodes.Max(node => node.Y + node.Height))));

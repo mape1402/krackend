@@ -18,7 +18,8 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Storage;
 /// <summary>Copies portable roadmap elements between versions.</summary>
 public sealed class RoadmapElementPackageService(
     IStageRepository stages, ITaskRepository tasks,
-    ITriggerBindingRepository triggers, IOrchestrationVersionEditGuard guard, IControlPlaneUnitOfWork unitOfWork)
+    ITriggerBindingRepository triggers, IOrchestrationVersionEditGuard guard,
+    IControlPlaneUnitOfWork unitOfWork, IParallelGroupRepository groups = null)
 {
     private const string PackageKind = "krackend-roadmap-element";
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
@@ -37,6 +38,18 @@ public sealed class RoadmapElementPackageService(
                 if (parent.OrchestrationVersionId != versionId) throw new InvalidOperationException("Task does not belong to this roadmap.");
                 element = PortableTask(task);
                 break;
+            case "parallelGroup":
+                if (groups is null) throw new InvalidOperationException("Parallel-group storage is not configured.");
+                var group = await groups.GetById(id, token);
+                var groupStage = await stages.GetById(group.StageDefinitionId, token);
+                if (groupStage.OrchestrationVersionId != versionId) throw new InvalidOperationException("Parallel group does not belong to this roadmap.");
+                var groupTasks = (await tasks.GetAll(group.StageDefinitionId, token))
+                    .Where(item => item.ParallelGroupId == group.Id)
+                    .OrderBy(item => item.Order)
+                    .Select(item => PortableTask(item, true))
+                    .ToList();
+                element = new PortableParallelGroup(group, groupTasks);
+                break;
             case "stage":
                 var stage = await stages.GetById(id, token);
                 if (stage.OrchestrationVersionId != versionId) throw new InvalidOperationException("Stage does not belong to this roadmap.");
@@ -46,7 +59,7 @@ public sealed class RoadmapElementPackageService(
                     Key = stage.Key, Name = stage.Name, Description = stage.Description, Order = stage.Order,
                     IsEnabled = stage.IsEnabled, ExecutionCondition = stageCondition,
                     HasExecutionCondition = stageCondition is not null && stage.HasExecutionCondition,
-                    TaskDefinitions = (await tasks.GetAll(id, token)).OrderBy(x => x.Order).Select(PortableTask).ToList()
+                    TaskDefinitions = (await tasks.GetAll(id, token)).OrderBy(x => x.Order).Select(x => PortableTask(x)).ToList()
                 };
                 element = portableStage;
                 break;
@@ -94,6 +107,31 @@ public sealed class RoadmapElementPackageService(
                     await tasks.Create(newTask, ct);
                     result = newTask.Id.ToString();
                     break;
+                case "parallelGroup":
+                    if (groups is null) throw new InvalidOperationException("Parallel-group storage is not configured.");
+                    var targetGroupStage = await stages.GetById(ParseId(destinationStageId), ct);
+                    if (targetGroupStage.OrchestrationVersionId != versionId) throw new InvalidOperationException("The stage does not belong to this roadmap.");
+                    var portableGroup = Deserialize<PortableParallelGroup>(package.Data);
+                    var existingGroups = (await groups.GetAll(targetGroupStage.Id, ct)).ToArray();
+                    var existingGroupTasks = (await tasks.GetAll(targetGroupStage.Id, ct)).ToArray();
+                    var newGroup = PortableGroup(portableGroup.Group);
+                    newGroup.Id = Id.New();
+                    newGroup.StageDefinitionId = targetGroupStage.Id;
+                    newGroup.Order = existingGroups.Select(item => item.Order).DefaultIfEmpty(-1).Max() + 1;
+                    await groups.Create(newGroup, ct);
+                    var taskKeys = existingGroupTasks.Select(item => item.Key).ToList();
+                    var taskOrder = existingGroupTasks.Select(item => item.Order).DefaultIfEmpty(-1).Max() + 1;
+                    foreach (var child in portableGroup.Tasks.OrderBy(item => item.Order))
+                    {
+                        PrepareTask(child, targetGroupStage.Id, taskKeys, taskOrder++);
+                        child.ParallelGroupId = newGroup.Id;
+                        child.ExecutionMode = TaskExecutionMode.Parallel;
+                        ValidateTask(child);
+                        await tasks.Create(child, ct);
+                        taskKeys.Add(child.Key);
+                    }
+                    result = newGroup.Id.ToString();
+                    break;
                 case "stage":
                     var newStage = Deserialize<StageDefinition>(package.Data);
                     var existingStages = (await stages.GetAll(versionId, ct)).ToArray();
@@ -139,13 +177,14 @@ public sealed class RoadmapElementPackageService(
         return result;
     }
 
-    private static TaskDefinition PortableTask(TaskDefinition source)
+    private static TaskDefinition PortableTask(TaskDefinition source, bool keepParallelGroup = false)
     {
         var condition = PortableCondition(source.ExecutionCondition);
         var copy = Copy(new TaskDefinition
         {
             Key = source.Key, Name = source.Name, Order = source.Order, Notes = source.Notes, Kind = source.Kind,
-            ExecutionMode = TaskExecutionMode.Sequential, ExecutionCondition = condition,
+            ExecutionMode = keepParallelGroup ? source.ExecutionMode : TaskExecutionMode.Sequential,
+            ParallelGroupId = keepParallelGroup ? source.ParallelGroupId : null, ExecutionCondition = condition,
             HasExecutionCondition = condition is not null && source.HasExecutionCondition,
             Configuration = source.Configuration, RetryPolicy = source.RetryPolicy, TimeoutPolicy = source.TimeoutPolicy,
             OnErrorPolicy = source.OnErrorPolicy, CompensationDefinition = PortableCompensation(source.CompensationDefinition),
@@ -154,6 +193,22 @@ public sealed class RoadmapElementPackageService(
         ResetConfigBindings(copy.Configuration, default);
         ResetConfigBindings(copy.CompensationDefinition?.Configuration, default);
         return copy;
+    }
+
+    private static ParallelGroupDefinition PortableGroup(ParallelGroupDefinition source)
+    {
+        var condition = PortableCondition(source.ExecutionCondition);
+        return new ParallelGroupDefinition
+        {
+            Id = source.Id,
+            StageDefinitionId = source.StageDefinitionId,
+            Name = source.Name,
+            Order = source.Order,
+            JoinPolicy = source.JoinPolicy,
+            MaxParallelAgents = source.MaxParallelAgents,
+            ExecutionCondition = condition,
+            HasExecutionCondition = condition is not null && source.HasExecutionCondition
+        };
     }
 
     private static void PrepareTask(TaskDefinition task, Id stageId, IEnumerable<string> keys, int order)
@@ -247,6 +302,7 @@ public sealed class RoadmapElementPackageService(
         catch (JsonException) { throw new InvalidOperationException("The copied element is invalid."); }
     }
     private sealed record Envelope(string Kind, int SchemaVersion, string ElementType, JsonElement Data);
+    private sealed record PortableParallelGroup(ParallelGroupDefinition Group, List<TaskDefinition> Tasks);
 
     private static JsonSerializerOptions CreateJsonOptions()
     {

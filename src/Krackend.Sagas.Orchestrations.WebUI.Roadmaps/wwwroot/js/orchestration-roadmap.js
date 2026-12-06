@@ -259,12 +259,12 @@
                         targetParentId: stage.dataset.roadmapStageFrame,
                         before: 'true'
                     }, `Move before stage ${index + 1}`, 'is-stage-slot');
-                    if (index === stages.length - 1) addDropSlot({ left: bounds.left + 18, top: bounds.bottom + 5, width: bounds.width - 36, height: 22 }, {
+                    addDropSlot({ left: bounds.left + 18, top: bounds.bottom + 5, width: bounds.width - 36, height: 22 }, {
                         targetNodeId: stage.dataset.roadmapStageFrame,
                         targetKind: 'stage',
                         targetParentId: stage.dataset.roadmapStageFrame,
                         before: 'false'
-                    }, 'Move to last stage', 'is-stage-slot');
+                    }, index === stages.length - 1 ? 'Move to last stage' : `Move after stage ${index + 1}`, 'is-stage-slot');
                 });
                 return;
             }
@@ -291,14 +291,14 @@
                     dropMode: 'external',
                     before: 'true'
                 }, index === 0 ? 'Move to first position' : 'Move between blocks');
-                if (index === blocks.length - 1) addDropSlot({ left: bounds.right - 10, top: bounds.top + (bounds.height - slotHeight) / 2, width: 30, height: slotHeight }, {
+                addDropSlot({ left: bounds.right - 10, top: bounds.top + (bounds.height - slotHeight) / 2, width: 30, height: slotHeight }, {
                     targetNodeId: block.dataset.roadmapNode || block.dataset.roadmapParallelGroup,
                     targetKind,
                     targetParentId: block.dataset.roadmapParent || block.dataset.roadmapStage,
                     targetGroupId: block.dataset.roadmapParallelGroup || '',
                     dropMode: 'external',
                     before: 'false'
-                }, 'Move to last position');
+                }, index === blocks.length - 1 ? 'Move to last position' : 'Move after block');
             });
             if (kind === 'task') groups.forEach(group => {
                 const groupId = group.dataset.roadmapParallelGroup || '';
@@ -316,14 +316,14 @@
                         dropMode: 'group',
                         before: 'true'
                     }, index === 0 ? `Move to first lane in ${group.querySelector('strong')?.textContent || 'group'}` : 'Move between parallel lanes', 'is-group-slot');
-                    if (index === tasks.length - 1) addDropSlot({ left: bounds.left + 14, top: bounds.bottom + 2, width: Math.max(60, bounds.width - 28), height: 22 }, {
+                    addDropSlot({ left: bounds.left + 14, top: bounds.bottom + 2, width: Math.max(60, bounds.width - 28), height: 22 }, {
                         targetNodeId: task.dataset.roadmapNode,
                         targetKind: 'task',
                         targetParentId: task.dataset.roadmapParent,
                         targetGroupId: groupId,
                         dropMode: 'group',
                         before: 'false'
-                    }, 'Move to last parallel lane', 'is-group-slot');
+                    }, index === tasks.length - 1 ? 'Move to last parallel lane' : 'Move after parallel lane', 'is-group-slot');
                 });
                 if (tasks.length === 0) addDropSlot({ left: groupBounds.left + 20, top: groupBounds.top + 26, width: Math.max(70, groupBounds.width - 40), height: Math.max(30, groupBounds.height - 70) }, {
                     targetNodeId: groupId,

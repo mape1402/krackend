@@ -38,6 +38,7 @@ public sealed class ArtifactRoadmapBuilder
         var nodeCount = artifact.TriggerBindings.Count + artifact.TriggerBindings.Sum(TriggerGateCount) + artifact.StageDefinitions.Count +
             artifact.StageDefinitions.Sum(stage => stage.TaskDefinitions.Count + stage.BranchRules.Count +
                 (stage.ParallelGroups.Count * 2) +
+                stage.ParallelGroups.Count(group => group.ExecutionCondition?.IsEnabled == true) +
                 (stage.ExecutionCondition?.IsEnabled == true ? 1 : 0) +
                 stage.TaskDefinitions.Sum(TaskGateCount));
         if (nodeCount > MaximumNodes)
@@ -160,7 +161,10 @@ public sealed class ArtifactRoadmapBuilder
                         ["Join policy"] = group.JoinPolicy.ToString(),
                         ["Maximum agents"] = group.MaxParallelAgents?.ToString() ?? "Runtime default"
                     }, stageNode));
-                foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, split);
+                var groupEntry = AddExecutionCondition(nodes, edges, edgePairs,
+                    $"condition-parallel-group-{group.Id}", group.ExecutionCondition,
+                    split, stageNode, "Parallel group");
+                foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, groupEntry);
                 nextX += ColumnGap;
                 nodes.Add(Node(join, OrchestrationRoadmapNodeKind.ParallelJoin, "Continue", nextX, CenterY, true,
                     new Dictionary<string, string?>
@@ -194,7 +198,10 @@ public sealed class ArtifactRoadmapBuilder
                     var groupName = string.IsNullOrWhiteSpace(group?.Name) ? "Parallel group" : group.Name;
                     nodes.Add(Node(split, OrchestrationRoadmapNodeKind.ParallelSplit, groupName, nextX, CenterY, true,
                         new Dictionary<string, string?> { ["Element"] = "Parallel split", ["Group"] = groupKey, ["Group name"] = groupName, ["Tasks"] = groupTasks.Length.ToString(), ["Join policy"] = group?.JoinPolicy.ToString() ?? "Default", ["Maximum agents"] = group?.MaxParallelAgents?.ToString() ?? "Runtime default" }, stageNode));
-                    foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, split);
+                    var groupEntry = AddExecutionCondition(nodes, edges, edgePairs,
+                        $"condition-parallel-group-{groupKey}", group?.ExecutionCondition,
+                        split, stageNode, "Parallel group");
+                    foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, groupEntry);
                     nextX += ColumnGap;
                     for (var parallelIndex = 0; parallelIndex < groupTasks.Length; parallelIndex++)
                     {
@@ -459,7 +466,8 @@ public sealed class ArtifactRoadmapBuilder
                 ["Applies to"] = scope,
                 ["Engine"] = condition.Engine.ToString(),
                 ["Expression"] = Expression(condition),
-                ["Target node"] = targetNodeId
+                ["Target node"] = targetNodeId,
+                ["Gate position"] = "Before"
             }, parentNodeId));
         AddEdge(edges, edgePairs, id, targetNodeId, "Pass");
         return id;

@@ -40,6 +40,12 @@ public sealed class ParallelGroupApplicationService : IParallelGroupApplicationS
         return _mediator.Send(command, cancellationToken);
     }
 
+    /// <inheritdoc />
+    public Task<bool> SetExecutionCondition(
+        SetParallelGroupExecutionConditionCommand command,
+        CancellationToken cancellationToken = default)
+        => _mediator.Send(command, cancellationToken);
+
     /// <summary>
     /// Deletes a resource.
     /// </summary>

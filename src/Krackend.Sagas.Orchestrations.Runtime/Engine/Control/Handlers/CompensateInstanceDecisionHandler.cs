@@ -351,6 +351,48 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                                 .ToArray();
                         }
 
+                        if (parallelGroup?.ExecutionCondition?.IsEnabled == true)
+                        {
+                            var groupKey = string.IsNullOrWhiteSpace(parallelGroup.Name)
+                                ? parallelGroup.Id.ToString()
+                                : parallelGroup.Name;
+                            var groupCondition = await EvaluateExplicitConditionAsync(
+                                instance,
+                                resolvedArtifact.Artifact,
+                                parallelGroup.ExecutionCondition,
+                                stage.Key,
+                                groupKey,
+                                "CompensationParallelGroup",
+                                cancellationToken);
+                            if (!groupCondition.Succeeded)
+                            {
+                                await FailExplicitPlanAsync(
+                                    instance,
+                                    execution,
+                                    groupCondition.ErrorCode,
+                                    groupCondition.ErrorMessage,
+                                    cancellationToken);
+                                return;
+                            }
+
+                            if (!groupCondition.ShouldExecute)
+                            {
+                                await _transitionRepository.Create(new ExecutionTransition
+                                {
+                                    Id = Id.NewDistributed(),
+                                    OrchestrationInstanceId = instance.Id,
+                                    TransitionType = "CompensationParallelGroupSkipped",
+                                    FromStatus = "Pending",
+                                    ToStatus = "Skipped",
+                                    OccurredOnUtc = DateTime.UtcNow,
+                                    Message = $"Compensation parallel group '{groupKey}' was skipped because its execution condition evaluated to false.",
+                                    ProducedBy = nameof(CompensateInstanceDecisionHandler),
+                                    Payload = new JsonObject { ["ParallelGroupId"] = parallelGroup.Id.ToString() }
+                                }, cancellationToken);
+                                continue;
+                            }
+                        }
+
                         var preparedBatch = parallelGroup is null ? null : new List<PreparedCompensationDispatch>();
                         var executedTasks = new List<CompensationTaskArtifact>();
                         foreach (var batchTask in taskBatch)

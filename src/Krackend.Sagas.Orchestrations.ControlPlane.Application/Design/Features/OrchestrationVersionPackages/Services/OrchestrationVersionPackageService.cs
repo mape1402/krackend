@@ -246,6 +246,8 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
                     Name = package.ParallelGroupNames.TryGetValue(group.Id.ToString(), out var groupName) ? groupName : $"parallel-{newGroupId}",
                     Order = group.Order,
                     JoinPolicy = group.JoinPolicy, MaxParallelAgents = group.MaxParallelAgents,
+                    ExecutionCondition = MapCondition(group.ExecutionCondition),
+                    HasExecutionCondition = group.ExecutionCondition?.IsEnabled == true,
                 }, cancellationToken);
             }
 

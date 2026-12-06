@@ -23,6 +23,7 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
     private readonly IOrchestrationButterMorphSchemaImporter _schemaImporter;
     private readonly IOrchestrationButterMorphSourceMetadataFactory _sourceMetadataFactory;
     private readonly ICompensationPlanRepository _compensationPlanRepository;
+    private readonly IParallelGroupApplicationService _parallelGroupApplicationService;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="OrchestrationButterMorphValidationDesignerHost"/> class.
@@ -42,7 +43,8 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
         IOrchestrationButterMorphDesignerContextParser contextParser,
         IOrchestrationButterMorphSchemaImporter schemaImporter,
         IOrchestrationButterMorphSourceMetadataFactory sourceMetadataFactory,
-        ICompensationPlanRepository compensationPlanRepository = null)
+        ICompensationPlanRepository compensationPlanRepository = null,
+        IParallelGroupApplicationService parallelGroupApplicationService = null)
     {
         _schemaContextService = schemaContextService ?? throw new ArgumentNullException(nameof(schemaContextService));
         _stageApplicationService = stageApplicationService ?? throw new ArgumentNullException(nameof(stageApplicationService));
@@ -52,6 +54,7 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
         _schemaImporter = schemaImporter ?? throw new ArgumentNullException(nameof(schemaImporter));
         _sourceMetadataFactory = sourceMetadataFactory ?? throw new ArgumentNullException(nameof(sourceMetadataFactory));
         _compensationPlanRepository = compensationPlanRepository;
+        _parallelGroupApplicationService = parallelGroupApplicationService;
     }
 
     /// <inheritdoc />
@@ -61,6 +64,9 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
         {
             if (_contextParser.TryParseCompensationPlanStageExecutionCondition(request.ContextKey, out var planStageContext))
                 return await LoadCompensationPlanStageCondition(planStageContext);
+
+            if (_contextParser.TryParseCompensationPlanParallelGroupExecutionCondition(request.ContextKey, out var planGroupContext))
+                return await LoadCompensationPlanParallelGroupCondition(planGroupContext);
 
             if (_contextParser.TryParseCompensationPlanTaskExecutionCondition(request.ContextKey, out var planTaskContext))
                 return await LoadCompensationPlanTaskCondition(planTaskContext);
@@ -75,6 +81,9 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
             {
                 return await LoadStageCondition(stageContext);
             }
+
+            if (_contextParser.TryParseParallelGroupExecutionCondition(request.ContextKey, out var groupContext))
+                return await LoadParallelGroupCondition(groupContext);
 
             if (_contextParser.TryParseTaskExecutionCondition(request.ContextKey, out var taskContext))
             {
@@ -141,6 +150,10 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
             {
                 result = await SaveCompensationPlanStageCondition(request, planStageContext);
             }
+            else if (_contextParser.TryParseCompensationPlanParallelGroupExecutionCondition(request.ContextKey, out var planGroupContext))
+            {
+                result = await SaveCompensationPlanParallelGroupCondition(request, planGroupContext);
+            }
             else if (_contextParser.TryParseCompensationPlanTaskExecutionCondition(request.ContextKey, out var planTaskContext))
             {
                 result = await SaveCompensationPlanTaskCondition(request, planTaskContext);
@@ -156,6 +169,10 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
             else if (_contextParser.TryParseStageExecutionCondition(request.ContextKey, out var stageContext))
             {
                 result = await SaveStageCondition(request, stageContext);
+            }
+            else if (_contextParser.TryParseParallelGroupExecutionCondition(request.ContextKey, out var groupContext))
+            {
+                result = await SaveParallelGroupCondition(request, groupContext);
             }
             else if (_contextParser.TryParseTaskExecutionCondition(request.ContextKey, out var taskContext))
             {
@@ -221,6 +238,18 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
             (stage.ExecutionCondition?.Configuration as DslConditionConfiguration)?.Expression.ToString() ?? string.Empty);
     }
 
+    private async Task<ButterMorphValidationDesignerLoadResult> LoadCompensationPlanParallelGroupCondition(
+        OrchestrationButterMorphDesignerContext designerContext)
+    {
+        var plan = await GetCompensationPlan(designerContext.OrchestrationVersionId);
+        var group = FindCompensationParallelGroup(plan, designerContext.ParallelGroupDefinitionId);
+        var schemaContext = await _schemaContextService.GetForCompensationPlanStage(
+            new GetCompensationPlanStageSchemaContextQuery(
+                designerContext.OrchestrationVersionId, group.CompensationStageDefinitionId.ToString()));
+        return LoadCondition(schemaContext,
+            (group.ExecutionCondition?.Configuration as DslConditionConfiguration)?.Expression.ToString() ?? string.Empty);
+    }
+
     private async Task<ButterMorphValidationDesignerLoadResult> LoadCompensationPlanTaskCondition(
         OrchestrationButterMorphDesignerContext designerContext)
     {
@@ -255,6 +284,18 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
         stage.HasExecutionCondition = stage.ExecutionCondition is not null;
         await _compensationPlanRepository.Upsert(plan);
         return CreateSaveSuccess("Compensation stage condition saved.");
+    }
+
+    private async Task<ButterMorphValidationDesignerSaveResult> SaveCompensationPlanParallelGroupCondition(
+        ButterMorphValidationDesignerSaveRequest request,
+        OrchestrationButterMorphDesignerContext designerContext)
+    {
+        var plan = await GetCompensationPlan(designerContext.OrchestrationVersionId);
+        var group = FindCompensationParallelGroup(plan, designerContext.ParallelGroupDefinitionId);
+        group.ExecutionCondition = CreateCondition(request.DslContent);
+        group.HasExecutionCondition = group.ExecutionCondition is not null;
+        await _compensationPlanRepository.Upsert(plan);
+        return CreateSaveSuccess("Compensation parallel group condition saved.");
     }
 
     private async Task<ButterMorphValidationDesignerSaveResult> SaveCompensationPlanTaskCondition(
@@ -317,6 +358,11 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
             .SingleOrDefault(task => task.Id == new Id(Ulid.Parse(taskId)))
             ?? throw new InvalidOperationException("The compensation task was not found.");
 
+    private static CompensationParallelGroupDefinition FindCompensationParallelGroup(CompensationPlanDefinition plan, string groupId)
+        => plan.StageDefinitions.SelectMany(stage => stage.ParallelGroups)
+            .SingleOrDefault(group => group.Id == new Id(Ulid.Parse(groupId)))
+            ?? throw new InvalidOperationException("The compensation parallel group was not found.");
+
     private static ButterMorphValidationDesignerSaveResult CreateSaveSuccess(string message)
         => new() { Succeeded = true, Message = message };
 
@@ -331,6 +377,19 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
         return LoadCondition(
             schemaContext,
             (stage?.ExecutionCondition?.Configuration as DslConditionConfiguration)?.Expression.ToString() ?? string.Empty);
+    }
+
+    private async Task<ButterMorphValidationDesignerLoadResult> LoadParallelGroupCondition(
+        OrchestrationButterMorphDesignerContext designerContext)
+    {
+        if (_parallelGroupApplicationService is null)
+            throw new InvalidOperationException("Parallel-group design services are not configured.");
+        var group = await _parallelGroupApplicationService.GetById(
+            new GetParallelGroupDefinitionByIdQuery(designerContext.ParallelGroupDefinitionId));
+        var schemaContext = await _schemaContextService.GetForStage(new GetStageSchemaContextQuery(
+            designerContext.OrchestrationVersionId, group.StageDefinitionId));
+        return LoadCondition(schemaContext,
+            (group.ExecutionCondition?.Configuration as DslConditionConfiguration)?.Expression.ToString() ?? string.Empty);
     }
 
     private async Task<ButterMorphValidationDesignerLoadResult> LoadTaskCondition(
@@ -453,6 +512,23 @@ public sealed class OrchestrationButterMorphValidationDesignerHost : IButterMorp
         {
             Succeeded = updated,
             Message = updated ? "Stage execution condition saved." : "Stage execution condition could not be saved."
+        };
+    }
+
+    private async Task<ButterMorphValidationDesignerSaveResult> SaveParallelGroupCondition(
+        ButterMorphValidationDesignerSaveRequest request,
+        OrchestrationButterMorphDesignerContext designerContext)
+    {
+        if (_parallelGroupApplicationService is null)
+            return CreateSaveFailure("Parallel-group design services are not configured.");
+        var updated = await _parallelGroupApplicationService.SetExecutionCondition(
+            new SetParallelGroupExecutionConditionCommand(
+                designerContext.ParallelGroupDefinitionId,
+                CreateCondition(request.DslContent)));
+        return new ButterMorphValidationDesignerSaveResult
+        {
+            Succeeded = updated,
+            Message = updated ? "Parallel group execution condition saved." : "Parallel group execution condition could not be saved."
         };
     }
 

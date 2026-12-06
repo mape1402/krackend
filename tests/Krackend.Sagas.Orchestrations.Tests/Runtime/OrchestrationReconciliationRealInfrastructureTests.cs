@@ -248,14 +248,19 @@ public sealed class OrchestrationReconciliationRealInfrastructureTests(RuntimeRe
         }
         Assert.False(string.IsNullOrWhiteSpace(oldActionId));
         var oldId = global::Mule.Ulid.Parse(oldActionId!);
-        await runtime.QueryAsync(async db =>
-        {
-            var action = await db.Set<global::Mule.DurableAction>().FirstAsync(x => x.Id == oldId);
-            action.Status = global::Mule.DurableActionStatus.Completed;
-            action.CompletedOnUtc = DateTimeOffset.UtcNow;
-            await db.SaveChangesAsync();
-            return true;
-        });
+        await PollingAssert.EventuallyAsync(
+            () => runtime.QueryAsync(async db =>
+            {
+                var action = await db.Set<global::Mule.DurableAction>().FirstOrDefaultAsync(x => x.Id == oldId);
+                if (action is null) return false;
+                action.Status = global::Mule.DurableActionStatus.Completed;
+                action.CompletedOnUtc = DateTimeOffset.UtcNow;
+                await db.SaveChangesAsync();
+                return true;
+            }),
+            persisted => persisted,
+            "The timeout durable action was not visible after task dispatch.",
+            TimeSpan.FromSeconds(20));
         await using (var scope = runtime.Services.CreateAsyncScope())
         {
             var service = scope.ServiceProvider.GetRequiredService<IOrchestrationReconciliationService>();

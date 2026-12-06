@@ -12,4 +12,5 @@ public sealed record ParallelGroupArtifact(
     string Name = "",
     int Order = 0,
     Id? ForwardParallelGroupId = null,
-    Id? InsertBeforeForwardTaskId = null);
+    Id? InsertBeforeForwardTaskId = null,
+    ExecutionConditionArtifact ExecutionCondition = null);

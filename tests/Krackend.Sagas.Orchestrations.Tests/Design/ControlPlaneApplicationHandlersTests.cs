@@ -679,6 +679,8 @@ public sealed class ControlPlaneApplicationHandlersTests
         trigger.Description = null;
         var group = ParallelGroup(stage.Id, "reservation-group");
         group.MaxParallelAgents = 3;
+        group.HasExecutionCondition = true;
+        group.ExecutionCondition = DslCondition("payload.ready");
         var branch = Branch(stage.Id);
 
         var stageModel = new StageDefinitionApplicationMapper().ToModel(stage);
@@ -698,6 +700,8 @@ public sealed class ControlPlaneApplicationHandlersTests
         Assert.Equal(string.Empty, triggerModel.Description);
         Assert.True(triggerModel.IsEnabled);
         Assert.Equal(3, groupModel.MaxParallelAgents);
+        Assert.True(groupModel.HasExecutionCondition);
+        Assert.Same(group.ExecutionCondition, groupModel.ExecutionCondition);
         Assert.Equal(branch.NavigateToId.ToString(), branchModel.NavigateToId);
     }
 
@@ -1261,6 +1265,30 @@ public sealed class ControlPlaneApplicationHandlersTests
         Assert.Equal(ParallelJoinPolicy.WaitAll, group.JoinPolicy);
         Assert.Null(group.MaxParallelAgents);
         await repository.Received(2).Update(group, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SetParallelGroupExecutionConditionHandlerPersistsEnabledAndClearedStates()
+    {
+        var repository = Substitute.For<IParallelGroupRepository>();
+        var group = ParallelGroup(Id.New(), "fulfillment");
+        repository.GetById(group.Id, Arg.Any<CancellationToken>()).Returns(group);
+        var handler = new SetParallelGroupExecutionConditionCommandHandler(repository);
+        var condition = DslCondition("payload.ready");
+
+        Assert.True(await handler.Handle(
+            new SetParallelGroupExecutionConditionCommand(group.Id.ToString(), condition),
+            CancellationToken.None));
+        Assert.Same(condition, group.ExecutionCondition);
+        Assert.True(group.HasExecutionCondition);
+
+        Assert.True(await handler.Handle(
+            new SetParallelGroupExecutionConditionCommand(group.Id.ToString(), null!),
+            CancellationToken.None));
+        Assert.Null(group.ExecutionCondition);
+        Assert.False(group.HasExecutionCondition);
+        await repository.Received(2).Update(group, Arg.Any<CancellationToken>());
+        Assert.Throws<ArgumentNullException>(() => new SetParallelGroupExecutionConditionCommandHandler(null!));
     }
 
     [Fact]

@@ -22,6 +22,14 @@ public sealed class OrchestrationButterMorphContextCompatibilityTests
         Assert.True(parser.TryParseTaskTransformation("orchestration-task-transform:version:task", out _));
         Assert.True(parser.TryParseTaskTransformation($"orchestration-task-transform:version:task:{new string('a', 64)}", out _));
         Assert.False(parser.TryParseTaskTransformation("orchestration-task-transform:version:task:invalid", out _));
+        Assert.Equal(
+            "orchestration-parallel-group-execution-condition:version:group",
+            OrchestrationButterMorphContextCompatibility.Resolve(
+                "orchestration-parallel-group-execution-condition:version:group", parser));
+        Assert.Equal(
+            "orchestration-compensation-parallel-group-execution-condition:version:group",
+            OrchestrationButterMorphContextCompatibility.Resolve(
+                "orchestration-compensation-parallel-group-execution-condition:version:group", parser));
     }
 
     [Fact]

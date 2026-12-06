@@ -53,8 +53,18 @@ public sealed class RoadmapElementPackageTests
         var target = new StageDefinition { Id = Id.New(), OrchestrationVersionId = destination.Id, Key = "existing", Name = "Existing", Order = 0, IsEnabled = true };
         await stages.Create(stage);
         await stages.Create(target);
-        var group = new ParallelGroupDefinition { Id = Id.New(), StageDefinitionId = stage.Id, Name = "Parallel", JoinPolicy = ParallelJoinPolicy.WaitAll, MaxParallelAgents = 2 };
-        await sp.GetRequiredService<IParallelGroupRepository>().Create(group);
+        var group = new ParallelGroupDefinition
+        {
+            Id = Id.New(), StageDefinitionId = stage.Id, Name = "Parallel", JoinPolicy = ParallelJoinPolicy.WaitAll,
+            MaxParallelAgents = 2, HasExecutionCondition = true,
+            ExecutionCondition = new ExecutionCondition
+            {
+                Engine = EngineType.DSL,
+                Configuration = new DslConditionConfiguration { Expression = new Expression("false") }
+            }
+        };
+        var groups = sp.GetRequiredService<IParallelGroupRepository>();
+        await groups.Create(group);
         await sp.GetRequiredService<IBranchRuleRepository>().Create(new BranchRuleDefinition
         {
             Id = Id.New(), FromType = ElementType.Stage, FromId = stage.Id, NavigateToType = ElementType.Stage, NavigateToId = stage.Id,
@@ -110,6 +120,20 @@ public sealed class RoadmapElementPackageTests
         {
             Engine = EngineType.DSL, Configuration = new DslConditionConfiguration { Expression = new Expression("true") }
         });
+
+        var groupJson = await service.CopyAsync("parallelGroup", group.Id.ToString(), source.Id.ToString());
+        using (var package = JsonDocument.Parse(groupJson))
+            Assert.Equal("parallelGroup", package.RootElement.GetProperty("elementType").GetString());
+        var pastedGroupId = new Id(Ulid.Parse(await service.PasteAsync(
+            groupJson, "parallelGroup", destination.Id.ToString(), target.Id.ToString())));
+        var pastedGroup = await groups.GetById(pastedGroupId);
+        Assert.NotEqual(group.Id, pastedGroup.Id);
+        Assert.Equal(target.Id, pastedGroup.StageDefinitionId);
+        Assert.True(pastedGroup.HasExecutionCondition);
+        Assert.Equal("false", Assert.IsType<DslConditionConfiguration>(pastedGroup.ExecutionCondition.Configuration).Expression.ToString());
+        var pastedGroupTask = Assert.Single((await tasks.GetAll(target.Id)).Where(item => item.ParallelGroupId == pastedGroup.Id));
+        Assert.Equal(TaskExecutionMode.Parallel, pastedGroupTask.ExecutionMode);
+        Assert.Equal(pastedGroup.Id, pastedGroupTask.ParallelGroupId);
 
         var originalStage = await stages.GetById(stage.Id);
         Assert.Single(originalStage.ParallelGroups);

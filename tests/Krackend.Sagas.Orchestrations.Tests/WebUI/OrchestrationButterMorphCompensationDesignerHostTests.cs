@@ -224,6 +224,8 @@ public sealed class OrchestrationButterMorphCompensationDesignerHostTests
         var triggerTransformationKey = parser.FormatTriggerCompensationTransformation("version-2", "trigger-1");
         var taskConditionKey = parser.FormatTaskCompensationExecutionCondition("version-3", "task-2");
         var triggerConditionKey = parser.FormatTriggerCompensationExecutionCondition("version-4", "trigger-2");
+        var groupConditionKey = parser.FormatParallelGroupExecutionCondition("version-5", "group-1");
+        var compensationGroupConditionKey = parser.FormatCompensationPlanParallelGroupExecutionCondition("version-6", "group-2");
 
         Assert.Equal("orchestration-task-compensation-transform:version-1:task-1", taskTransformationKey);
         Assert.True(parser.TryParseTaskCompensationTransformation(taskTransformationKey, out var taskTransformation));
@@ -242,7 +244,15 @@ public sealed class OrchestrationButterMorphCompensationDesignerHostTests
         Assert.Equal("version-4", triggerCondition.OrchestrationVersionId);
         Assert.Equal("trigger-2", triggerCondition.TriggerBindingId);
 
+        Assert.True(parser.TryParseParallelGroupExecutionCondition(groupConditionKey, out var groupCondition));
+        Assert.Equal("version-5", groupCondition.OrchestrationVersionId);
+        Assert.Equal("group-1", groupCondition.ParallelGroupDefinitionId);
+        Assert.True(parser.TryParseCompensationPlanParallelGroupExecutionCondition(compensationGroupConditionKey, out var compensationGroupCondition));
+        Assert.Equal("version-6", compensationGroupCondition.OrchestrationVersionId);
+        Assert.Equal("group-2", compensationGroupCondition.ParallelGroupDefinitionId);
+
         Assert.False(parser.TryParseTriggerCompensationTransformation(taskTransformationKey, out _));
+        Assert.False(parser.TryParseParallelGroupExecutionCondition(compensationGroupConditionKey, out _));
         Assert.False(parser.TryParseTaskCompensationExecutionCondition("wrong-prefix:version-1:task-1", out _));
         Assert.False(parser.TryParseTaskCompensationExecutionCondition("orchestration-task-compensation-execution-condition:missing", out _));
         Assert.Throws<ArgumentException>(() => parser.FormatTaskCompensationTransformation(string.Empty, "task-1"));
@@ -482,6 +492,7 @@ public sealed class OrchestrationButterMorphCompensationDesignerHostTests
         var versionId = Id.New();
         var stageId = Id.New();
         var taskId = Id.New();
+        var groupId = Id.New();
         var messaging = new MessagingTaskConfiguration
         {
             Topic = "commands.rollback",
@@ -514,7 +525,18 @@ public sealed class OrchestrationButterMorphCompensationDesignerHostTests
             IsEnabled = true,
             HasExecutionCondition = true,
             ExecutionCondition = CreateCondition("validate { assert true: \"stage\" }"),
-            TaskDefinitions = [task]
+            TaskDefinitions = [task],
+            ParallelGroups =
+            [
+                new CompensationParallelGroupDefinition
+                {
+                    Id = groupId,
+                    CompensationStageDefinitionId = stageId,
+                    Name = "rollback-group",
+                    HasExecutionCondition = true,
+                    ExecutionCondition = CreateCondition("validate { assert true: \"group\" }")
+                }
+            ]
         };
         var plan = new CompensationPlanDefinition
         {
@@ -566,6 +588,7 @@ public sealed class OrchestrationButterMorphCompensationDesignerHostTests
             new OrchestrationButterMorphSourceMetadataFactory(),
             plans);
         var stageKey = parser.FormatCompensationPlanStageExecutionCondition(versionId.ToString(), stageId.ToString());
+        var groupKey = parser.FormatCompensationPlanParallelGroupExecutionCondition(versionId.ToString(), groupId.ToString());
         var taskKey = parser.FormatCompensationPlanTaskExecutionCondition(versionId.ToString(), taskId.ToString());
         var requestKey = parser.FormatCompensationPlanTaskRequestValidation(versionId.ToString(), taskId.ToString());
         var responseKey = parser.FormatCompensationPlanTaskResponseValidation(versionId.ToString(), taskId.ToString());
@@ -577,6 +600,10 @@ public sealed class OrchestrationButterMorphCompensationDesignerHostTests
         Assert.Contains("task", (await validationHost.Load(new ButterMorphValidationDesignerLoadRequest
         {
             ContextKey = taskKey
+        })).InitialDslContent);
+        Assert.Contains("group", (await validationHost.Load(new ButterMorphValidationDesignerLoadRequest
+        {
+            ContextKey = groupKey
         })).InitialDslContent);
         Assert.Contains("request", (await validationHost.Load(new ButterMorphValidationDesignerLoadRequest
         {
@@ -596,6 +623,11 @@ public sealed class OrchestrationButterMorphCompensationDesignerHostTests
         {
             ContextKey = taskKey,
             DslContent = "task updated"
+        })).Succeeded);
+        Assert.True((await validationHost.Save(new ButterMorphValidationDesignerSaveRequest
+        {
+            ContextKey = groupKey,
+            DslContent = "group updated"
         })).Succeeded);
         Assert.True((await validationHost.Save(new ButterMorphValidationDesignerSaveRequest
         {
@@ -625,7 +657,13 @@ public sealed class OrchestrationButterMorphCompensationDesignerHostTests
         {
             ContextKey = responseKey
         })).DslContent);
-        await plans.Received(5).Upsert(plan);
+        Assert.Equal("group updated", (await viewer.Load(new ButterMorphValidationViewerLoadRequest
+        {
+            ContextKey = groupKey
+        })).DslContent);
+        Assert.Equal("group updated",
+            Assert.IsType<DslConditionConfiguration>(stage.ParallelGroups.Single().ExecutionCondition.Configuration).Expression.ToString());
+        await plans.Received(6).Upsert(plan);
     }
 
     [Fact]
@@ -876,6 +914,78 @@ public sealed class OrchestrationButterMorphCompensationDesignerHostTests
             Arg.Is<SetStageExecutionConditionCommand>(x => MatchesCondition(x, "stage-1", "stage.saved")));
         await taskApplicationService.Received(1).SetExecutionCondition(
             Arg.Is<SetTaskExecutionConditionCommand>(x => MatchesCondition(x, "task-1", "task.saved")));
+    }
+
+    [Fact]
+    public async Task ValidationHostLoadsAndSavesParallelGroupConditions()
+    {
+        var parser = new OrchestrationButterMorphDesignerContextParser();
+        var schemas = Substitute.For<IOrchestrationSchemaContextApplicationService>();
+        var groups = Substitute.For<IParallelGroupApplicationService>();
+        schemas.GetForStage(Arg.Any<GetStageSchemaContextQuery>())
+            .Returns(CreateSchemaContextWithBindings(includeTarget: false));
+        groups.GetById(Arg.Any<GetParallelGroupDefinitionByIdQuery>())
+            .Returns(new ParallelGroupDefinitionModel
+            {
+                Id = "group-1",
+                StageDefinitionId = "stage-1",
+                HasExecutionCondition = true,
+                ExecutionCondition = CreateCondition("group.ready")
+            });
+        groups.SetExecutionCondition(Arg.Any<SetParallelGroupExecutionConditionCommand>()).Returns(true);
+        var host = new OrchestrationButterMorphValidationDesignerHost(
+            schemas,
+            Substitute.For<IStageApplicationService>(),
+            Substitute.For<ITaskApplicationService>(),
+            Substitute.For<ITriggerBindingApplicationService>(),
+            parser,
+            CreateImporter(),
+            new OrchestrationButterMorphSourceMetadataFactory(),
+            parallelGroupApplicationService: groups);
+        var context = parser.FormatParallelGroupExecutionCondition("version-1", "group-1");
+
+        var load = await host.Load(new ButterMorphValidationDesignerLoadRequest { ContextKey = context });
+        var save = await host.Save(new ButterMorphValidationDesignerSaveRequest
+        {
+            ContextKey = context,
+            DslContent = "group.saved"
+        });
+
+        Assert.Equal("group.ready", load.InitialDslContent);
+        Assert.Contains("trigger", load.SourceSchemas.Keys);
+        Assert.True(save.Succeeded);
+        await groups.Received(1).SetExecutionCondition(
+            Arg.Is<SetParallelGroupExecutionConditionCommand>(command =>
+                command.Id == "group-1" &&
+                command.ExecutionCondition != null &&
+                command.ExecutionCondition.Configuration.GetType() == typeof(DslConditionConfiguration) &&
+                ((DslConditionConfiguration)command.ExecutionCondition.Configuration).Expression.ToString() == "group.saved"));
+    }
+
+    [Fact]
+    public async Task ValidationHostReportsMissingParallelGroupDesignServices()
+    {
+        var parser = new OrchestrationButterMorphDesignerContextParser();
+        var host = new OrchestrationButterMorphValidationDesignerHost(
+            Substitute.For<IOrchestrationSchemaContextApplicationService>(),
+            Substitute.For<IStageApplicationService>(),
+            Substitute.For<ITaskApplicationService>(),
+            Substitute.For<ITriggerBindingApplicationService>(),
+            parser,
+            CreateImporter(),
+            new OrchestrationButterMorphSourceMetadataFactory());
+        var context = parser.FormatParallelGroupExecutionCondition("version-1", "group-1");
+
+        var load = await host.Load(new ButterMorphValidationDesignerLoadRequest { ContextKey = context });
+        var save = await host.Save(new ButterMorphValidationDesignerSaveRequest
+        {
+            ContextKey = context,
+            DslContent = "group.saved"
+        });
+
+        Assert.Contains("not configured", load.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(save.Succeeded);
+        Assert.Contains("not configured", save.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -2091,6 +2201,37 @@ public sealed class OrchestrationButterMorphViewerHostTests
         Assert.NotNull(result.Document);
         Assert.Contains("validate", result.DslContent);
         Assert.Empty(result.Message);
+    }
+
+    [Fact]
+    public async Task ValidationViewerLoadsForwardParallelGroupCondition()
+    {
+        var contextParser = new OrchestrationButterMorphDesignerContextParser();
+        var groups = Substitute.For<IParallelGroupApplicationService>();
+        var dslParser = Substitute.For<IDslParser>();
+        groups.GetById(Arg.Any<GetParallelGroupDefinitionByIdQuery>()).Returns(new ParallelGroupDefinitionModel
+        {
+            Id = "group-1",
+            StageDefinitionId = "stage-1",
+            ExecutionCondition = CreateCondition("validate { assert true: \"group ready\" }")
+        });
+        dslParser.Parse(Arg.Any<DslDefinition>()).Returns(Substitute.For<IValidationDocument>());
+        var host = new OrchestrationButterMorphValidationViewerHost(
+            Substitute.For<IStageApplicationService>(),
+            Substitute.For<ITaskApplicationService>(),
+            Substitute.For<ITriggerBindingApplicationService>(),
+            contextParser,
+            dslParser,
+            parallelGroupApplicationService: groups);
+
+        var result = await host.Load(new ButterMorphValidationViewerLoadRequest
+        {
+            ContextKey = contextParser.FormatParallelGroupExecutionCondition("version-1", "group-1")
+        });
+
+        Assert.Equal("Parallel group execution condition", result.Name);
+        Assert.Contains("group ready", result.DslContent);
+        Assert.NotNull(result.Document);
     }
 
     [Fact]

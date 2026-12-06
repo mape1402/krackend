@@ -245,6 +245,7 @@ public sealed class ApplicationServiceFacadeTests
         var getVariable = new DesignApp.GetVariableDefinitionByIdQuery("variable-1");
         var createGroup = new DesignApp.CreateParallelGroupDefinitionCommand("group-1", "stage-1", "reserve-group", ParallelJoinPolicy.WaitAll, 2);
         var updateGroup = new DesignApp.UpdateParallelGroupDefinitionCommand("group-1", "reserve-group", ParallelJoinPolicy.WaitAll, null);
+        var setGroupCondition = new DesignApp.SetParallelGroupExecutionConditionCommand("group-1", DslCondition("payload.ready"));
         var deleteGroup = new DesignApp.DeleteParallelGroupDefinitionCommand("group-1");
         var getGroups = new DesignApp.GetParallelGroupDefinitionsQuery("stage-1");
         var getGroup = new DesignApp.GetParallelGroupDefinitionByIdQuery("group-1");
@@ -268,6 +269,7 @@ public sealed class ApplicationServiceFacadeTests
         Assert.Same(variable, await variableService.GetById(getVariable));
         Assert.Equal("created-id", await groupService.Create(createGroup));
         Assert.True(await groupService.Update(updateGroup));
+        Assert.True(await groupService.SetExecutionCondition(setGroupCondition));
         Assert.True(await groupService.Delete(deleteGroup));
         Assert.Same(groups, await groupService.GetAll(getGroups));
         Assert.Same(group, await groupService.GetById(getGroup));

@@ -18,6 +18,7 @@ public sealed class OrchestrationButterMorphValidationViewerHost : IButterMorphV
     private readonly IStageApplicationService _stageApplicationService;
     private readonly ITaskApplicationService _taskApplicationService;
     private readonly ITriggerBindingApplicationService _triggerBindingApplicationService;
+    private readonly IParallelGroupApplicationService _parallelGroupApplicationService;
     private readonly IOrchestrationButterMorphDesignerContextParser _contextParser;
     private readonly IDslParser _dslParser;
     private readonly ICompensationPlanRepository _compensationPlanRepository;
@@ -31,7 +32,8 @@ public sealed class OrchestrationButterMorphValidationViewerHost : IButterMorphV
         ITriggerBindingApplicationService triggerBindingApplicationService,
         IOrchestrationButterMorphDesignerContextParser contextParser,
         IDslParser dslParser,
-        ICompensationPlanRepository compensationPlanRepository = null)
+        ICompensationPlanRepository compensationPlanRepository = null,
+        IParallelGroupApplicationService parallelGroupApplicationService = null)
     {
         _stageApplicationService = stageApplicationService ?? throw new ArgumentNullException(nameof(stageApplicationService));
         _taskApplicationService = taskApplicationService ?? throw new ArgumentNullException(nameof(taskApplicationService));
@@ -39,6 +41,7 @@ public sealed class OrchestrationButterMorphValidationViewerHost : IButterMorphV
         _contextParser = contextParser ?? throw new ArgumentNullException(nameof(contextParser));
         _dslParser = dslParser ?? throw new ArgumentNullException(nameof(dslParser));
         _compensationPlanRepository = compensationPlanRepository;
+        _parallelGroupApplicationService = parallelGroupApplicationService;
     }
 
     /// <inheritdoc />
@@ -52,6 +55,15 @@ public sealed class OrchestrationButterMorphValidationViewerHost : IButterMorphV
                 var stage = plan.StageDefinitions.Single(candidate =>
                     candidate.Id == new Id(Ulid.Parse(planStageContext.StageDefinitionId)));
                 return CreateResult(request.ContextKey, "Compensation stage execution condition", GetDsl(stage.ExecutionCondition));
+            }
+
+            if (_contextParser.TryParseCompensationPlanParallelGroupExecutionCondition(request.ContextKey, out var planGroupContext))
+            {
+                var plan = await GetCompensationPlan(planGroupContext.OrchestrationVersionId);
+                var group = plan.StageDefinitions.SelectMany(stage => stage.ParallelGroups).Single(candidate =>
+                    candidate.Id == new Id(Ulid.Parse(planGroupContext.ParallelGroupDefinitionId)));
+                return CreateResult(request.ContextKey, "Compensation parallel group execution condition",
+                    GetDsl(group.ExecutionCondition));
             }
 
             if (_contextParser.TryParseCompensationPlanTaskExecutionCondition(request.ContextKey, out var planTaskContext))
@@ -78,6 +90,16 @@ public sealed class OrchestrationButterMorphValidationViewerHost : IButterMorphV
             {
                 var stage = await _stageApplicationService.GetById(new GetStageDefinitionByIdQuery(stageContext.StageDefinitionId));
                 return CreateResult(request.ContextKey, "Stage execution condition", GetDsl(stage?.ExecutionCondition));
+            }
+
+            if (_contextParser.TryParseParallelGroupExecutionCondition(request.ContextKey, out var groupContext))
+            {
+                if (_parallelGroupApplicationService is null)
+                    throw new InvalidOperationException("Parallel-group design services are not configured.");
+                var group = await _parallelGroupApplicationService.GetById(
+                    new GetParallelGroupDefinitionByIdQuery(groupContext.ParallelGroupDefinitionId));
+                return CreateResult(request.ContextKey, "Parallel group execution condition",
+                    GetDsl(group?.ExecutionCondition));
             }
 
             if (_contextParser.TryParseTaskExecutionCondition(request.ContextKey, out var taskContext))

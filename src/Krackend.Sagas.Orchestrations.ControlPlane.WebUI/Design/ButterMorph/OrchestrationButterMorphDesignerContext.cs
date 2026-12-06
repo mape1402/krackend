@@ -24,4 +24,7 @@ public sealed record OrchestrationButterMorphDesignerContext
     /// Gets the trigger binding identifier.
     /// </summary>
     public string TriggerBindingId { get; init; } = string.Empty;
+
+    /// <summary>Gets the parallel group definition identifier.</summary>
+    public string ParallelGroupDefinitionId { get; init; } = string.Empty;
 }
