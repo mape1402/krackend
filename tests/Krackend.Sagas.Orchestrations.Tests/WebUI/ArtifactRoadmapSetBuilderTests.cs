@@ -124,8 +124,77 @@ public sealed class ArtifactRoadmapSetBuilderTests
 
         var group = Assert.Single(stageModel.Groups);
         var stageNode = Assert.Single(stageModel.Nodes, node => node.Node.Kind == OrchestrationRoadmapNodeKind.Stage);
-        Assert.True(group.Y >= 274m);
-        Assert.True(stageNode.Y >= 308m);
+        Assert.True(group.Y >= 298m);
+        Assert.True(stageNode.Y >= 332m);
+    }
+
+    [Fact]
+    public void EditableStageFlowCreatesOneContextualInsertionPerGap()
+    {
+        var stage = new OrchestrationRoadmapNode(
+            "stage-one", OrchestrationRoadmapNodeKind.Stage, "Stage one",
+            new OrchestrationRoadmapPoint(0, 0), true, null,
+            new Dictionary<string, string?> { ["Order"] = "1" });
+        var first = new OrchestrationRoadmapNode(
+            "task-one", OrchestrationRoadmapNodeKind.Task, "First task",
+            new OrchestrationRoadmapPoint(0, 0), true, null,
+            new Dictionary<string, string?>(), ParentNodeId: stage.Id);
+        var second = new OrchestrationRoadmapNode(
+            "task-two", OrchestrationRoadmapNodeKind.Task, "Second task",
+            new OrchestrationRoadmapPoint(0, 0), true, null,
+            new Dictionary<string, string?>(), ParentNodeId: stage.Id);
+        var roadmap = new OrchestrationRoadmap(
+            new OrchestrationRoadmapDocument(
+                1,
+                [stage, first, second],
+                [
+                    new OrchestrationRoadmapEdge("stage-first", stage.Id, first.Id),
+                    new OrchestrationRoadmapEdge("first-second", first.Id, second.Id)
+                ],
+                "draft", "Draft", "Draft"),
+            0, 1, 2, 0, 0);
+
+        var result = Assert.IsType<ViewViewComponentResult>(new OrchestrationRoadmapViewComponent().Invoke(
+            new OrchestrationRoadmapOptions
+            {
+                Id = "draft-roadmap",
+                Interaction = OrchestrationRoadmapInteraction.Design,
+                CanEdit = true,
+                Roadmap = roadmap
+            }));
+        var model = Assert.IsType<OrchestrationRoadmapViewModel>(result.ViewData!.Model);
+
+        Assert.Collection(model.Insertions,
+            insertion =>
+            {
+                Assert.Null(insertion.AfterNodeId);
+                Assert.Equal(first.Id, insertion.BeforeNodeId);
+                Assert.True(insertion.IsEndpoint);
+                Assert.False(insertion.IsTerminal);
+            },
+            insertion =>
+            {
+                Assert.Equal(first.Id, insertion.AfterNodeId);
+                Assert.Equal(second.Id, insertion.BeforeNodeId);
+                Assert.False(insertion.IsEndpoint);
+            },
+            insertion =>
+            {
+                Assert.Equal(second.Id, insertion.AfterNodeId);
+                Assert.Null(insertion.BeforeNodeId);
+                Assert.True(insertion.IsEndpoint);
+                Assert.True(insertion.IsTerminal);
+            });
+
+        var firstRender = Assert.Single(model.Nodes, node => node.Node.Id == first.Id);
+        var secondRender = Assert.Single(model.Nodes, node => node.Node.Id == second.Id);
+        var stageFrame = Assert.Single(model.Groups);
+        var between = model.Insertions[1];
+        var terminal = model.Insertions[2];
+        Assert.True(between.X > firstRender.X + firstRender.Width);
+        Assert.True(between.X + 38m < secondRender.X);
+        Assert.True(terminal.X + 38m < stageFrame.X + stageFrame.Width);
+        Assert.True(stageFrame.X + stageFrame.Width - (terminal.X + 38m) >= 34m);
     }
 
     [Fact]

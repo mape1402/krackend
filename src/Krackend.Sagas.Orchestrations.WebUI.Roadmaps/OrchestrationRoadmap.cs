@@ -144,6 +144,19 @@ public sealed record OrchestrationRoadmapRenderParallelGroup(
     decimal Height,
     int TaskCount);
 
+/// <summary>One contextual insertion point placed on the executable flow between stage blocks.</summary>
+public sealed record OrchestrationRoadmapRenderInsertion(
+    string StageNodeId,
+    string? AfterNodeId,
+    string? BeforeNodeId,
+    string? AfterGroupId,
+    string? BeforeGroupId,
+    decimal X,
+    decimal Y,
+    string AriaLabel,
+    bool IsEndpoint,
+    bool IsTerminal);
+
 /// <summary>Normalized model rendered by the shared roadmap component.</summary>
 public sealed record OrchestrationRoadmapViewModel(
     OrchestrationRoadmapOptions Options,
@@ -151,6 +164,7 @@ public sealed record OrchestrationRoadmapViewModel(
     IReadOnlyList<OrchestrationRoadmapRenderParallelGroup> ParallelGroups,
     IReadOnlyList<OrchestrationRoadmapRenderNode> Nodes,
     IReadOnlyList<OrchestrationRoadmapRenderEdge> Edges,
+    IReadOnlyList<OrchestrationRoadmapRenderInsertion> Insertions,
     decimal CanvasWidth,
     decimal CanvasHeight)
 {

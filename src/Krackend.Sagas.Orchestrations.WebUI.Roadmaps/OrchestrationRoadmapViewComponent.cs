@@ -15,12 +15,16 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
     private const decimal ConnectorHeight = 50m;
     private const decimal CanvasPadding = 72m;
     private const decimal StagePadding = 34m;
-    private const decimal StageGap = 84m;
-    private const decimal LaneGap = 34m;
-    private const decimal FlowGap = 88m;
-    private const decimal ConditionGap = 32m;
-    private const decimal TriggerGap = 48m;
+    private const decimal StageGap = 124m;
+    private const decimal LaneGap = 52m;
+    private const decimal FlowGap = 120m;
+    private const decimal ConditionGap = 40m;
+    private const decimal TriggerGap = 72m;
+    private const decimal TriggerBandGap = 140m;
+    private const decimal StageFlowGap = 98m;
     private const decimal EntryTop = 76m;
+    private const decimal InsertionSize = 38m;
+    private const decimal TerminalInsertionReserve = (FlowGap / 2m) + (InsertionSize / 2m) + StagePadding;
 
     public IViewComponentResult Invoke(OrchestrationRoadmapOptions options)
     {
@@ -63,7 +67,7 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         if (document.Nodes.Count == 0)
         {
             var emptyCanvasHeight = reserveTriggerBand ? 520m : 320m;
-            return new OrchestrationRoadmapViewModel(options, [], [], [], [], 864m, emptyCanvasHeight);
+            return new OrchestrationRoadmapViewModel(options, [], [], [], [], [], 864m, emptyCanvasHeight);
         }
 
         var nodeOrder = document.Nodes.Select((node, index) => (node.Id, index))
@@ -91,7 +95,7 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         // The forward designer always owns a trigger band, even before the first trigger
         // exists. Reserve it in layout so the first stage can never overlap that section.
         var groupY = triggers.Length > 0 || reserveTriggerBand
-            ? EntryTop + CardHeight + 116m
+            ? EntryTop + CardHeight + TriggerBandGap
             : CanvasPadding;
         foreach (var stage in stages)
         {
@@ -99,7 +103,8 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
                 .Where(node => string.Equals(node.ParentNodeId, stage.Id, StringComparison.OrdinalIgnoreCase))
                 .OrderBy(node => nodeOrder[node.Id])
                 .ToArray();
-            var layout = LayoutStage(stage, children, CanvasPadding, groupY);
+            var layout = LayoutStage(stage, children, CanvasPadding, groupY,
+                options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit);
             renderedNodes.AddRange(layout.Nodes);
             parallelGroups.AddRange(layout.ParallelGroups);
             groups.Add(layout.Group);
@@ -162,6 +167,7 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
 
         var nodeMap = renderedNodes.ToDictionary(node => node.Node.Id, StringComparer.OrdinalIgnoreCase);
         var edges = RenderEdges(document.Edges, nodeMap);
+        var insertions = BuildInsertions(stages, document.Nodes, nodeOrder, renderedNodes, edges);
         var canvasWidth = Math.Max(720m, Math.Max(commonGroupWidth + (CanvasPadding * 2m),
             renderedNodes.Max(node => node.X + node.Width) + CanvasPadding));
         var canvasHeight = Math.Max(360m, Math.Max(
@@ -169,11 +175,143 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
             groups.Count == 0 ? 0m : groups.Max(group => group.Y + group.Height)) + CanvasPadding);
         if (reserveTriggerBand && groups.Count == 0)
             canvasHeight = Math.Max(canvasHeight, 520m);
-        return new OrchestrationRoadmapViewModel(options, groups, parallelGroups, renderedNodes, edges, canvasWidth, canvasHeight);
+        return new OrchestrationRoadmapViewModel(options, groups, parallelGroups, renderedNodes, edges, insertions, canvasWidth, canvasHeight);
     }
 
+    private static IReadOnlyList<OrchestrationRoadmapRenderInsertion> BuildInsertions(
+        IReadOnlyList<OrchestrationRoadmapNode> stages,
+        IReadOnlyList<OrchestrationRoadmapNode> documentNodes,
+        IReadOnlyDictionary<string, int> nodeOrder,
+        IReadOnlyList<OrchestrationRoadmapRenderNode> renderedNodes,
+        IReadOnlyList<OrchestrationRoadmapRenderEdge> renderedEdges)
+    {
+        var result = new List<OrchestrationRoadmapRenderInsertion>();
+        var renderMap = renderedNodes.ToDictionary(node => node.Node.Id, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var stage in stages)
+        {
+            var children = documentNodes
+                .Where(node => string.Equals(node.ParentNodeId, stage.Id, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(node => nodeOrder[node.Id])
+                .ToArray();
+            var gates = children.Where(IsGate).ToArray();
+            var flow = children.Where(node => !IsGate(node)).ToArray();
+            var blocks = new List<InsertionBlock>();
+
+            for (var index = 0; index < flow.Length; index++)
+            {
+                var node = flow[index];
+                if (node.Kind == OrchestrationRoadmapNodeKind.Task)
+                {
+                    blocks.Add(CreateInsertionBlock(
+                        node.Title,
+                        node.Id,
+                        null,
+                        [node.Id],
+                        gates,
+                        renderMap));
+                    continue;
+                }
+
+                if (node.Kind != OrchestrationRoadmapNodeKind.ParallelSplit) continue;
+                var joinIndex = FindJoin(flow, index + 1);
+                var endIndex = joinIndex >= 0 ? joinIndex : flow.Length - 1;
+                var members = flow.Skip(index).Take(endIndex - index + 1).Select(item => item.Id).ToArray();
+                var groupId = node.Data.GetValueOrDefault("Group") ??
+                    node.Id.Replace("parallel-split-", string.Empty, StringComparison.OrdinalIgnoreCase);
+                var groupName = node.Data.GetValueOrDefault("Group name") ?? "Parallel group";
+                blocks.Add(CreateInsertionBlock(groupName, null, groupId, members, gates, renderMap));
+                index = endIndex;
+            }
+
+            if (blocks.Count == 0) continue;
+            var allMembers = blocks.SelectMany(block => block.MemberIds)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var first = blocks[0];
+            var firstEdge = renderedEdges.FirstOrDefault(edge =>
+                !edge.Edge.IsBranch &&
+                first.MemberIds.Contains(edge.Edge.ToNodeId) &&
+                !allMembers.Contains(edge.Edge.FromNodeId));
+            var firstCenter = firstEdge is null
+                ? new OrchestrationRoadmapPoint(first.Left - (FlowGap / 2m), first.CenterY)
+                : new OrchestrationRoadmapPoint(firstEdge.LabelX, firstEdge.LabelY + 10m);
+            result.Add(CreateInsertion(stage.Id, null, first, firstCenter,
+                $"Insert before {first.Label}", true, false));
+
+            for (var index = 0; index < blocks.Count - 1; index++)
+            {
+                var previous = blocks[index];
+                var next = blocks[index + 1];
+                var connectingEdge = renderedEdges.FirstOrDefault(edge =>
+                    !edge.Edge.IsBranch &&
+                    previous.MemberIds.Contains(edge.Edge.FromNodeId) &&
+                    next.MemberIds.Contains(edge.Edge.ToNodeId));
+                var center = connectingEdge is null
+                    ? new OrchestrationRoadmapPoint((previous.Right + next.Left) / 2m,
+                        (previous.CenterY + next.CenterY) / 2m)
+                    : new OrchestrationRoadmapPoint(connectingEdge.LabelX, connectingEdge.LabelY + 10m);
+                result.Add(CreateInsertion(stage.Id, previous, next, center,
+                    $"Insert between {previous.Label} and {next.Label}", false, false));
+            }
+
+            var last = blocks[^1];
+            var lastCenter = new OrchestrationRoadmapPoint(last.Right + (FlowGap / 2m), last.CenterY);
+            result.Add(CreateInsertion(stage.Id, last, null, lastCenter,
+                $"Insert after {last.Label}", true, true));
+        }
+
+        return result;
+    }
+
+    private static InsertionBlock CreateInsertionBlock(
+        string label,
+        string? taskNodeId,
+        string? groupId,
+        IEnumerable<string> memberIds,
+        IReadOnlyList<OrchestrationRoadmapNode> gates,
+        IReadOnlyDictionary<string, OrchestrationRoadmapRenderNode> renderMap)
+    {
+        var members = memberIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var gate in gates.Where(gate =>
+                     members.Contains(gate.Data.GetValueOrDefault("Target node") ?? string.Empty)))
+            members.Add(gate.Id);
+
+        var renderedMembers = members.Where(renderMap.ContainsKey).Select(id => renderMap[id]).ToArray();
+        var left = renderedMembers.Min(node => node.X);
+        var right = renderedMembers.Max(node => node.X + node.Width);
+        var task = taskNodeId is not null && renderMap.TryGetValue(taskNodeId, out var renderedTask)
+            ? renderedTask
+            : null;
+        var centerY = task is not null
+            ? task.Y + (task.Height / 2m)
+            : (renderedMembers.Min(node => node.Y) + renderedMembers.Max(node => node.Y + node.Height)) / 2m;
+        return new InsertionBlock(label, taskNodeId, groupId, members, left, right, centerY);
+    }
+
+    private static OrchestrationRoadmapRenderInsertion CreateInsertion(
+        string stageNodeId,
+        InsertionBlock? previous,
+        InsertionBlock? next,
+        OrchestrationRoadmapPoint center,
+        string label,
+        bool isEndpoint,
+        bool isTerminal)
+        => new(
+            stageNodeId,
+            previous?.TaskNodeId,
+            next?.TaskNodeId,
+            previous?.GroupId,
+            next?.GroupId,
+            center.X - (InsertionSize / 2m),
+            center.Y - (InsertionSize / 2m),
+            label,
+            isEndpoint,
+            isTerminal);
+
     private static StageLayout LayoutStage(OrchestrationRoadmapNode stage,
-        IReadOnlyList<OrchestrationRoadmapNode> children, decimal frameX, decimal frameY)
+        IReadOnlyList<OrchestrationRoadmapNode> children, decimal frameX, decimal frameY,
+        bool reserveTerminalInsertion)
     {
         var nodes = new List<OrchestrationRoadmapRenderNode>(children.Count + 1);
         var parallelGroups = new List<OrchestrationRoadmapRenderParallelGroup>();
@@ -217,7 +355,7 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
 
         var maximumLaneHeight = (maximumLaneCount * CardHeight) +
             (Math.Max(0, maximumLaneCount - 1) * LaneGap);
-        var flowTop = stageNode.Y + CardHeight + 74m;
+        var flowTop = stageNode.Y + CardHeight + StageFlowGap;
         var flowCenterY = flowTop + (maximumLaneHeight / 2m);
         var flowY = flowCenterY - (CardHeight / 2m);
         var cursorX = frameX + StagePadding;
@@ -362,7 +500,12 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         var contentBottom = Math.Max(flowBottom,
             Math.Max(emptyFlowBottom,
                 Math.Max(stageNode.Y + stageNode.Height, nodes.Max(node => node.Y + node.Height))));
-        var width = Math.Max(720m, contentRight - frameX + StagePadding);
+        // The terminal flow insertion is centered half a flow gap after the last block.
+        // Keep the entire circular control plus normal stage padding inside the frame.
+        var rightPadding = reserveTerminalInsertion && flowChildren.Length > 0
+            ? TerminalInsertionReserve
+            : StagePadding;
+        var width = Math.Max(720m, contentRight - frameX + rightPadding);
         var height = contentBottom - frameY + StagePadding;
         var order = Number(stage.Data.GetValueOrDefault("Order"));
         var label = order == int.MaxValue ? "Stage" : $"Stage {order}";
@@ -609,6 +752,15 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         IReadOnlyList<OrchestrationRoadmapRenderParallelGroup> ParallelGroups);
 
     private sealed record TaskBlock(decimal Width, decimal Bottom);
+
+    private sealed record InsertionBlock(
+        string Label,
+        string? TaskNodeId,
+        string? GroupId,
+        IReadOnlySet<string> MemberIds,
+        decimal Left,
+        decimal Right,
+        decimal CenterY);
 
     private sealed record EdgeRoute(OrchestrationRoadmapEdge Edge,
         OrchestrationRoadmapRenderNode Source,
