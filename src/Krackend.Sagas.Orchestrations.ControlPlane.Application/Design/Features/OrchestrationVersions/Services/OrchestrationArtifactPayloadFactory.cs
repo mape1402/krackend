@@ -90,7 +90,8 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
                 group.Name,
                 group.Order,
                 group.ForwardParallelGroupId,
-                group.InsertBeforeForwardTaskId)).ToArray(),
+                group.InsertBeforeForwardTaskId,
+                MapCondition(group.ExecutionCondition, group.HasExecutionCondition))).ToArray(),
             stage.BranchRules.Select(rule => new BranchRuleArtifact(
                 rule.Id,
                 rule.FromType,
@@ -192,7 +193,8 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             group.JoinPolicy,
             group.MaxParallelAgents,
             group.Name,
-            group.Order);
+            group.Order,
+            ExecutionCondition: MapCondition(group.ExecutionCondition, group.HasExecutionCondition));
 
     private static BranchRuleArtifact MapBranchRule(BranchRuleDefinition rule)
         => new(

@@ -59,11 +59,13 @@ public sealed class RuntimeArtifactVisualizationTests
         var branchId = Id.New();
         var branchCondition = Condition("outputs.reserve.accepted == true");
         var stageCondition = Condition("trigger.finishAllowed == true");
+        var groupCondition = Condition("trigger.runParallel == true");
         var firstStage = new StageArtifact(firstStageId, "prepare", "Prepare", 1, true, null!,
             [firstTask, secondTask],
             [
                 new ParallelGroupArtifact(emptyGroupId, ParallelJoinPolicy.WaitAll, 2, "Preflight", 0),
-                new ParallelGroupArtifact(groupId, ParallelJoinPolicy.WaitAll, 4, "Parallel work", 1)
+                new ParallelGroupArtifact(groupId, ParallelJoinPolicy.WaitAll, 4, "Parallel work", 1,
+                    ExecutionCondition: groupCondition)
             ],
             [new BranchRuleArtifact(branchId, ElementType.Stage, firstStageId, branchCondition, ElementType.Stage, finalStageId)]);
         var finalStage = new StageArtifact(finalStageId, "finish", "Finish", 2, true, stageCondition, [], [], []);
@@ -78,6 +80,11 @@ public sealed class RuntimeArtifactVisualizationTests
             node.Data["Tasks"] == "0");
         Assert.Contains(roadmap.Document.Nodes, node => node.Id == $"parallel-split-{groupId}" && node.Kind == OrchestrationRoadmapNodeKind.ParallelSplit);
         Assert.Contains(roadmap.Document.Nodes, node => node.Id == $"parallel-join-{groupId}" && node.Kind == OrchestrationRoadmapNodeKind.ParallelJoin);
+        Assert.Contains(roadmap.Document.Nodes, node => node.Id == $"condition-parallel-group-{groupId}" &&
+            node.Data["Expression"] == "trigger.runParallel == true" &&
+            node.Data["Target node"] == $"parallel-split-{groupId}");
+        Assert.Contains(roadmap.Document.Edges, edge => edge.FromNodeId == $"condition-parallel-group-{groupId}" &&
+            edge.ToNodeId == $"parallel-split-{groupId}");
         Assert.Contains(roadmap.Document.Nodes, node => node.Id == $"task-{secondTask.Id}" && !node.IsEnabled && node.Data["Enabled"] == "No" && node.Position.X > 0);
         var runtimeTaskNode = Assert.Single(roadmap.Document.Nodes, node => node.Id == $"task-{firstTask.Id}");
         Assert.Equal("commands.reserve", runtimeTaskNode.Data["Destination"]);
@@ -134,6 +141,26 @@ public sealed class RuntimeArtifactVisualizationTests
             .Select(edge => $"{edge.Edge.FromNodeId}|{edge.Edge.ToNodeId}|{edge.Edge.Label}|{edge.Edge.IsBranch}")
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Count());
+    }
+
+    [Fact]
+    public void RoadmapKeepsMalformedParallelReferenceReadableWithoutInventingACondition()
+    {
+        var missingGroupId = Id.New();
+        var task = Task("orphaned-parallel-task", 1, missingGroupId, true);
+        var stage = new StageArtifact(Id.New(), "orphaned", "Orphaned", 1, true, null!,
+            [task], [], []);
+
+        var roadmap = new ArtifactRoadmapBuilder().Build(Artifact([stage]));
+
+        Assert.Contains(roadmap.Document.Nodes, node =>
+            node.Id == $"parallel-split-{missingGroupId}" &&
+            node.Data["Group name"] == "Parallel group");
+        Assert.DoesNotContain(roadmap.Document.Nodes, node =>
+            node.Id == $"condition-parallel-group-{missingGroupId}");
+        Assert.Contains(roadmap.Document.Edges, edge =>
+            edge.FromNodeId == $"stage-{stage.Id}" &&
+            edge.ToNodeId == $"parallel-split-{missingGroupId}");
     }
 
     [Fact]

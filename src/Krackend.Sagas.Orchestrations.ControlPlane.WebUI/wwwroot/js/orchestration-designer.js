@@ -124,7 +124,15 @@
             notify('Clipboard access is unavailable; a JSON package was downloaded instead.', 'warning');
         }
     };
-    const roadmapElementUrl = (elementType, stageId = '') => elementType === 'task'
+    const exportPackage = (text, label) => {
+        const blobUrl = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+        const download = document.createElement('a');
+        download.href = blobUrl;
+        download.download = `${label.toLowerCase().replace(/\s+/g, '-')}.roadmap.json`;
+        download.click();
+        URL.revokeObjectURL(blobUrl);
+    };
+    const roadmapElementUrl = (elementType, stageId = '') => ['task', 'parallelGroup'].includes(elementType)
         ? workspace.dataset.stagePageTemplate.replace('__stageId__', encodeURIComponent(stageId))
         : window.location.href;
     const loadRoadmapPackage = async (elementType, elementId, stageId = '') => {
@@ -137,13 +145,16 @@
         if (!response.ok) throw new Error(body.message || 'The roadmap element could not be copied.');
         return body.package;
     };
-    const pasteRoadmapPackage = async (packageText, elementType, stageId = '') => {
+    const pasteRoadmapPackage = async (packageText, elementType = '', stageId = '', placement = null) => {
         if (!packageText) return;
         let parsed;
         try { parsed = JSON.parse(packageText); }
         catch { throw new Error('The clipboard does not contain a roadmap element.'); }
-        if (parsed.kind !== 'krackend-roadmap-element' || parsed.schemaVersion !== 1 || parsed.elementType !== elementType)
-            throw new Error(`Copy a ${elementType} before pasting here.`);
+        if (parsed.kind !== 'krackend-roadmap-element' || parsed.schemaVersion !== 1)
+            throw new Error('The clipboard does not contain a compatible roadmap element.');
+        elementType ||= parsed.elementType;
+        if (parsed.elementType !== elementType)
+            throw new Error(`This insertion point does not accept a ${parsed.elementType}.`);
         const previewName = parsed.data?.name || parsed.data?.key || parsed.data?.Name || parsed.data?.Key || `copied ${elementType}`;
         const accepted = await confirmAction(`Paste ${elementType}`, `Create “${previewName}” in this roadmap?`, 'Paste');
         if (!accepted) return;
@@ -153,11 +164,14 @@
             versionId,
             stageId
         });
-        await response.json().catch(() => ({}));
+        const body = await response.json().catch(() => ({}));
+        if (placement?.root && body.id) {
+            await placePastedRoadmapElement(placement.root, placement, elementType, body.id);
+        }
         notify(`${elementType[0].toUpperCase()}${elementType.slice(1)} created.`, 'success');
         await refreshRoadmap('forward');
     };
-    const importRoadmapPackage = (elementType, stageId = '') => new Promise((resolve, reject) => {
+    const importRoadmapPackage = (elementType = '', stageId = '', placement = null) => new Promise((resolve, reject) => {
         const picker = document.createElement('input');
         picker.type = 'file';
         picker.accept = 'application/json,.json';
@@ -167,7 +181,7 @@
                 const file = picker.files?.[0];
                 if (!file) return resolve();
                 if (file.size > 2_000_000) throw new Error('The roadmap package is larger than 2 MB.');
-                await pasteRoadmapPackage(await file.text(), elementType, stageId);
+                await pasteRoadmapPackage(await file.text(), elementType, stageId, placement);
                 resolve();
             } catch (error) { reject(error); }
             finally { picker.remove(); }
@@ -906,25 +920,6 @@
         grid.append(field('Name', name, true), field('Join policy', joinPolicy), field('Maximum agents', maxAgents));
         overview.append(grid);
         form.append(overview);
-        if (canEdit && groupId) {
-            const danger = section('Group actions', 'Removing the group keeps its tasks and returns them to the sequential stage flow.');
-            const remove = el('button', 'z-button z-button-danger', 'Remove parallel group'); remove.type = 'button';
-            remove.addEventListener('click', async () => {
-                if (!await confirmAction('Remove parallel group?', 'Its tasks will remain in the stage as sequential tasks.', 'Remove group')) return;
-                if (view === 'compensation') {
-                    await postJson(workspace.dataset.deleteCompensationElementUrl, {
-                        orchestrationId, versionId, elementType: 'parallelGroup', elementId: groupId
-                    });
-                } else {
-                    const stageUrl = workspace.dataset.stagePageTemplate.replace('__stageId__', encodeURIComponent(stageId));
-                    await postJson(handlerUrl(stageUrl, 'DeleteParallelGroup'), { stageId, groupId });
-                }
-                closeEditor();
-                await refreshRoadmap(view);
-                notify('Parallel group removed; its tasks were preserved.', 'success');
-            });
-            danger.append(remove); form.append(danger);
-        }
         form.append(editorFooter('Save group', async () => {
             if (!name.value.trim()) throw new Error('Capture a group name.');
             const next = {
@@ -1435,7 +1430,9 @@
             } else {
                 await postJson(workspace.dataset.deleteGateUrl, {
                     orchestrationId, versionId, view, gateType: kind,
-                    gateId: id, ownerId: data['Target node'] || data.targetNode || '',
+                    gateId: id, ownerId: data['Owner parallel group']
+                        ? `parallel-group-${data['Owner parallel group']}`
+                        : (data['Target node'] || data.targetNode || ''),
                     stageId: rawId(value(node, 'ParentNodeId', ''), 'stage-'),
                     phase: data['Validation phase'] || data.phase || data.Phase || ''
                 });
@@ -1479,10 +1476,7 @@
             menu.append(button);
         };
         item('bi-clipboard', `Copy ${kind}`, async () => writeClipboard(await loadRoadmapPackage(kind, id, stageId), kind));
-        if (canEdit) item('bi-copy', `Duplicate ${kind}`, async () => pasteRoadmapPackage(await loadRoadmapPackage(kind, id, stageId), kind, stageId));
-        if (canEdit && currentView(root) === 'forward') item('bi-clipboard-plus', `Paste ${kind}`, async () => pasteRoadmapPackage(await readClipboard(), kind, stageId));
-        if (canEdit && currentView(root) === 'forward') item('bi-file-earmark-arrow-up', `Import ${kind}`, () => importRoadmapPackage(kind, stageId));
-        if (canEdit && currentView(root) === 'forward') item('bi-arrow-counterclockwise', 'Add compensation', () => activateCompensation(root, node));
+        item('bi-download', `Export ${kind}`, async () => exportPackage(await loadRoadmapPackage(kind, id, stageId), kind));
         if (canEdit) item('bi-trash3', `Delete ${kind}`, () => deleteRoadmapElement(root, node), true);
         document.body.append(menu);
         const rect = menu.getBoundingClientRect();
@@ -1499,31 +1493,220 @@
     let insertMenu = null;
     let insertMenuAnchor = null;
     const closeInsertMenu = () => { insertMenu?.remove(); insertMenu = null; insertMenuAnchor = null; };
+    const stageFlowBlocks = (root, stageNodeId) => {
+        const blocks = [];
+        root.querySelectorAll(`[data-roadmap-node][data-roadmap-parent="${CSS.escape(stageNodeId)}"]`).forEach(element => {
+            if (element.dataset.roadmapKind !== 'task' || element.dataset.roadmapGroup) return;
+            blocks.push({ id: element.dataset.roadmapNode, type: 'task', x: element.parentElement?.offsetLeft || 0 });
+        });
+        root.querySelectorAll(`[data-roadmap-parallel-group][data-roadmap-stage="${CSS.escape(stageNodeId)}"]`).forEach(element => {
+            blocks.push({ id: `parallel-group-${element.dataset.roadmapParallelGroup}`, type: 'parallelGroup', x: element.offsetLeft || 0 });
+        });
+        return blocks.sort((a, b) => a.x - b.x);
+    };
+    const insertionContext = (root, anchor) => {
+        const scope = anchor.dataset.roadmapScope || 'stage-flow';
+        const stageNodeId = anchor.dataset.roadmapStage || '';
+        const stageId = rawId(stageNodeId, 'stage-');
+        const groupId = anchor.dataset.roadmapGroup || '';
+        let afterNodeId = anchor.dataset.roadmapAfterNode ||
+            (anchor.dataset.roadmapAfterGroup ? `parallel-group-${anchor.dataset.roadmapAfterGroup}` : '');
+        let targetNodeId = anchor.dataset.roadmapBeforeNode || '';
+        if (groupId && targetNodeId) {
+            const groupTasks = orderedNodes(root, 'task', stageNodeId)
+                .filter(node => String(nodeData(node)['Parallel group'] || '') === groupId);
+            const targetIndex = groupTasks.findIndex(node => nodeId(node) === targetNodeId);
+            afterNodeId = targetIndex > 0 ? nodeId(groupTasks[targetIndex - 1]) : '';
+        } else if (anchor.dataset.roadmapBeforeGroup) {
+            targetNodeId = `parallel-group-${anchor.dataset.roadmapBeforeGroup}`;
+            const blocks = stageFlowBlocks(root, stageNodeId);
+            const targetIndex = blocks.findIndex(block => block.id === targetNodeId);
+            afterNodeId = targetIndex > 0 ? blocks[targetIndex - 1].id : '';
+        }
+        if (!targetNodeId && afterNodeId && !groupId) {
+            const blocks = stageFlowBlocks(root, stageNodeId);
+            const index = blocks.findIndex(block => block.id === afterNodeId);
+            targetNodeId = index >= 0 ? blocks[index + 1]?.id || '' : '';
+        }
+        if (!targetNodeId && afterNodeId && groupId) {
+            const tasks = orderedNodes(root, 'task', stageNodeId)
+                .filter(node => String(nodeData(node)['Parallel group'] || '') === groupId);
+            const index = tasks.findIndex(node => nodeId(node) === afterNodeId);
+            targetNodeId = index >= 0 ? nodeId(tasks[index + 1]) : '';
+        }
+        return { scope, stageId, stageNodeId, groupId, afterNodeId, targetNodeId };
+    };
+    const insertRelative = (items, item, beforeId = '', afterId = '', idSelector = value => value.id) => {
+        const beforeIndex = beforeId ? items.findIndex(candidate => idSelector(candidate) === beforeId) : -1;
+        const afterIndex = afterId ? items.findIndex(candidate => idSelector(candidate) === afterId) : -1;
+        const index = beforeIndex >= 0 ? beforeIndex : afterIndex >= 0 ? afterIndex + 1 : items.length;
+        items.splice(index, 0, item);
+    };
+    const placePastedRoadmapElement = async (root, placement, elementType, elementId) => {
+        if (elementType === 'trigger') return;
+        if (elementType === 'stage') {
+            const stageIds = orderedNodes(root, 'stage').map(node => rawId(nodeId(node), 'stage-'));
+            insertRelative(
+                stageIds,
+                elementId,
+                rawId(placement.beforeStageId || '', 'stage-'),
+                rawId(placement.afterStageId || '', 'stage-'),
+                value => value);
+            await postJson(workspace.dataset.reorderStagesUrl, { versionId, stageIds });
+            return;
+        }
+        if (!['task', 'parallelGroup'].includes(elementType) || !placement.stageId) return;
+
+        const stageNodeId = `stage-${placement.stageId}`;
+        const taskNodes = orderedNodes(root, 'task', stageNodeId);
+        const taskItems = taskNodes.map(node => {
+            const data = nodeData(node);
+            return {
+                taskId: rawId(nodeId(node), 'task-'),
+                parallelGroupId: data['Parallel group'] === 'None' ? '' : String(data['Parallel group'] || '')
+            };
+        });
+        const taskById = new Map(taskItems.map(item => [item.taskId, item]));
+        const blocks = stageFlowBlocks(root, stageNodeId).map(block => {
+            if (block.type === 'task') {
+                const task = taskById.get(rawId(block.id, 'task-'));
+                return { ...block, items: task ? [task] : [] };
+            }
+            const groupId = rawId(block.id, 'parallel-group-');
+            return { ...block, groupId, items: taskItems.filter(item => item.parallelGroupId === groupId) };
+        });
+
+        if (elementType === 'parallelGroup') {
+            insertRelative(blocks, {
+                id: `parallel-group-${elementId}`,
+                type: 'parallelGroup',
+                groupId: elementId,
+                items: []
+            }, placement.targetNodeId, placement.afterNodeId);
+        } else if (placement.groupId) {
+            const group = blocks.find(block => block.groupId === placement.groupId);
+            if (!group) throw new Error('The target parallel group is no longer available.');
+            insertRelative(
+                group.items,
+                { taskId: elementId, parallelGroupId: placement.groupId },
+                rawId(placement.targetNodeId || '', 'task-'),
+                rawId(placement.afterNodeId || '', 'task-'),
+                item => item.taskId);
+        } else {
+            insertRelative(blocks, {
+                id: `task-${elementId}`,
+                type: 'task',
+                items: [{ taskId: elementId, parallelGroupId: '' }]
+            }, placement.targetNodeId, placement.afterNodeId);
+        }
+
+        const items = blocks.flatMap(block => block.items);
+        const groups = blocks
+            .map((block, order) => block.groupId ? { groupId: block.groupId, order } : null)
+            .filter(Boolean);
+        const stageUrl = workspace.dataset.stagePageTemplate.replace('__stageId__', encodeURIComponent(placement.stageId));
+        await postJson(handlerUrl(stageUrl, 'ReorderTasks'), { stageId: placement.stageId, items, groups });
+    };
     const openInsertMenu = (root, anchor) => {
         if (insertMenu && insertMenuAnchor === anchor) { closeInsertMenu(); return; }
         closeInsertMenu();
         const view = currentView(root);
-        const stageId = rawId(anchor.dataset.roadmapStage, 'stage-');
-        const afterNodeId = anchor.dataset.roadmapAfterNode ||
-            (anchor.dataset.roadmapAfterGroup ? `parallel-group-${anchor.dataset.roadmapAfterGroup}` : '');
-        const parallelGroupId = anchor.dataset.roadmapGroup || '';
+        const context = insertionContext(root, anchor);
+        const { scope, stageId, groupId: parallelGroupId, afterNodeId, targetNodeId } = context;
         const menu = el('div', 'ko-roadmap-insert-menu');
         menu.setAttribute('role', 'menu');
-        const action = (icon, label, callback) => {
+        const action = (icon, label, callback, title = label) => {
             const button = el('button'); button.type = 'button';
             button.innerHTML = `<i class="bi ${icon}" aria-hidden="true"></i><span>${label}</span>`;
+            button.title = title; button.setAttribute('aria-label', title);
             button.addEventListener('click', async () => { closeInsertMenu(); await callback(); });
             menu.append(button);
         };
-        action('bi-check2-square', parallelGroupId ? 'Add task in this group' : 'Add sequential task',
-            () => createTaskAndEdit(view, stageId, root, afterNodeId, parallelGroupId));
-        if (!parallelGroupId) {
-            action('bi-distribute-horizontal', 'Add parallel group',
-                () => createParallelGroupAndEdit(view, stageId, root, afterNodeId));
+        if (scope === 'triggers') {
+            action('bi-lightning-charge-fill', 'Trigger', createTriggerAndEdit, 'Add trigger');
+        } else if (scope === 'stages') {
+            action('bi-layers-fill', 'Stage', () => createStageAndEdit(
+                view,
+                root,
+                anchor.dataset.roadmapAfterStage || '',
+                anchor.dataset.roadmapBeforeStage || ''), 'Add stage');
+            const stages = orderedNodes(root, 'stage');
+            const afterStageId = anchor.dataset.roadmapAfterStage || '';
+            const beforeStageId = anchor.dataset.roadmapBeforeStage || '';
+            const index = stages.findIndex(node => nodeId(node) === afterStageId);
+            const nextStage = beforeStageId
+                ? stages.find(node => nodeId(node) === beforeStageId)
+                : index >= 0 ? stages[index + 1] : null;
+            if (nextStage) action('bi-signpost-split', 'Condition', () => openGate(root, nextStage, 'condition'), 'Execution condition for the following stage');
+        } else {
+            action('bi-check2-square', 'Task',
+                () => createTaskAndEdit(view, stageId, root, afterNodeId, parallelGroupId, targetNodeId), 'Add task');
+            if (!parallelGroupId) {
+                action('bi-distribute-horizontal', 'Parallel',
+                    () => createParallelGroupAndEdit(view, stageId, root, afterNodeId, targetNodeId), 'Add parallel group');
+            }
+            if (targetNodeId?.startsWith('task-')) {
+                const target = root.roadmapController?.nodes?.get(targetNodeId);
+                if (target) {
+                    action('bi-signpost-split', 'Condition', () => openGate(root, target, 'condition'), 'Execution condition for the following task');
+                    action('bi-bezier2', 'Transform', () => openGate(root, target, 'transformation'), 'Transformation for the following task');
+                }
+            } else if (targetNodeId?.startsWith('parallel-group-')) {
+                const targetGroup = rawId(targetNodeId, 'parallel-group-');
+                action('bi-signpost-split', 'Condition', () => openButterMorph(
+                    `${view === 'compensation' ? 'orchestration-compensation-parallel-group-execution-condition' : 'orchestration-parallel-group-execution-condition'}:${versionId}:${targetGroup}`,
+                    'validation', 'Parallel group execution condition'), 'Execution condition for the following group');
+            }
         }
         if (view === 'forward') {
-            action('bi-clipboard-plus', 'Paste task', async () => pasteRoadmapPackage(await readClipboard(), 'task', stageId));
-            action('bi-file-earmark-arrow-up', 'Import task', () => importRoadmapPackage('task', stageId));
+            const more = el('button', 'is-more'); more.type = 'button';
+            more.innerHTML = '<i class="bi bi-three-dots" aria-hidden="true"></i><span>More</span>';
+            more.title = 'Duplicate, paste or import'; more.setAttribute('aria-label', more.title);
+            more.addEventListener('click', event => {
+                event.stopPropagation();
+                const submenu = el('div', 'ko-roadmap-insert-submenu');
+                const placement = {
+                    root,
+                    ...context,
+                    afterStageId: anchor.dataset.roadmapAfterStage || '',
+                    beforeStageId: anchor.dataset.roadmapBeforeStage || ''
+                };
+                const addMore = (icon, text, callback) => {
+                    const button = el('button'); button.type = 'button';
+                    button.innerHTML = `<i class="bi ${icon}" aria-hidden="true"></i><span>${text}</span>`;
+                    button.addEventListener('click', async () => { closeInsertMenu(); await callback(); });
+                    submenu.append(button);
+                };
+                const priorStageId = rawId(anchor.dataset.roadmapAfterStage || '', 'stage-');
+                const previousReference = scope === 'stages' && priorStageId
+                    ? { type: 'stage', id: priorStageId }
+                    : afterNodeId ? {
+                        type: afterNodeId.startsWith('parallel-group-') ? 'parallelGroup' : 'task',
+                        id: rawId(afterNodeId, afterNodeId.startsWith('parallel-group-') ? 'parallel-group-' : 'task-')
+                    } : null;
+                if (previousReference) {
+                    addMore('bi-copy', 'Duplicate previous', async () => pasteRoadmapPackage(
+                        await loadRoadmapPackage(previousReference.type, previousReference.id, stageId),
+                        previousReference.type,
+                        stageId,
+                        placement));
+                }
+                addMore('bi-clipboard-plus', 'Paste', async () => {
+                    const text = await readClipboard();
+                    const parsed = JSON.parse(text);
+                    const allowed = scope === 'stage-flow'
+                        ? ['task', 'parallelGroup']
+                        : scope === 'parallel-group' ? ['task']
+                            : scope === 'triggers' ? ['trigger'] : ['stage'];
+                    if (!allowed.includes(parsed.elementType)) throw new Error(`This insertion point does not accept a ${parsed.elementType}.`);
+                    await pasteRoadmapPackage(text, parsed.elementType, stageId, placement);
+                });
+                addMore('bi-file-earmark-arrow-up', 'Import', () => importRoadmapPackage(
+                    scope === 'triggers' ? 'trigger' : scope === 'stages' ? 'stage' : '', stageId, placement));
+                menu.querySelector('.ko-roadmap-insert-submenu')?.remove();
+                menu.append(submenu);
+            });
+            menu.append(more);
         }
         document.body.append(menu);
         const anchorBounds = anchor.getBoundingClientRect();
@@ -1535,51 +1718,82 @@
         menu.querySelector('button')?.focus();
     };
     document.addEventListener('pointerdown', event => {
-        if (insertMenu && !insertMenu.contains(event.target) && !event.target.closest?.('[data-roadmap-add-flow]')) closeInsertMenu();
+        if (insertMenu && !insertMenu.contains(event.target) && !event.target.closest?.('[data-roadmap-insert]')) closeInsertMenu();
     });
     document.addEventListener('keydown', event => { if (event.key === 'Escape') closeInsertMenu(); });
+
+    const deleteParallelGroup = async (root, groupElement) => {
+        const view = currentView(root);
+        const stageId = rawId(groupElement.dataset.roadmapStage, 'stage-');
+        const groupId = groupElement.dataset.roadmapParallelGroup;
+        if (!await confirmAction('Remove parallel group?', 'Its tasks will remain in the stage as sequential tasks.', 'Remove group')) return;
+        if (view === 'compensation') {
+            await postJson(workspace.dataset.deleteCompensationElementUrl, {
+                orchestrationId, versionId, elementType: 'parallelGroup', elementId: groupId
+            });
+        } else {
+            const stageUrl = workspace.dataset.stagePageTemplate.replace('__stageId__', encodeURIComponent(stageId));
+            await postJson(handlerUrl(stageUrl, 'DeleteParallelGroup'), { stageId, groupId });
+        }
+        await refreshRoadmap(view);
+        notify('Parallel group removed; its tasks were preserved.', 'success');
+    };
+    const openParallelGroupMenu = (root, groupElement, clientX, clientY) => {
+        const view = currentView(root);
+        const groupId = groupElement.dataset.roadmapParallelGroup;
+        const stageId = rawId(groupElement.dataset.roadmapStage, 'stage-');
+        const requestedKey = `${view}:parallelGroup:${groupId}`;
+        if (contextMenu && contextMenuKey === requestedKey) { closeContextMenu(); return; }
+        closeContextMenu();
+        const menu = el('div', 'ko-roadmap-context-menu'); menu.setAttribute('role', 'menu');
+        const add = (icon, text, action, danger = false) => {
+            const button = el('button', danger ? 'is-danger' : ''); button.type = 'button';
+            button.innerHTML = `<i class="bi ${icon}" aria-hidden="true"></i><span>${text}</span>`;
+            button.addEventListener('click', async () => { closeContextMenu(); await action(); });
+            menu.append(button);
+        };
+        if (view === 'forward') {
+            add('bi-clipboard', 'Copy parallel group', async () => writeClipboard(await loadRoadmapPackage('parallelGroup', groupId, stageId), 'parallel group'));
+            add('bi-download', 'Export parallel group', async () => exportPackage(await loadRoadmapPackage('parallelGroup', groupId, stageId), 'parallel group'));
+        }
+        add('bi-trash3', 'Delete parallel group', () => deleteParallelGroup(root, groupElement), true);
+        document.body.append(menu);
+        const rect = menu.getBoundingClientRect();
+        menu.style.left = `${Math.max(8, Math.min(clientX, window.innerWidth - rect.width - 8))}px`;
+        menu.style.top = `${Math.max(8, Math.min(clientY, window.innerHeight - rect.height - 8))}px`;
+        contextMenu = menu; contextMenuKey = requestedKey;
+        menu.querySelector('button')?.focus();
+    };
+    const openParallelGroupCondition = (root, groupElement) => openButterMorph(
+        `${currentView(root) === 'compensation' ? 'orchestration-compensation-parallel-group-execution-condition' : 'orchestration-parallel-group-execution-condition'}:${versionId}:${groupElement.dataset.roadmapParallelGroup}`,
+        'validation', 'Parallel group execution condition');
 
     const bindRoadmapRoot = root => {
         if (!root || root.dataset.designerBound === 'true') return;
         root.dataset.designerBound = 'true';
         root.addEventListener('roadmap:edit-node', event => editNode(root, event.detail.node));
         root.addEventListener('click', async event => {
-            const addTriggerButton = event.target.closest('[data-roadmap-add-trigger]');
-            const addStageButton = event.target.closest('[data-roadmap-add-stage]');
-            const addFlowButton = event.target.closest('[data-roadmap-add-flow]');
-            const addGroupTaskButton = event.target.closest('[data-roadmap-add-group-task]');
-            const editGroupButton = event.target.closest('[data-roadmap-edit-parallel-group]');
+            const insertButton = event.target.closest('[data-roadmap-insert]');
+            const groupConditionButton = event.target.closest('[data-roadmap-group-condition]');
+            const groupMenuButton = event.target.closest('[data-roadmap-group-menu]');
             const gateButton = event.target.closest('[data-roadmap-gate-action]');
             const addCompensationButton = event.target.closest('[data-roadmap-add-compensation]');
             const deleteButton = event.target.closest('[data-roadmap-delete-node]');
             const menuButton = event.target.closest('[data-roadmap-context-menu]');
-            if (!addTriggerButton && !addStageButton && !addFlowButton && !addGroupTaskButton && !editGroupButton && !gateButton && !addCompensationButton && !deleteButton && !menuButton) return;
+            if (!insertButton && !groupConditionButton && !groupMenuButton && !gateButton && !addCompensationButton && !deleteButton && !menuButton) return;
             event.preventDefault();
             event.stopImmediatePropagation();
-            if (addTriggerButton) {
-                try { await createTriggerAndEdit(); }
-                catch (error) { notify(error.message || 'The trigger editor could not be opened.', 'danger'); }
+            if (insertButton) {
+                openInsertMenu(root, insertButton);
                 return;
             }
-            if (addStageButton) {
-                try { await createStageAndEdit(currentView(root), root, addStageButton.dataset.roadmapAfterStage || ''); }
-                catch (error) { notify(error.message || 'The stage editor could not be opened.', 'danger'); }
-                return;
-            }
-            if (addFlowButton) {
-                openInsertMenu(root, addFlowButton);
-                return;
-            }
-            if (addGroupTaskButton) {
-                const stageId = rawId(addGroupTaskButton.dataset.roadmapStage, 'stage-');
-                try { await createTaskAndEdit(currentView(root), stageId, root, '', addGroupTaskButton.dataset.roadmapGroup || ''); }
-                catch (error) { notify(error.message || 'The task editor could not be opened.', 'danger'); }
-                return;
-            }
-            if (editGroupButton) {
-                const group = editGroupButton.closest('[data-roadmap-parallel-group]');
-                try { await openParallelGroupEditor(currentView(root), rawId(group?.dataset.roadmapStage, 'stage-'), group?.dataset.roadmapParallelGroup || ''); }
-                catch (error) { notify(error.message || 'The parallel group could not be opened.', 'danger'); }
+            if (groupConditionButton || groupMenuButton) {
+                const group = (groupConditionButton || groupMenuButton).closest('[data-roadmap-parallel-group]');
+                try {
+                    if (groupConditionButton) openParallelGroupCondition(root, group);
+                    else openParallelGroupMenu(root, group, groupMenuButton.getBoundingClientRect().right + 4, groupMenuButton.getBoundingClientRect().top);
+                }
+                catch (error) { notify(error.message || 'The parallel group action could not be completed.', 'danger'); }
                 return;
             }
             const node = nodeFromAction(root, event.target);
@@ -1784,7 +1998,7 @@
                 });
                 return blocks.sort((left, right) => left.x - right.x);
             };
-            const groupPlacements = blocks => blocks.filter(block => block.groupId).map((block, order) => {
+            const groupPlacements = blocks => blocks.filter(block => block.groupId).map(block => {
                 const blockIndex = blocks.indexOf(block);
                 let insertBeforeForwardTaskId = '';
                 if (view === 'compensation') {
@@ -1796,7 +2010,7 @@
                         if (insertBeforeForwardTaskId) break;
                     }
                 }
-                return { groupId: block.groupId, order, insertBeforeForwardTaskId };
+                return { groupId: block.groupId, order: blockIndex, insertBeforeForwardTaskId };
             });
             const initialBlocks = buildBlocks(beforeItems);
             const beforeGroups = groupPlacements(initialBlocks);
@@ -1871,10 +2085,16 @@
         ? 'compensation'
         : 'forward';
     const draftKey = prefix => `${prefix.replace(/-/g, '_')}_${Date.now().toString(36).slice(-7)}`;
-    const createStageAndEdit = async (view, root = null, afterStageId = '') => {
+    const createStageAndEdit = async (view, root = null, afterStageId = '', beforeStageId = '') => {
         const key = draftKey(view === 'compensation' ? 'recovery-stage' : 'stage');
+        const stageNodes = root ? orderedNodes(root, 'stage') : [];
+        const beforeIndex = beforeStageId
+            ? stageNodes.findIndex(node => nodeId(node) === beforeStageId)
+            : -1;
         const insertBeforeForwardStageId = view === 'compensation' && root
-            ? nextForwardAnchor(root, 'stage', null, afterStageId, 'stage-')
+            ? beforeIndex >= 0
+                ? stageNodes.slice(beforeIndex).map(node => forwardAnchor(node, 'stage-')).find(Boolean) || ''
+                : nextForwardAnchor(root, 'stage', null, afterStageId, 'stage-')
             : '';
         let id = '';
         const create = async () => {
@@ -1889,15 +2109,17 @@
                 });
             id = value(await response.json(), 'id', '');
             if (!id) throw new Error('The new stage identifier was not returned.');
-            if (root && afterStageId && view === 'forward') {
+            if (root && (afterStageId || beforeStageId) && view === 'forward') {
                 const stageIds = orderedNodes(root, 'stage').map(node => rawId(nodeId(node), 'stage-'));
+                const beforeId = rawId(beforeStageId, 'stage-');
                 const afterId = rawId(afterStageId, 'stage-');
-                const index = stageIds.indexOf(afterId);
-                stageIds.splice(index < 0 ? stageIds.length : index + 1, 0, id);
-                if (view === 'compensation')
-                    await postJson(workspace.dataset.reorderCompensationStagesUrl, { orchestrationId, versionId, stageIds });
-                else
-                    await postJson(workspace.dataset.reorderStagesUrl, { versionId, stageIds });
+                const beforePosition = stageIds.indexOf(beforeId);
+                const afterPosition = stageIds.indexOf(afterId);
+                const insertAt = beforePosition >= 0
+                    ? beforePosition
+                    : afterPosition >= 0 ? afterPosition + 1 : stageIds.length;
+                stageIds.splice(insertAt, 0, id);
+                await postJson(workspace.dataset.reorderStagesUrl, { versionId, stageIds });
             }
         };
         const remove = () => view === 'compensation'
@@ -1940,7 +2162,7 @@
             await openForwardTriggerEditor(id);
         } catch (error) { notify(error.message || 'The trigger could not be created.', 'danger'); }
     };
-    const createTaskAndEdit = async (view, stageId, root = null, afterNodeId = '', parallelGroupId = '') => {
+    const createTaskAndEdit = async (view, stageId, root = null, afterNodeId = '', parallelGroupId = '', beforeNodeId = '') => {
         const key = draftKey(view === 'compensation' ? 'recovery-task' : 'task');
         const insertBeforeForwardTaskId = view === 'compensation' && root
             ? nextForwardAnchor(root, 'task', `stage-${stageId}`, afterNodeId, 'task-')
@@ -1978,12 +2200,25 @@
                 let insertAt = items.length;
                 if (parallelGroupId) {
                     const groupedIndexes = items.map((item, index) => item.parallelGroupId === parallelGroupId ? index : -1).filter(index => index >= 0);
-                    if (afterNodeId?.startsWith('task-')) {
+                    if (beforeNodeId?.startsWith('task-')) {
+                        const beforeTaskId = rawId(beforeNodeId, 'task-');
+                        const beforeIndex = items.findIndex(item => item.taskId === beforeTaskId && item.parallelGroupId === parallelGroupId);
+                        if (beforeIndex >= 0) insertAt = beforeIndex;
+                    } else if (afterNodeId?.startsWith('task-')) {
                         const afterTaskId = rawId(afterNodeId, 'task-');
                         const afterIndex = items.findIndex(item => item.taskId === afterTaskId && item.parallelGroupId === parallelGroupId);
                         if (afterIndex >= 0) insertAt = afterIndex + 1;
                         else if (groupedIndexes.length > 0) insertAt = groupedIndexes[groupedIndexes.length - 1] + 1;
                     } else if (groupedIndexes.length > 0) insertAt = groupedIndexes[groupedIndexes.length - 1] + 1;
+                } else if (beforeNodeId) {
+                    if (beforeNodeId.startsWith('task-')) {
+                        const index = items.findIndex(item => item.taskId === rawId(beforeNodeId, 'task-'));
+                        if (index >= 0) insertAt = index;
+                    } else {
+                        const groupId = rawId(beforeNodeId, 'parallel-group-');
+                        const groupedIndexes = items.map((item, index) => item.parallelGroupId === groupId ? index : -1).filter(index => index >= 0);
+                        if (groupedIndexes.length > 0) insertAt = groupedIndexes[0];
+                    }
                 } else if (afterNodeId) {
                     if (afterNodeId.startsWith('task-')) {
                         const index = items.findIndex(item => item.taskId === rawId(afterNodeId, 'task-'));
@@ -1999,11 +2234,12 @@
                     const stageUrl = workspace.dataset.stagePageTemplate.replace('__stageId__', encodeURIComponent(stageId));
                     await postJson(handlerUrl(stageUrl, 'ReorderTasks'), { stageId, items });
                 } else {
-                    const target = insertAt > 0 ? items[insertAt - 1] : null;
+                    const previous = insertAt > 0 ? items[insertAt - 1] : null;
+                    const following = items[insertAt + 1] || null;
                     await postJson(workspace.dataset.moveCompensationTaskUrl, {
                         orchestrationId, versionId, taskId: id, targetStageId: stageId,
-                        targetTaskId: target?.taskId || '', parallelGroupId,
-                        insertBeforeForwardTaskId, before: false
+                        targetTaskId: beforeNodeId ? following?.taskId || '' : previous?.taskId || '', parallelGroupId,
+                        insertBeforeForwardTaskId, before: !!beforeNodeId
                     });
                 }
             }
@@ -2023,7 +2259,7 @@
             else await openTaskEditor(id, stageId);
         } catch (error) { notify(error.message || 'The task could not be created.', 'danger'); }
     };
-    const createParallelGroupAndEdit = async (view, stageId, root = null, afterNodeId = '') => {
+    const createParallelGroupAndEdit = async (view, stageId, root = null, afterNodeId = '', beforeNodeId = '') => {
         let groupId = '';
         try {
             if (view === 'compensation') {
@@ -2037,10 +2273,12 @@
                 groupId = value(await response.json(), 'id', '');
             } else {
                 const stageUrl = workspace.dataset.stagePageTemplate.replace('__stageId__', encodeURIComponent(stageId));
-                const visibleBlocks = root ? orderedNodes(root, 'task', `stage-${stageId}`).length +
-                    root.querySelectorAll(`[data-roadmap-parallel-group][data-roadmap-stage="stage-${CSS.escape(stageId)}"]`).length : null;
+                const blocks = root ? stageFlowBlocks(root, `stage-${stageId}`) : [];
+                const beforeIndex = beforeNodeId ? blocks.findIndex(block => block.id === beforeNodeId) : -1;
+                const afterIndex = afterNodeId ? blocks.findIndex(block => block.id === afterNodeId) : -1;
+                const order = beforeIndex >= 0 ? beforeIndex : afterIndex >= 0 ? afterIndex + 1 : blocks.length;
                 const response = await postJson(handlerUrl(stageUrl, 'CreateParallelGroup'), {
-                    stageId, name: 'Parallel group', order: visibleBlocks
+                    stageId, name: 'Parallel group', order
                 });
                 groupId = value(value(await response.json(), 'group', {}), 'id', '');
             }

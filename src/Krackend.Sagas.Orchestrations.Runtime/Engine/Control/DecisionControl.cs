@@ -364,6 +364,23 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control
             }
 
             var group = currentStage.ParallelGroups.FirstOrDefault(x => x.Id == nextTask.ParallelGroupId.Value);
+            if (group?.ExecutionCondition?.IsEnabled == true &&
+                !currentStageExecution.Metadata.ContainsKey(EvaluateParallelGroupDecision.ResultMetadataKey(group.Id)))
+            {
+                return [new EvaluateParallelGroupDecision(
+                    instance.Id,
+                    currentStageExecution.Id,
+                    currentStage.Key,
+                    group,
+                    tasks.Where(task => task.ParallelGroupId == group.Id).ToArray(),
+                    dispatchPayload?.ToJsonString())
+                {
+                    Instance = instance,
+                    StageExecution = currentStageExecution,
+                    State = state,
+                    MetadataDescriptors = metadataDescriptors
+                }];
+            }
             var maxParallelAgents = group?.MaxParallelAgents ?? int.MaxValue;
             var groupTasks = tasks
                 .Where(x => x.ParallelGroupId == nextTask.ParallelGroupId)

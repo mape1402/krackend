@@ -536,6 +536,19 @@ public sealed class DecisionControlRetryTests
             TaskDefinitions = parallelTasks,
             ParallelGroups = [new ParallelGroupArtifact(parallelGroupId, ParallelJoinPolicy.WaitAll, 1)]
         };
+        var conditionedStage = groupedStage with
+        {
+            ParallelGroups =
+            [
+                new ParallelGroupArtifact(
+                    parallelGroupId,
+                    ParallelJoinPolicy.WaitAll,
+                    1,
+                    ExecutionCondition: new ExecutionConditionArtifact(
+                        EngineType.DSL,
+                        new DslConditionConfigurationArtifact(new Expression("payload.enabled"))) { IsEnabled = true })
+            ]
+        };
         var zeroMaxStage = groupedStage with
         {
             ParallelGroups = [new ParallelGroupArtifact(parallelGroupId, ParallelJoinPolicy.WaitAll, 0)]
@@ -562,6 +575,49 @@ public sealed class DecisionControlRetryTests
             groupedStage,
             stageExecution,
             groupedStage.TaskDefinitions,
+            Array.Empty<TaskExecution>(),
+            payload,
+            Array.Empty<MetadataDescriptorArtifact>(),
+            artifact.ExecutionPolicy)!;
+        var pendingGroupCondition = InvokeDecisionControlPrivateStatic<IReadOnlyCollection<IDecision>>(
+            "BuildNextTaskDecisions",
+            instance,
+            new OrchestrationDecisionState(instance),
+            new[] { conditionedStage },
+            conditionedStage,
+            stageExecution,
+            conditionedStage.TaskDefinitions,
+            Array.Empty<TaskExecution>(),
+            payload,
+            Array.Empty<MetadataDescriptorArtifact>(),
+            artifact.ExecutionPolicy)!;
+        var pendingGroupConditionWithoutPayload = InvokeDecisionControlPrivateStatic<IReadOnlyCollection<IDecision>>(
+            "BuildNextTaskDecisions",
+            instance,
+            new OrchestrationDecisionState(instance),
+            new[] { conditionedStage },
+            conditionedStage,
+            new StageExecution
+            {
+                Id = Id.New(),
+                OrchestrationInstanceId = instance.Id,
+                StageKey = conditionedStage.Key,
+                Status = StageExecutionStatus.Running
+            },
+            conditionedStage.TaskDefinitions,
+            Array.Empty<TaskExecution>(),
+            null!,
+            Array.Empty<MetadataDescriptorArtifact>(),
+            artifact.ExecutionPolicy)!;
+        stageExecution.Metadata[EvaluateParallelGroupDecision.ResultMetadataKey(parallelGroupId)] = JsonValue.Create(true);
+        var evaluatedGroupCondition = InvokeDecisionControlPrivateStatic<IReadOnlyCollection<IDecision>>(
+            "BuildNextTaskDecisions",
+            instance,
+            new OrchestrationDecisionState(instance),
+            new[] { conditionedStage },
+            conditionedStage,
+            stageExecution,
+            conditionedStage.TaskDefinitions,
             Array.Empty<TaskExecution>(),
             payload,
             Array.Empty<MetadataDescriptorArtifact>(),
@@ -616,6 +672,9 @@ public sealed class DecisionControlRetryTests
             artifact.ExecutionPolicy)!;
 
         Assert.Single(limitedGroup);
+        Assert.IsType<EvaluateParallelGroupDecision>(Assert.Single(pendingGroupCondition));
+        Assert.Null(Assert.IsType<EvaluateParallelGroupDecision>(Assert.Single(pendingGroupConditionWithoutPayload)).Payload);
+        Assert.Equal("dispatch-task", Assert.Single(evaluatedGroupCondition).Kind);
         Assert.Equal(2, missingGroup.Count);
         Assert.Single(zeroGroup);
         Assert.Single(sequential);

@@ -355,6 +355,7 @@ internal static class DefinitionEntityMapper
             Name = definition.Name,
             JoinPolicy = definition.JoinPolicy,
             MaxParallelAgents = definition.MaxParallelAgents,
+            ExecutionCondition = ToOptionalJson(definition.ExecutionCondition, definition.HasExecutionCondition),
         };
 
     /// <summary>Maps a compensation branch rule to persistence.</summary>
@@ -437,6 +438,8 @@ internal static class DefinitionEntityMapper
             Name = entity.Name,
             JoinPolicy = entity.JoinPolicy,
             MaxParallelAgents = entity.MaxParallelAgents,
+            ExecutionCondition = ToStoredModel(entity.ExecutionCondition),
+            HasExecutionCondition = IsExecutionConditionEnabled(entity.ExecutionCondition),
         };
 
     /// <summary>Maps a compensation branch rule from persistence.</summary>
@@ -553,6 +556,7 @@ internal static class DefinitionEntityMapper
             Order = definition.Order,
             JoinPolicy = definition.JoinPolicy,
             MaxParallelAgents = definition.MaxParallelAgents,
+            ExecutionCondition = ToOptionalJson(definition.ExecutionCondition, definition.HasExecutionCondition),
         };
     }
 
@@ -569,6 +573,8 @@ internal static class DefinitionEntityMapper
             Order = entity.Order,
             JoinPolicy = entity.JoinPolicy,
             MaxParallelAgents = entity.MaxParallelAgents,
+            ExecutionCondition = ToStoredModel(entity.ExecutionCondition),
+            HasExecutionCondition = IsExecutionConditionEnabled(entity.ExecutionCondition),
         };
     }
 

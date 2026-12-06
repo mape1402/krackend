@@ -22,6 +22,8 @@ public sealed class ParallelGroupDefinitionApplicationMapper : IParallelGroupDef
             Order = source.Order,
             JoinPolicy = source.JoinPolicy,
             MaxParallelAgents = source.MaxParallelAgents,
+            ExecutionCondition = source.ExecutionCondition,
+            HasExecutionCondition = source.HasExecutionCondition,
         };
     }
 }

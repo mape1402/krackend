@@ -215,7 +215,13 @@ public sealed class ControlPlaneApplicationQueryHandlersTests
             StageDefinitionId = stageId,
             Name = "fulfillment",
             JoinPolicy = ParallelJoinPolicy.WaitAll,
-            MaxParallelAgents = 4
+            MaxParallelAgents = 4,
+            HasExecutionCondition = true,
+            ExecutionCondition = new ExecutionCondition
+            {
+                Engine = EngineType.DSL,
+                Configuration = new DslConditionConfiguration { Expression = new Expression("payload.ready") }
+            }
         };
         repository.GetAll(stageId, Arg.Any<CancellationToken>()).Returns([group]);
         repository.GetById(groupId, Arg.Any<CancellationToken>()).Returns(group);
@@ -229,6 +235,8 @@ public sealed class ControlPlaneApplicationQueryHandlersTests
         Assert.Equal(group.Id.ToString(), Assert.Single(all).Id);
         Assert.Equal(ParallelJoinPolicy.WaitAll, single.JoinPolicy);
         Assert.Equal(4, single.MaxParallelAgents);
+        Assert.True(single.HasExecutionCondition);
+        Assert.Same(group.ExecutionCondition, single.ExecutionCondition);
     }
 
     [Fact]

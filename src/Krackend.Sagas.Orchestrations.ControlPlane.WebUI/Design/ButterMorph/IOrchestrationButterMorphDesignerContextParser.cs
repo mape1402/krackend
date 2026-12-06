@@ -43,6 +43,10 @@ public interface IOrchestrationButterMorphDesignerContextParser
 
     string FormatCompensationPlanStageExecutionCondition(string orchestrationVersionId, string compensationStageDefinitionId);
 
+    string FormatParallelGroupExecutionCondition(string orchestrationVersionId, string parallelGroupDefinitionId);
+
+    string FormatCompensationPlanParallelGroupExecutionCondition(string orchestrationVersionId, string compensationParallelGroupDefinitionId);
+
     /// <summary>
     /// Builds a designer context key for one orchestration task compensation execution condition.
     /// </summary>
@@ -114,6 +118,10 @@ public interface IOrchestrationButterMorphDesignerContextParser
     bool TryParseCompensationPlanTaskExecutionCondition(string contextKey, out OrchestrationButterMorphDesignerContext context);
 
     bool TryParseCompensationPlanStageExecutionCondition(string contextKey, out OrchestrationButterMorphDesignerContext context);
+
+    bool TryParseParallelGroupExecutionCondition(string contextKey, out OrchestrationButterMorphDesignerContext context);
+
+    bool TryParseCompensationPlanParallelGroupExecutionCondition(string contextKey, out OrchestrationButterMorphDesignerContext context);
 
     /// <summary>
     /// Parses a task compensation execution condition context key into its orchestration scope.

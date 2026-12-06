@@ -16,15 +16,18 @@ public sealed class ArtifactRoadmapSetBuilderTests
             new EventTriggerChannelArtifact(null!, "events.orders.created", new SemanticVersion(1, 0, 0)),
             true, "order-created", null!);
         var forwardTask = MessagingTask("reserve", "Reserve inventory");
+        var compensationGroupId = Id.New();
         var compensationTask = new CompensationTaskArtifact(
             Id.New(), "release", "Release inventory", 0, string.Empty,
-            TaskKind.Messaging, TaskExecutionMode.Sequential, null, null!, null!,
+            TaskKind.Messaging, TaskExecutionMode.Sequential, compensationGroupId, null!, null!,
             Messaging("commands.inventory.release"), null!, null!, OnErrorPolicy.Stop,
             TaskDispatchType.FireAndForget, true);
         var plan = new CompensationPlanArtifact(
             Id.New(),
             [new CompensationStageArtifact(
-                Id.New(), "release-stage", "Release", 0, true, null!, [compensationTask], [], [])],
+                Id.New(), "release-stage", "Release", 0, true, null!, [compensationTask],
+                [new ParallelGroupArtifact(compensationGroupId, ParallelJoinPolicy.WaitAll, 2,
+                    "Release group", ExecutionCondition: Condition("payload.release"))], [])],
             [
                 new CompensationRelationArtifact(
                     Id.New(), ForwardElementType.Trigger, trigger.Id, compensationTask.Id),
@@ -47,6 +50,12 @@ public sealed class ArtifactRoadmapSetBuilderTests
         Assert.Contains("Reserve inventory", compensationNode.Data["Related forward elements"]);
         var forwardNode = result.Forward.Document.Nodes.Single(node => node.Id == $"task-{forwardTask.Id}");
         Assert.Equal("Release inventory", forwardNode.Data["Related compensation"]);
+        Assert.Contains(result.Compensation.Document.Nodes, node =>
+            node.Id == $"condition-parallel-group-{compensationGroupId}" &&
+            node.Data["Expression"] == "payload.release");
+        Assert.Contains(result.Compensation.Document.Edges, edge =>
+            edge.FromNodeId == $"condition-parallel-group-{compensationGroupId}" &&
+            edge.ToNodeId == $"parallel-split-{compensationGroupId}");
     }
 
     [Fact]
@@ -75,6 +84,51 @@ public sealed class ArtifactRoadmapSetBuilderTests
     }
 
     [Fact]
+    public void EditableForwardRoadmapReservesSeparateTriggerAndStagePlaceholderBands()
+    {
+        var emptyRoadmap = new OrchestrationRoadmap(
+            new OrchestrationRoadmapDocument(1, [], [], "draft", "Draft", "Draft"),
+            0, 0, 0, 0, 0);
+
+        var emptyResult = Assert.IsType<ViewViewComponentResult>(new OrchestrationRoadmapViewComponent().Invoke(
+            new OrchestrationRoadmapOptions
+            {
+                Id = "draft-roadmap",
+                Interaction = OrchestrationRoadmapInteraction.Design,
+                CanEdit = true,
+                Roadmap = emptyRoadmap
+            }));
+        var emptyModel = Assert.IsType<OrchestrationRoadmapViewModel>(emptyResult.ViewData!.Model);
+
+        Assert.True(emptyModel.CanvasWidth >= 864m);
+        Assert.True(emptyModel.CanvasHeight >= 520m);
+
+        var stage = new OrchestrationRoadmapNode(
+            "stage-one", OrchestrationRoadmapNodeKind.Stage, "Stage one",
+            new OrchestrationRoadmapPoint(0, 0), true, null,
+            new Dictionary<string, string?> { ["Order"] = "1" });
+        var stageOnlyRoadmap = emptyRoadmap with
+        {
+            Document = emptyRoadmap.Document with { Nodes = [stage] },
+            StageCount = 1
+        };
+        var stageResult = Assert.IsType<ViewViewComponentResult>(new OrchestrationRoadmapViewComponent().Invoke(
+            new OrchestrationRoadmapOptions
+            {
+                Id = "draft-roadmap",
+                Interaction = OrchestrationRoadmapInteraction.Design,
+                CanEdit = true,
+                Roadmap = stageOnlyRoadmap
+            }));
+        var stageModel = Assert.IsType<OrchestrationRoadmapViewModel>(stageResult.ViewData!.Model);
+
+        var group = Assert.Single(stageModel.Groups);
+        var stageNode = Assert.Single(stageModel.Nodes, node => node.Node.Kind == OrchestrationRoadmapNodeKind.Stage);
+        Assert.True(group.Y >= 274m);
+        Assert.True(stageNode.Y >= 308m);
+    }
+
+    [Fact]
     public void ProjectedCompensationBackboneIsInverseAndOverlaysOnlyExplicitConfiguration()
     {
         var trigger = new TriggerBindingArtifact(
@@ -100,7 +154,8 @@ public sealed class ArtifactRoadmapSetBuilderTests
             TaskDispatchType.FireAndForget, true, InsertBeforeForwardTaskId: first.Id);
         var emptyGroup = new ParallelGroupArtifact(
             Id.New(), ParallelJoinPolicy.WaitAll, 2, "Optional cleanup", 1,
-            InsertBeforeForwardTaskId: first.Id);
+            InsertBeforeForwardTaskId: first.Id,
+            ExecutionCondition: Condition("payload.cleanup"));
         var plan = new CompensationPlanArtifact(
             Id.New(),
             [new CompensationStageArtifact(
@@ -130,6 +185,12 @@ public sealed class ArtifactRoadmapSetBuilderTests
         var projectedIndex = Array.FindIndex(result.Compensation.Document.Nodes.ToArray(), node =>
             node.Id == $"backbone-task-{first.Id}");
         Assert.True(independentIndex < groupIndex && groupIndex < projectedIndex);
+        Assert.Contains(result.Compensation.Document.Nodes, node =>
+            node.Id == $"condition-parallel-group-{emptyGroup.Id}" &&
+            node.Data["Expression"] == "payload.cleanup");
+        Assert.Contains(result.Compensation.Document.Edges, edge =>
+            edge.FromNodeId == $"condition-parallel-group-{emptyGroup.Id}" &&
+            edge.ToNodeId == $"parallel-split-{emptyGroup.Id}");
         Assert.Contains(result.Compensation.Document.Nodes, node =>
             node.Kind == OrchestrationRoadmapNodeKind.Trigger &&
             node.Data["Backbone"] == "Projected" &&
@@ -405,6 +466,12 @@ public sealed class ArtifactRoadmapSetBuilderTests
 
     private static MessagingTaskConfigurationArtifact Messaging(string topic)
         => new(topic, new SemanticVersion(1, 0, 0), null!);
+
+    private static ExecutionConditionArtifact Condition(string expression)
+        => new(EngineType.DSL, new DslConditionConfigurationArtifact(new Expression(expression)))
+        {
+            IsEnabled = true
+        };
 
     private static T InvokeViewComponentPrivate<T>(string methodName, params object?[] args)
     {

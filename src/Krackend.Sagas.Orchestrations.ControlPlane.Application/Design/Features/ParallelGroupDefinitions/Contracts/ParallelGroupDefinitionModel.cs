@@ -1,4 +1,5 @@
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 
@@ -29,5 +30,9 @@ public sealed class ParallelGroupDefinitionModel
     /// Gets or sets the max parallel agents.
     /// </summary>
     public int? MaxParallelAgents { get; set; }
+    /// <summary>Gets or sets the configured group condition.</summary>
+    public ExecutionCondition ExecutionCondition { get; set; }
+    /// <summary>Gets or sets whether the group condition is active.</summary>
+    public bool HasExecutionCondition { get; set; }
 }
 

@@ -130,6 +130,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.DependencyInjection
             services.TryAddScoped<ITaskResponseTimeoutDeadlineResolver, TaskResponseTimeoutDeadlineResolver>();
             services.TryAddScoped<ITaskResponseTimeoutScheduler, NoopTaskResponseTimeoutScheduler>();
             services.TryAddScoped<IDecisionHandler<StartStageDecision>, StartStageDecisionHandler>();
+            services.TryAddScoped<IDecisionHandler<EvaluateParallelGroupDecision>, EvaluateParallelGroupDecisionHandler>();
             services.TryAddScoped<IDecisionHandler<DispatchTaskDecision>, DispatchTaskDecisionHandler>();
             services.TryAddScoped<IDecisionHandler<CompleteStageDecision>, CompleteStageDecisionHandler>();
             services.TryAddScoped<IDecisionHandler<CompleteInstanceDecision>, CompleteInstanceDecisionHandler>();

@@ -279,6 +279,24 @@ public sealed class ArtifactRoadmapSetBuilder
             frontiers = [previous];
         }
 
+        void AppendParallelGroupEntry(string splitNodeId, string stageNodeId, IEnumerable<string> sources)
+        {
+            var gates = GatesFor(splitNodeId, stageNodeId);
+            if (gates.Count == 0)
+            {
+                Connect(sources, splitNodeId);
+                return;
+            }
+
+            Connect(sources, gates[0].Id);
+            for (var index = 0; index < gates.Count; index++)
+            {
+                AddNode(gates[index]);
+                if (index > 0) Edge(gates[index - 1].Id, gates[index].Id);
+            }
+            Edge(gates[^1].Id, splitNodeId, "Pass");
+        }
+
         // Triggers are independent entry points, so they are projected as a band and are
         // intentionally not reversed or chained.
         foreach (var trigger in forwardNodes.Where(node => node.Kind == OrchestrationRoadmapNodeKind.Trigger))
@@ -459,10 +477,10 @@ public sealed class ArtifactRoadmapSetBuilder
                     ["Tasks"] = block.Tasks.Count.ToString(), ["Join policy"] = block.Group.JoinPolicy.ToString(),
                     ["Maximum agents"] = block.Group.MaxParallelAgents?.ToString() ?? "Runtime default"
                 };
+                AppendParallelGroupEntry(splitId, stageNode.Id, frontiers);
                 AddNode(new OrchestrationRoadmapNode(splitId, OrchestrationRoadmapNodeKind.ParallelSplit,
                     groupData["Group name"]!, new OrchestrationRoadmapPoint(0, 0), true, null, groupData,
                     ParentNodeId: stageNode.Id));
-                Connect(frontiers, splitId);
                 var exits = new List<string>();
                 foreach (var task in block.Tasks)
                 {
@@ -517,9 +535,9 @@ public sealed class ArtifactRoadmapSetBuilder
                     ["Backbone"] = mappedGroup is null ? "Projected" : "Active",
                     ["Forward node"] = $"parallel-group-{groupId}",
                 };
+                AppendParallelGroupEntry(splitId, stageNode.Id, frontiers);
                 AddNode(new OrchestrationRoadmapNode(splitId, OrchestrationRoadmapNodeKind.ParallelSplit,
                     groupName, new OrchestrationRoadmapPoint(0, 0), true, null, groupData, ParentNodeId: stageNode.Id));
-                Connect(frontiers, splitId);
                 var exits = new List<string>();
                 foreach (var task in block.Tasks)
                 {

@@ -1848,6 +1848,11 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         }));
         Assert.IsType<JsonResult>(await context.Page.OnPostDeleteGateAsync(new VersionDetailsModel.DeleteGateRequest
         {
+            GateType = "condition",
+            OwnerId = "parallel-group-group-1"
+        }));
+        Assert.IsType<JsonResult>(await context.Page.OnPostDeleteGateAsync(new VersionDetailsModel.DeleteGateRequest
+        {
             GateType = "transformation",
             OwnerId = "task-task-1"
         }));
@@ -1857,6 +1862,9 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
             Arg.Any<CancellationToken>());
         await context.TaskService.Received(1).SetExecutionCondition(
             Arg.Is<SetTaskExecutionConditionCommand>(command => command.Id == "task-1" && command.ExecutionCondition == null),
+            Arg.Any<CancellationToken>());
+        await context.ParallelGroupService.Received(1).SetExecutionCondition(
+            Arg.Is<SetParallelGroupExecutionConditionCommand>(command => command.Id == "group-1" && command.ExecutionCondition == null),
             Arg.Any<CancellationToken>());
         await context.TaskService.Received(1).SetTransformation(
             Arg.Is<SetTaskTransformationCommand>(command => command.Id == "task-1" && command.Transformation == null),
@@ -1957,6 +1965,15 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         stage.HasExecutionCondition = true;
         stage.ExecutionCondition = CreateCondition("payload.shouldUndo");
         var task = CreateCompensationTask(stage, "undo-payment");
+        var group = new CompensationParallelGroupDefinition
+        {
+            Id = Id.New(),
+            CompensationStageDefinitionId = stage.Id,
+            Name = "undo-group",
+            HasExecutionCondition = true,
+            ExecutionCondition = CreateCondition("payload.undoGroup")
+        };
+        stage.ParallelGroups.Add(group);
         task.HasExecutionCondition = true;
         task.ExecutionCondition = CreateCondition("payload.paymentId != null");
         task.HasTransformation = true;
@@ -2020,6 +2037,19 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
                 OrchestrationId = "orch-1",
                 VersionId = plan.OrchestrationVersionId.ToString(),
                 View = "compensation",
+                GateType = "condition",
+                OwnerId = $"parallel-group-{group.Id}",
+                StageId = stage.Id.ToString()
+            }));
+        Assert.False(group.HasExecutionCondition);
+        Assert.Null(group.ExecutionCondition);
+
+        Assert.IsType<JsonResult>(await compensation.Page.OnPostDeleteGateAsync(
+            new VersionDetailsModel.DeleteGateRequest
+            {
+                OrchestrationId = "orch-1",
+                VersionId = plan.OrchestrationVersionId.ToString(),
+                View = "compensation",
                 GateType = "transformation",
                 OwnerId = $"task-{task.Id}",
                 StageId = stage.Id.ToString()
@@ -2067,7 +2097,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
             }));
         Assert.False(messaging.HasSchemaValidation);
         Assert.False(messaging.SchemaBinding.IsValidationEnabled);
-        await compensation.CompensationPlanRepository.Received(6).Upsert(plan, Arg.Any<CancellationToken>());
+        await compensation.CompensationPlanRepository.Received(7).Upsert(plan, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -2643,6 +2673,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         var taskService = Substitute.For<ITaskApplicationService>();
         var triggerService = Substitute.For<ITriggerBindingApplicationService>();
         var branchRuleService = Substitute.For<IBranchRuleApplicationService>();
+        var parallelGroupService = Substitute.For<IParallelGroupApplicationService>();
         var schemaContractCatalog = Substitute.For<ISchemaContractCatalog>();
         var compensationPlanRepository = Substitute.For<ICompensationPlanRepository>();
         var stages = new[] { CreateStage("stage-1", 1), CreateStage("stage-0", 0) };
@@ -2702,6 +2733,9 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
             .Returns(Task.FromResult(true));
         branchRuleService.Delete(Arg.Any<DeleteBranchRuleDefinitionCommand>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(true));
+        parallelGroupService.SetExecutionCondition(
+                Arg.Any<SetParallelGroupExecutionConditionCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(true));
         schemaContractCatalog.SearchAsync(Arg.Any<SchemaContractCatalogSearchRequest>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IReadOnlyCollection<SchemaContractCatalogItem>>(
             [
@@ -2746,7 +2780,8 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
             schemaContractCatalog,
             Options.Create(new OrchestratorDesignWebUIOptions { DefaultSchemaRegistryProviderKey = "knowl" }),
             compensationPlanRepository,
-            branchRuleService: branchRuleService);
+            branchRuleService: branchRuleService,
+            parallelGroupService: parallelGroupService);
 
         return new TestContext(
             page,
@@ -2757,6 +2792,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
             taskService,
             triggerService,
             branchRuleService,
+            parallelGroupService,
             schemaContractCatalog,
             compensationPlanRepository,
             string.Empty);
@@ -3045,6 +3081,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         ITaskApplicationService TaskService,
         ITriggerBindingApplicationService TriggerService,
         IBranchRuleApplicationService BranchRuleService,
+        IParallelGroupApplicationService ParallelGroupService,
         ISchemaContractCatalog SchemaContractCatalog,
         ICompensationPlanRepository CompensationPlanRepository,
         string CompensationVersionId);

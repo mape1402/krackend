@@ -171,6 +171,17 @@ public sealed class MessagingRuntimeArtifactCompatibilityValidator : IRuntimeArt
                 return branchResult;
             }
 
+            foreach (var group in stage.ParallelGroups ?? [])
+            {
+                var groupConditionResult = ValidateCondition(
+                    group.ExecutionCondition,
+                    $"parallel group '{(string.IsNullOrWhiteSpace(group.Name) ? group.Id : group.Name)}'");
+                if (!groupConditionResult.Succeeded)
+                {
+                    return groupConditionResult;
+                }
+            }
+
             foreach (var task in stage.TaskDefinitions?.Where(task => task.IsEnabled) ?? Enumerable.Empty<TaskArtifact>())
             {
                 var taskResult = ValidateTask(task, stage);
@@ -264,6 +275,16 @@ public sealed class MessagingRuntimeArtifactCompatibilityValidator : IRuntimeArt
                 return Failure(
                     "CompensationParallelismInvalid",
                     $"Compensation stage '{stage.Key}' contains a parallelism ceiling that is not greater than zero.");
+            }
+            foreach (var group in stageGroups)
+            {
+                var groupConditionResult = ValidateCondition(
+                    group.ExecutionCondition,
+                    $"compensation parallel group '{(string.IsNullOrWhiteSpace(group.Name) ? group.Id : group.Name)}'");
+                if (!groupConditionResult.Succeeded)
+                {
+                    return groupConditionResult;
+                }
             }
 
             var groups = stageGroups.Select(group => group.Id).ToHashSet();

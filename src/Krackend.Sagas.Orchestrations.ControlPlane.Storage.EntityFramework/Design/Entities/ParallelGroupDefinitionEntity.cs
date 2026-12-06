@@ -1,4 +1,5 @@
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.JsonModels;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Design.Entities;
 
@@ -29,4 +30,6 @@ public sealed class ParallelGroupDefinitionEntity
     /// Gets or sets MaxParallelAgents.
     /// </summary>
     public int? MaxParallelAgents { get; set; }
+    /// <summary>Gets or sets the optional group execution condition.</summary>
+    public ExecutionConditionJsonModel ExecutionCondition { get; set; }
 }

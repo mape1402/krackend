@@ -90,6 +90,8 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
         var clonedGroup = fixture.CreatedParallelGroups.Single();
         Assert.Equal(inventoryStage.Id, clonedGroup.StageDefinitionId);
         Assert.NotEqual(source.StageDefinitions[0].ParallelGroups[0].Id, clonedGroup.Id);
+        Assert.True(clonedGroup.HasExecutionCondition);
+        Assert.Same(source.StageDefinitions[0].ParallelGroups[0].ExecutionCondition, clonedGroup.ExecutionCondition);
 
         var reserveTask = fixture.CreatedTasks.Single(x => x.Key == "inventories.reserve");
         var chargeTask = fixture.CreatedTasks.Single(x => x.Key == "payments.charge");
@@ -149,7 +151,9 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
                             ForwardParallelGroupId = source.StageDefinitions[0].ParallelGroups[0].Id,
                             InsertBeforeForwardTaskId = source.StageDefinitions[0].TaskDefinitions[0].Id,
                             JoinPolicy = ParallelJoinPolicy.WaitAll,
-                            MaxParallelAgents = 2
+                            MaxParallelAgents = 2,
+                            HasExecutionCondition = true,
+                            ExecutionCondition = Condition("payload.releaseGroup")
                         }
                     ],
                     TaskDefinitions =
@@ -238,6 +242,9 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
         Assert.Equal(fixture.CreatedStages.Single(stage => stage.Key == "inventory").Id, clonedFirstStage.ForwardStageId);
         Assert.Equal(fixture.CreatedStages.Single(stage => stage.Key == "payment").Id, clonedSecondStage.InsertBeforeForwardStageId);
         Assert.Equal(5, clonedGroup.Order);
+        Assert.True(clonedGroup.HasExecutionCondition);
+        Assert.Equal("payload.releaseGroup",
+            Assert.IsType<DslConditionConfiguration>(clonedGroup.ExecutionCondition.Configuration).Expression.ToString());
         Assert.Equal(fixture.CreatedParallelGroups.Single().Id, clonedGroup.ForwardParallelGroupId);
         Assert.Equal(fixture.CreatedTasks.Single(task => task.Key == "inventories.reserve").Id, clonedGroup.InsertBeforeForwardTaskId);
         Assert.Equal(fixture.CreatedTasks.Single(task => task.Key == "payments.charge").Id, clonedTask.InsertBeforeForwardTaskId);
@@ -361,7 +368,9 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
                         StageDefinitionId = inventoryStageId,
                         Name = "reserve-group",
                         JoinPolicy = ParallelJoinPolicy.WaitAll,
-                        MaxParallelAgents = 2
+                        MaxParallelAgents = 2,
+                        HasExecutionCondition = true,
+                        ExecutionCondition = condition
                     }
                 ],
                 TaskDefinitions =

@@ -120,6 +120,9 @@ public sealed class OrchestrationDraftMutationPipelineBehavior<TRequest, TRespon
             case DeleteParallelGroupDefinitionCommand command:
                 await _editGuard.EnsureParallelGroupVersionIsDraft(command.Id, cancellationToken);
                 break;
+            case SetParallelGroupExecutionConditionCommand command:
+                await _editGuard.EnsureParallelGroupVersionIsDraft(command.Id, cancellationToken);
+                break;
             case CreateBranchRuleDefinitionCommand command:
                 await EnsureBranchSourceIsDraft(command.FromType, command.FromId, cancellationToken);
                 break;

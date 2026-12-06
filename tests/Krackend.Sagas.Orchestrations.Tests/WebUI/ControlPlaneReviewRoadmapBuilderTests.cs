@@ -232,6 +232,140 @@ public sealed class ControlPlaneReviewRoadmapBuilderTests
     }
 
     [Fact]
+    public void BuildTreatsAConditionFlagWithoutDefinitionAsAnUngatedParallelGroup()
+    {
+        var stage = new StageDefinitionModel
+        {
+            Id = "stage-incomplete-condition", Key = "stage", Name = "Stage", Order = 1, IsEnabled = true
+        };
+        var group = new ParallelGroupDefinitionModel
+        {
+            Id = "group-incomplete-condition",
+            StageDefinitionId = stage.Id,
+            Name = null!,
+            Order = 1,
+            JoinPolicy = ParallelJoinPolicy.WaitAll,
+            MaxParallelAgents = 4,
+            HasExecutionCondition = true,
+            ExecutionCondition = null!
+        };
+        var task = new TaskDefinitionModel
+        {
+            Id = "task-incomplete-condition",
+            Key = "task",
+            Name = "Task",
+            Order = 1,
+            IsEnabled = true,
+            Kind = TaskKind.Messaging,
+            ParallelGroupId = group.Id
+        };
+
+        var roadmap = new ReviewRoadmapBuilder().Build(
+            "1.0.0",
+            "Incomplete condition",
+            [],
+            [stage],
+            new Dictionary<string, IReadOnlyCollection<TaskDefinitionModel>> { [stage.Id] = [task] },
+            parallelGroupsByStage: new Dictionary<string, IReadOnlyCollection<ParallelGroupDefinitionModel>>
+            {
+                [stage.Id] = [group]
+            });
+
+        var split = Assert.Single(roadmap.Document.Nodes, node =>
+            node.Id == $"parallel-split-{group.Id}");
+        Assert.Equal("Parallel", split.Title);
+        Assert.DoesNotContain(roadmap.Document.Nodes, node =>
+            node.Id == $"condition-parallel-group-{group.Id}");
+        Assert.Contains(roadmap.Document.Edges, edge =>
+            edge.FromNodeId == $"stage-{stage.Id}" && edge.ToNodeId == $"parallel-split-{group.Id}");
+    }
+
+    [Fact]
+    public void BuildKeepsAMissingParallelDefinitionReadable()
+    {
+        var stage = new StageDefinitionModel
+        {
+            Id = "stage-missing-group", Key = "stage", Name = "Stage", Order = 1, IsEnabled = true
+        };
+        var task = new TaskDefinitionModel
+        {
+            Id = "task-missing-group",
+            Key = "task",
+            Name = "Task",
+            Order = 1,
+            IsEnabled = true,
+            Kind = TaskKind.Messaging,
+            ParallelGroupId = "group-missing"
+        };
+
+        var roadmap = new ReviewRoadmapBuilder().Build(
+            "1.0.0",
+            "Missing group",
+            [],
+            [stage],
+            new Dictionary<string, IReadOnlyCollection<TaskDefinitionModel>> { [stage.Id] = [task] },
+            parallelGroupsByStage: new Dictionary<string, IReadOnlyCollection<ParallelGroupDefinitionModel>>
+            {
+                [stage.Id] = []
+            });
+
+        var split = Assert.Single(roadmap.Document.Nodes, node => node.Id == "parallel-split-group-missing");
+        Assert.Equal("Parallel", split.Title);
+        Assert.DoesNotContain(roadmap.Document.Nodes, node =>
+            node.Id == "condition-parallel-group-group-missing");
+        Assert.Contains(roadmap.Document.Edges, edge =>
+            edge.FromNodeId == $"stage-{stage.Id}" && edge.ToNodeId == split.Id);
+    }
+
+    [Fact]
+    public void BuildPlacesParallelGroupConditionBeforeForkForPopulatedAndEmptyGroups()
+    {
+        var stage = new StageDefinitionModel
+        {
+            Id = "stage-1", Key = "prepare", Name = "Prepare", Order = 1, IsEnabled = true
+        };
+        var condition = new ExecutionCondition
+        {
+            Engine = EngineType.DSL,
+            Configuration = new DslConditionConfiguration { Expression = new Expression("payload.enabled") }
+        };
+        var populated = new ParallelGroupDefinitionModel
+        {
+            Id = "group-populated", StageDefinitionId = stage.Id, Name = "Checks", Order = 0,
+            JoinPolicy = ParallelJoinPolicy.WaitAll, HasExecutionCondition = true, ExecutionCondition = condition
+        };
+        var empty = new ParallelGroupDefinitionModel
+        {
+            Id = "group-empty", StageDefinitionId = stage.Id, Name = "Optional work", Order = 2,
+            JoinPolicy = ParallelJoinPolicy.WaitAll, HasExecutionCondition = true, ExecutionCondition = condition
+        };
+        var groupedTask = new TaskDefinitionModel
+        {
+            Id = "task-1", StageDefinitionId = stage.Id, Key = "check", Name = "Check", Order = 1,
+            IsEnabled = true, Kind = TaskKind.Messaging, ParallelGroupId = populated.Id
+        };
+
+        var roadmap = new ReviewRoadmapBuilder().Build(
+            "draft", "Orders", [], [stage],
+            new Dictionary<string, IReadOnlyCollection<TaskDefinitionModel>> { [stage.Id] = [groupedTask] },
+            parallelGroupsByStage: new Dictionary<string, IReadOnlyCollection<ParallelGroupDefinitionModel>>
+            {
+                [stage.Id] = [populated, empty]
+            });
+
+        foreach (var group in new[] { populated, empty })
+        {
+            var gateId = $"condition-parallel-group-{group.Id}";
+            var splitId = $"parallel-split-{group.Id}";
+            var gate = Assert.Single(roadmap.Document.Nodes, node => node.Id == gateId);
+            Assert.Equal(OrchestrationRoadmapNodeKind.Condition, gate.Kind);
+            Assert.Equal(splitId, gate.Data["Target node"]);
+            Assert.Equal("DSL", gate.Data["Expression"]);
+            Assert.Contains(roadmap.Document.Edges, edge => edge.FromNodeId == gateId && edge.ToNodeId == splitId);
+        }
+    }
+
+    [Fact]
     public void BuildProjectsTriggerAndTaskGatesPlusEditableBranchRoutes()
     {
         var first = new StageDefinitionModel { Id = "stage-1", Key = "prepare", Name = "Prepare", Order = 1, IsEnabled = true };

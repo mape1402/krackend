@@ -215,6 +215,8 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
                 Order = group.Order,
                 JoinPolicy = group.JoinPolicy,
                 MaxParallelAgents = group.MaxParallelAgents,
+                ExecutionCondition = group.ExecutionCondition,
+                HasExecutionCondition = group.HasExecutionCondition,
             }, cancellationToken);
         }
     }
@@ -333,7 +335,9 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
                         : null,
                     Name = group.Name,
                     JoinPolicy = group.JoinPolicy,
-                    MaxParallelAgents = group.MaxParallelAgents
+                    MaxParallelAgents = group.MaxParallelAgents,
+                    ExecutionCondition = group.ExecutionCondition,
+                    HasExecutionCondition = group.HasExecutionCondition
                 }).ToList(),
                 TaskDefinitions = stage.TaskDefinitions.Select(task => new CompensationTaskDefinition
                 {

@@ -195,7 +195,7 @@ public sealed class CompensateInstanceDecisionHandlerTests
         };
         var stage = ExplicitCompensationStage("rollback", tasks) with
         {
-            ParallelGroups = [new ParallelGroupArtifact(groupId, ParallelJoinPolicy.WaitAll, 2)]
+            ParallelGroups = [new ParallelGroupArtifact(groupId, ParallelJoinPolicy.WaitAll, 2, ExecutionCondition: EnabledCondition())]
         };
         fixture.Arrange(instance, [], [], CreateResolvedArtifactWithPlan(
             instance.RuntimeOrchestrationArtifactId,
@@ -210,6 +210,74 @@ public sealed class CompensateInstanceDecisionHandlerTests
         Assert.Equal(3, fixture.RemoteCommands.Count);
         Assert.Equal(OrchestrationInstanceStatus.Compensated, instance.Status);
         Assert.Equal("Completed", fixture.PlanExecution?.Status);
+    }
+
+    [Fact]
+    public async Task HandleAsyncSkipsExplicitParallelGroupWhenItsConditionIsFalse()
+    {
+        var fixture = new CompensationFixture();
+        fixture.AdapterRegistry.Adapter = new RecordingTaskRuntimeAdapter();
+        fixture.ConditionEvaluator
+            .EvaluateAsync(Arg.Any<OrchestrationConditionEvaluationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(
+                ((OrchestrationConditionEvaluationRequest)call[0]).Condition is null
+                    ? OrchestrationConditionEvaluationResult.Success(true)
+                    : OrchestrationConditionEvaluationResult.Success(false)));
+        var instance = CreateInstance();
+        var groupId = Id.New();
+        var stage = ExplicitCompensationStage(
+            "rollback",
+            ExplicitCompensationTask("undo-one", 1, groupId),
+            ExplicitCompensationTask("undo-two", 2, groupId)) with
+        {
+            ParallelGroups = [new ParallelGroupArtifact(groupId, ParallelJoinPolicy.WaitAll, 2, ExecutionCondition: EnabledCondition())]
+        };
+        fixture.Arrange(instance, [], [], CreateResolvedArtifactWithPlan(
+            instance.RuntimeOrchestrationArtifactId,
+            ExplicitPlan([stage], []),
+            Stage("forward", MessagingTask("work"))));
+
+        await fixture.Handler.HandleAsync(new CompensateInstanceDecision(
+            instance.Id, instance.RuntimeOrchestrationArtifactId.ToString(), "{}"));
+
+        Assert.Equal(OrchestrationInstanceStatus.Compensated, instance.Status);
+        Assert.Empty(fixture.CreatedCompensations);
+        Assert.Empty(fixture.RemoteCommands);
+        Assert.Contains(fixture.Transitions, transition => transition.TransitionType == "CompensationParallelGroupSkipped");
+    }
+
+    [Fact]
+    public async Task HandleAsyncFailsExplicitPlanWhenParallelGroupConditionCannotBeEvaluated()
+    {
+        var fixture = new CompensationFixture();
+        fixture.ConditionEvaluator
+            .EvaluateAsync(Arg.Any<OrchestrationConditionEvaluationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(
+                ((OrchestrationConditionEvaluationRequest)call[0]).Condition is null
+                    ? OrchestrationConditionEvaluationResult.Success(true)
+                    : OrchestrationConditionEvaluationResult.Failure(
+                        "ParallelGroupConditionFailed",
+                        "The compensation group condition failed.")));
+        var instance = CreateInstance();
+        var groupId = Id.New();
+        var stage = ExplicitCompensationStage("rollback", ExplicitCompensationTask("undo", 1, groupId)) with
+        {
+            ParallelGroups = [new ParallelGroupArtifact(groupId, ParallelJoinPolicy.WaitAll, 2, ExecutionCondition: EnabledCondition())]
+        };
+        fixture.Arrange(instance, [], [], CreateResolvedArtifactWithPlan(
+            instance.RuntimeOrchestrationArtifactId,
+            ExplicitPlan([stage], []),
+            Stage("forward", MessagingTask("work"))));
+
+        await fixture.Handler.HandleAsync(new CompensateInstanceDecision(
+            instance.Id, instance.RuntimeOrchestrationArtifactId.ToString(), "{}"));
+
+        Assert.Equal(OrchestrationInstanceStatus.Failed, instance.Status);
+        Assert.Equal("Failed", fixture.PlanExecution?.Status);
+        Assert.Empty(fixture.CreatedCompensations);
+        Assert.Contains(fixture.Transitions, transition =>
+            transition.TransitionType == "CompensationPlanFailed" &&
+            transition.Message.Contains("ParallelGroupConditionFailed", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1024,6 +1092,12 @@ public sealed class CompensateInstanceDecisionHandlerTests
             null!,
             TaskDispatchType.FireAndForget,
             onErrorPolicy);
+
+    private static ExecutionConditionArtifact EnabledCondition()
+        => new(EngineType.DSL, new DslConditionConfigurationArtifact(new Expression("payload.enabled")))
+        {
+            IsEnabled = true
+        };
 
     private static MessagingTaskConfigurationArtifact MessagingConfiguration(string topic)
         => new(topic, new SemanticVersion(1, 0, 0), null!);

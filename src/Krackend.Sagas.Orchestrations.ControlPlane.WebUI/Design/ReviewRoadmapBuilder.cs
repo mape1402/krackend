@@ -46,6 +46,7 @@ public sealed class ReviewRoadmapBuilder
         var branchCount = branchesByStage.Values.Sum(branches => branches.Count);
         var conditionCount = triggers.Sum(TriggerGateCount) + branchCount +
             stages.Count(stage => stage.HasExecutionCondition && stage.ExecutionCondition is not null) +
+            (parallelGroupsByStage?.Values.Sum(groups => groups.Count(group => group.HasExecutionCondition && group.ExecutionCondition is not null)) ?? 0) +
             tasksByStage.Values.Sum(tasks => tasks.Sum(TaskGateCount));
         var nodeCount = triggers.Count + stages.Count + taskCount + (groupCount * 2) + conditionCount;
         if (nodeCount > MaximumNodes)
@@ -153,20 +154,45 @@ public sealed class ReviewRoadmapBuilder
 
             var orderedTasks = stageTasks.OrderBy(task => task.Order).ThenBy(task => task.Key, StringComparer.Ordinal).ToArray();
             var consumedGroups = new HashSet<string>(StringComparer.Ordinal);
+            string AddGroupCondition(ParallelGroupDefinitionModel? group, string splitId)
+            {
+                if (group?.HasExecutionCondition != true || group.ExecutionCondition is null) return splitId;
+                var conditionId = $"condition-parallel-group-{group.Id}";
+                nodes.Add(Node(conditionId, OrchestrationRoadmapNodeKind.Condition,
+                    "Group condition", x, CenterY, true,
+                    new Dictionary<string, string?>
+                    {
+                        ["Element"] = "Condition",
+                        ["Target node"] = splitId,
+                        ["Target entry node"] = splitId,
+                        ["Owner parallel group"] = group.Id,
+                        ["Owner stage"] = stageId,
+                        ["Gate position"] = "Before",
+                        ["Condition kind"] = "Parallel group execution",
+                        ["Expression"] = Condition(true, group.ExecutionCondition)
+                    }, splitId));
+                return conditionId;
+            }
             void AddEmptyGroup(ParallelGroupDefinitionModel group)
             {
                 var splitId = $"parallel-split-{group.Id}";
                 var joinId = $"parallel-join-{group.Id}";
+                var splitX = group.HasExecutionCondition && group.ExecutionCondition is not null ? x + ColumnGap : x;
                 var groupData = new Dictionary<string, string?>
                 {
                     ["Element"] = "Parallel split", ["Group"] = group.Id,
                     ["Group name"] = group.Name, ["Tasks"] = "0",
                     ["Join policy"] = group.JoinPolicy.ToString(),
-                    ["Maximum agents"] = group.MaxParallelAgents?.ToString() ?? "Runtime default"
+                    ["Maximum agents"] = group.MaxParallelAgents?.ToString() ?? "Runtime default",
+                    ["Condition"] = Condition(group.HasExecutionCondition, group.ExecutionCondition)
                 };
                 nodes.Add(Node(splitId, OrchestrationRoadmapNodeKind.ParallelSplit,
-                    string.IsNullOrWhiteSpace(group.Name) ? "Parallel" : group.Name, x, CenterY, true, groupData, stageId));
-                foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, splitId);
+                    string.IsNullOrWhiteSpace(group.Name) ? "Parallel" : group.Name, splitX, CenterY, true, groupData, stageId));
+                var groupEntry = AddGroupCondition(group, splitId);
+                foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, groupEntry);
+                if (!string.Equals(groupEntry, splitId, StringComparison.Ordinal))
+                    AddEdge(edges, edgePairs, groupEntry, splitId);
+                x = splitX;
                 x += ColumnGap;
                 nodes.Add(Node(joinId, OrchestrationRoadmapNodeKind.ParallelJoin, "Continue", x, CenterY, true,
                     new Dictionary<string, string?>(groupData) { ["Element"] = "Parallel join" }, stageId));
@@ -190,7 +216,8 @@ public sealed class ReviewRoadmapBuilder
                     var groupTasks = orderedTasks.Where(item => string.Equals(item.ParallelGroupId, task.ParallelGroupId, StringComparison.Ordinal)).ToArray();
                     var group = stageGroups.FirstOrDefault(item => string.Equals(item.Id, task.ParallelGroupId, StringComparison.Ordinal));
                     var splitId = $"parallel-split-{task.ParallelGroupId}";
-                    nodes.Add(Node(splitId, OrchestrationRoadmapNodeKind.ParallelSplit, group?.Name ?? "Parallel", x, CenterY,
+                    var splitX = group?.HasExecutionCondition == true && group.ExecutionCondition is not null ? x + ColumnGap : x;
+                    nodes.Add(Node(splitId, OrchestrationRoadmapNodeKind.ParallelSplit, group?.Name ?? "Parallel", splitX, CenterY,
                         true, new Dictionary<string, string?>
                         {
                             ["Element"] = "Parallel split",
@@ -198,9 +225,14 @@ public sealed class ReviewRoadmapBuilder
                             ["Group name"] = group?.Name ?? "Parallel group",
                             ["Tasks"] = groupTasks.Length.ToString(),
                             ["Join policy"] = group?.JoinPolicy.ToString() ?? "WaitAll",
-                            ["Maximum agents"] = group?.MaxParallelAgents?.ToString() ?? "Runtime default"
+                            ["Maximum agents"] = group?.MaxParallelAgents?.ToString() ?? "Runtime default",
+                            ["Condition"] = group is null ? "None" : Condition(group.HasExecutionCondition, group.ExecutionCondition)
                         }, stageId));
-                    foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, splitId);
+                    var groupEntry = AddGroupCondition(group, splitId);
+                    foreach (var previous in frontier) AddEdge(edges, edgePairs, previous, groupEntry);
+                    if (!string.Equals(groupEntry, splitId, StringComparison.Ordinal))
+                        AddEdge(edges, edgePairs, groupEntry, splitId);
+                    x = splitX;
                     x += ColumnGap;
                     for (var index = 0; index < groupTasks.Length; index++)
                     {

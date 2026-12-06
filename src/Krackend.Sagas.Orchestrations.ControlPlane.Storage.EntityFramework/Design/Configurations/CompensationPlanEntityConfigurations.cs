@@ -103,6 +103,11 @@ internal sealed class CompensationParallelGroupDefinitionEntityConfiguration : I
         builder.Property(x => x.InsertBeforeForwardTaskId).HasConversion(new IdToBytesConverter());
         builder.Property(x => x.Name).HasMaxLength(256).IsRequired(false);
         builder.Property(x => x.JoinPolicy).HasConversion<string>().HasMaxLength(64).IsRequired();
+        builder.Property(x => x.ExecutionCondition)
+            .HasColumnName("ExecutionConditionJson")
+            .HasConversion(
+                value => JsonSerializer.Serialize(value, (JsonSerializerOptions)null),
+                value => JsonSerializer.Deserialize<ExecutionConditionJsonModel>(value, (JsonSerializerOptions)null));
         builder.HasIndex(x => x.CompensationStageDefinitionId);
         builder.HasIndex(x => new { x.CompensationStageDefinitionId, x.Order });
         builder.HasIndex(x => new { x.CompensationStageDefinitionId, x.ForwardParallelGroupId }).IsUnique();

@@ -12,6 +12,8 @@ public sealed class OrchestrationButterMorphDesignerContextParser : IOrchestrati
     private const string TaskExecutionConditionPrefix = "orchestration-task-execution-condition";
     private const string CompensationPlanTaskExecutionConditionPrefix = "orchestration-compensation-task-execution-condition";
     private const string CompensationPlanStageExecutionConditionPrefix = "orchestration-compensation-stage-execution-condition";
+    private const string ParallelGroupExecutionConditionPrefix = "orchestration-parallel-group-execution-condition";
+    private const string CompensationPlanParallelGroupExecutionConditionPrefix = "orchestration-compensation-parallel-group-execution-condition";
     private const string TaskCompensationExecutionConditionPrefix = "orchestration-task-compensation-execution-condition";
     private const string TriggerCompensationExecutionConditionPrefix = "orchestration-trigger-compensation-execution-condition";
     private const string StageExecutionConditionPrefix = "orchestration-stage-execution-condition";
@@ -56,6 +58,14 @@ public sealed class OrchestrationButterMorphDesignerContextParser : IOrchestrati
     public string FormatCompensationPlanStageExecutionCondition(string orchestrationVersionId, string compensationStageDefinitionId)
         => Format(CompensationPlanStageExecutionConditionPrefix, orchestrationVersionId,
             compensationStageDefinitionId, nameof(compensationStageDefinitionId));
+
+    public string FormatParallelGroupExecutionCondition(string orchestrationVersionId, string parallelGroupDefinitionId)
+        => Format(ParallelGroupExecutionConditionPrefix, orchestrationVersionId,
+            parallelGroupDefinitionId, nameof(parallelGroupDefinitionId));
+
+    public string FormatCompensationPlanParallelGroupExecutionCondition(string orchestrationVersionId, string compensationParallelGroupDefinitionId)
+        => Format(CompensationPlanParallelGroupExecutionConditionPrefix, orchestrationVersionId,
+            compensationParallelGroupDefinitionId, nameof(compensationParallelGroupDefinitionId));
 
     /// <inheritdoc />
     public string FormatTaskCompensationExecutionCondition(string orchestrationVersionId, string taskDefinitionId)
@@ -138,6 +148,12 @@ public sealed class OrchestrationButterMorphDesignerContextParser : IOrchestrati
         return true;
     }
 
+    public bool TryParseParallelGroupExecutionCondition(string contextKey, out OrchestrationButterMorphDesignerContext context)
+        => TryParseParallelGroupContext(contextKey, ParallelGroupExecutionConditionPrefix, out context);
+
+    public bool TryParseCompensationPlanParallelGroupExecutionCondition(string contextKey, out OrchestrationButterMorphDesignerContext context)
+        => TryParseParallelGroupContext(contextKey, CompensationPlanParallelGroupExecutionConditionPrefix, out context);
+
     /// <inheritdoc />
     public bool TryParseTaskCompensationExecutionCondition(string contextKey, out OrchestrationButterMorphDesignerContext context)
     {
@@ -219,6 +235,21 @@ public sealed class OrchestrationButterMorphDesignerContextParser : IOrchestrati
         {
             OrchestrationVersionId = versionId,
             TaskDefinitionId = taskId
+        };
+        return true;
+    }
+
+    private static bool TryParseParallelGroupContext(
+        string contextKey,
+        string prefix,
+        out OrchestrationButterMorphDesignerContext context)
+    {
+        context = null;
+        if (!TryParse(contextKey, prefix, out var versionId, out var groupId)) return false;
+        context = new OrchestrationButterMorphDesignerContext
+        {
+            OrchestrationVersionId = versionId,
+            ParallelGroupDefinitionId = groupId
         };
         return true;
     }
