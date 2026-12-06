@@ -17,7 +17,9 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
     private const decimal StagePadding = 34m;
     private const decimal StageGap = 124m;
     private const decimal LaneGap = 52m;
+    private const decimal ParallelLaneGap = 74m;
     private const decimal FlowGap = 120m;
+    private const decimal ParallelFlowGap = 190m;
     private const decimal ConditionGap = 40m;
     private const decimal TriggerGap = 72m;
     private const decimal TriggerBandGap = 140m;
@@ -166,7 +168,7 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         }
 
         var nodeMap = renderedNodes.ToDictionary(node => node.Node.Id, StringComparer.OrdinalIgnoreCase);
-        var edges = RenderEdges(document.Edges, nodeMap);
+        var edges = RenderEdges(document.Edges, nodeMap, parallelGroups);
         var insertions = BuildInsertions(stages, document.Nodes, nodeOrder, renderedNodes, edges);
         var canvasWidth = Math.Max(720m, Math.Max(commonGroupWidth + (CanvasPadding * 2m),
             renderedNodes.Max(node => node.X + node.Width) + CanvasPadding));
@@ -227,12 +229,14 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
             if (blocks.Count == 0) continue;
             var allMembers = blocks.SelectMany(block => block.MemberIds)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
             var first = blocks[0];
             var firstEdge = renderedEdges.FirstOrDefault(edge =>
                 !edge.Edge.IsBranch &&
                 first.MemberIds.Contains(edge.Edge.ToNodeId) &&
                 !allMembers.Contains(edge.Edge.FromNodeId));
+            // The entrance renderer publishes a safe label point on its clear routing
+            // rail. Keep the first add control on that connector instead of detaching it
+            // from the flow or allowing it to overlap a later parallel container.
             var firstCenter = firstEdge is null
                 ? new OrchestrationRoadmapPoint(first.Left - (FlowGap / 2m), first.CenterY)
                 : new OrchestrationRoadmapPoint(firstEdge.LabelX, firstEdge.LabelY + 10m);
@@ -354,7 +358,7 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         }
 
         var maximumLaneHeight = (maximumLaneCount * CardHeight) +
-            (Math.Max(0, maximumLaneCount - 1) * LaneGap);
+            (Math.Max(0, maximumLaneCount - 1) * ParallelLaneGap);
         var flowTop = stageNode.Y + CardHeight + StageFlowGap;
         var flowCenterY = flowTop + (maximumLaneHeight / 2m);
         var flowY = flowCenterY - (CardHeight / 2m);
@@ -431,19 +435,19 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
                 .Where(node => node.Kind == OrchestrationRoadmapNodeKind.Task)
                 .ToArray();
             var laneContentHeight = (Math.Max(1, tasks.Length) * CardHeight) +
-                (Math.Max(0, tasks.Length - 1) * LaneGap);
+                (Math.Max(0, tasks.Length - 1) * ParallelLaneGap);
             var laneTop = flowCenterY - (laneContentHeight / 2m);
             var connectorY = flowCenterY - (ConnectorHeight / 2m);
             nodes.Add(RenderNode(child, cursorX, connectorY,
                 ConnectorWidth, ConnectorHeight));
-            cursorX += ConnectorWidth + FlowGap;
+            cursorX += ConnectorWidth + ParallelFlowGap;
 
             var laneX = cursorX;
             var laneWidth = tasks.Length == 0 ? CardWidth : 0m;
             var reservedPrefix = tasks.Length == 0 ? 0m : tasks.Max(GatePrefix);
             for (var lane = 0; lane < tasks.Length; lane++)
             {
-                var laneY = laneTop + (lane * (CardHeight + LaneGap));
+                var laneY = laneTop + (lane * (CardHeight + ParallelLaneGap));
                 var block = PlaceTask(tasks[lane], laneX, laneY, reservedPrefix);
                 laneWidth = Math.Max(laneWidth, block.Width);
                 flowBottom = Math.Max(flowBottom, block.Bottom);
@@ -464,7 +468,7 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
                 groupHeight,
                 tasks.Length));
             flowBottom = Math.Max(flowBottom, laneTop - 30m + groupHeight);
-            cursorX += laneWidth + FlowGap;
+            cursorX += laneWidth + ParallelFlowGap;
 
             if (joinIndex >= 0)
             {
@@ -583,7 +587,8 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
 
     private static IReadOnlyList<OrchestrationRoadmapRenderEdge> RenderEdges(
         IReadOnlyList<OrchestrationRoadmapEdge> edges,
-        IReadOnlyDictionary<string, OrchestrationRoadmapRenderNode> nodes)
+        IReadOnlyDictionary<string, OrchestrationRoadmapRenderNode> nodes,
+        IReadOnlyList<OrchestrationRoadmapRenderParallelGroup> parallelGroups)
     {
         var routes = edges
             .GroupBy(edge => $"{edge.FromNodeId}\u001f{edge.ToNodeId}\u001f{edge.Label}\u001f{edge.IsBranch}",
@@ -597,7 +602,8 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         var targetOffsets = PortOffsets(routes, false);
 
         return routes.Select(route => RenderEdge(route.Edge, route.Source, route.Target, route.Orientation,
-            sourceOffsets.GetValueOrDefault(route.Edge.Id), targetOffsets.GetValueOrDefault(route.Edge.Id))).ToArray();
+            sourceOffsets.GetValueOrDefault(route.Edge.Id), targetOffsets.GetValueOrDefault(route.Edge.Id),
+            parallelGroups)).ToArray();
     }
 
     private static IReadOnlyDictionary<string, decimal> PortOffsets(IReadOnlyList<EdgeRoute> routes, bool source)
@@ -613,8 +619,13 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
                 .ToArray();
             var endpoint = source ? ordered[0].Source : ordered[0].Target;
             var dimension = group.Key.Orientation == EdgeOrientation.Horizontal ? endpoint.Height : endpoint.Width;
-            var maximumSpan = group.Key.Orientation == EdgeOrientation.Horizontal ? 28m : 96m;
-            var span = Math.Min(maximumSpan, dimension * .55m);
+            var isParallelConnector = group.Key.Orientation == EdgeOrientation.Horizontal &&
+                                      endpoint.Node.Kind is OrchestrationRoadmapNodeKind.ParallelSplit or
+                                          OrchestrationRoadmapNodeKind.ParallelJoin;
+            var maximumSpan = group.Key.Orientation == EdgeOrientation.Horizontal
+                ? isParallelConnector ? 44m : 28m
+                : 96m;
+            var span = Math.Min(maximumSpan, dimension * (isParallelConnector ? .84m : .55m));
             for (var index = 0; index < ordered.Length; index++)
                 offsets[ordered[index].Edge.Id] = PortOffset(index, ordered.Length, span);
         }
@@ -649,7 +660,8 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
 
     private static OrchestrationRoadmapRenderEdge RenderEdge(OrchestrationRoadmapEdge edge,
         OrchestrationRoadmapRenderNode source, OrchestrationRoadmapRenderNode target,
-        EdgeOrientation orientation, decimal sourceOffset, decimal targetOffset)
+        EdgeOrientation orientation, decimal sourceOffset, decimal targetOffset,
+        IReadOnlyList<OrchestrationRoadmapRenderParallelGroup> parallelGroups)
     {
         var sourceCenterX = source.X + (source.Width / 2m);
         var sourceCenterY = source.Y + (source.Height / 2m);
@@ -677,6 +689,40 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
             var startX = sourceCenterX + sourceOffset;
             var endX = targetCenterX + targetOffset;
             var curveEndY = endY - 14m;
+            if (source.Node.Kind == OrchestrationRoadmapNodeKind.Stage)
+            {
+                var corridorLeft = Math.Min(startX, endX);
+                var corridorRight = Math.Max(startX, endX);
+                var blockers = parallelGroups
+                    .Where(group => string.Equals(group.StageNodeId, source.Node.Id,
+                        StringComparison.OrdinalIgnoreCase))
+                    .Where(group => group.X < corridorRight && group.X + group.Width > corridorLeft)
+                    .Where(group => group.Y < endY && group.Y + group.Height > startY)
+                    .ToArray();
+                if (blockers.Length > 0 && Math.Abs(endX - startX) >= 96m)
+                {
+                    // Tall parallel lanes can rise into the diagonal stage entrance even
+                    // when a normal task precedes the fork. Travel on a curved rail above
+                    // every intersecting group, then descend beside the first flow block.
+                    var entranceRouteY = Math.Min(startY + 44m, blockers.Min(group => group.Y) - 34m);
+                    entranceRouteY = Math.Min(entranceRouteY, curveEndY - 44m);
+                    var direction = endX > startX ? 1m : -1m;
+                    var distance = Math.Abs(endX - startX);
+                    var corner = Math.Min(52m, distance / 4m);
+                    var middle = Math.Max(24m, (distance - (corner * 2m)) * .34m);
+                    var firstRailX = startX + (direction * corner);
+                    var lastRailX = endX - (direction * corner);
+                    var entrance = $"M {N(startX)} {N(startY)} " +
+                                   $"C {N(startX)} {N(startY + 20m)} {N(startX)} {N(entranceRouteY)} {N(firstRailX)} {N(entranceRouteY)} " +
+                                   $"C {N(firstRailX + (direction * middle))} {N(entranceRouteY)} {N(lastRailX - (direction * middle))} {N(entranceRouteY)} {N(lastRailX)} {N(entranceRouteY)} " +
+                                   $"C {N(endX)} {N(entranceRouteY)} {N(endX)} {N(curveEndY - 20m)} {N(endX)} {N(curveEndY)} " +
+                                   $"L {N(endX)} {N(endY)}";
+                    return new OrchestrationRoadmapRenderEdge(edge, entrance,
+                        ArrowDown(endX, endY),
+                        (firstRailX + lastRailX) / 2m, entranceRouteY - 10m);
+                }
+            }
+
             var handle = Math.Clamp((curveEndY - startY) * .42m, 28m, 150m);
             var downstream = $"M {N(startX)} {N(startY)} C {N(startX)} {N(startY + handle)} {N(endX)} {N(curveEndY - handle)} {N(endX)} {N(curveEndY)} L {N(endX)} {N(endY)}";
             return new OrchestrationRoadmapRenderEdge(edge, downstream,
