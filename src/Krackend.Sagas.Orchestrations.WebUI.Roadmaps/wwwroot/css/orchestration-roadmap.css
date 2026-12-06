@@ -65,6 +65,7 @@
 .ko-roadmap-parallel-group > header small { color: var(--z-muted, #60716a); font-size: .5rem; white-space: nowrap; }
 .ko-roadmap-parallel-group > header button { display: grid; place-items: center; width: 1.32rem; height: 1.32rem; border: 0; border-radius: 50%; padding: 0; color: #9b5a00; background: color-mix(in srgb, #d98a14 12%, transparent); cursor: pointer; font-size: .58rem; transition: background .14s, transform .14s; }
 .ko-roadmap-parallel-group > header button:hover,.ko-roadmap-parallel-group > header button:focus-visible { background: color-mix(in srgb, #d98a14 24%, transparent); outline: none; transform: scale(1.06); }
+.ko-roadmap-parallel-group > header button.is-danger:hover,.ko-roadmap-parallel-group > header button.is-danger:focus-visible { color: #bd2546; background: color-mix(in srgb, #bd2546 12%, transparent); }
 .ko-roadmap-parallel-group:hover,.ko-roadmap-parallel-group:focus-within { border-style: solid; border-color: #d98a14; background: color-mix(in srgb, var(--z-surface, #fff) 87%, #d98a14 13%); }
 .ko-roadmap-parallel-group.is-dragging-node { opacity: .55; transform: scale(.985); }
 .ko-roadmap-parallel-group.is-drop-target { border-style: solid; border-color: var(--roadmap-accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--roadmap-accent) 18%, transparent); }
@@ -73,23 +74,23 @@
 .ko-roadmap-parallel-group.is-drop-after::after { right: -.42rem; }
 .ko-roadmap-group-add-task { position: absolute; z-index: 7; left: 50%; bottom: .6rem; display: inline-flex; align-items: center; gap: .3rem; border: 1px dashed color-mix(in srgb, #d98a14 55%, var(--z-border, #cad7d2)); border-radius: 999px; padding: .24rem .46rem; color: #8d5707; background: color-mix(in srgb, var(--z-surface, #fff) 94%, #d98a14 6%); font: inherit; font-size: .53rem; font-weight: 760; cursor: pointer; transform: translateX(-50%); transition: border-color .15s, background .15s, transform .15s; }
 .ko-roadmap-group-add-task:hover,.ko-roadmap-group-add-task:focus-visible { border-style: solid; border-color: #d98a14; background: color-mix(in srgb, var(--z-surface, #fff) 80%, #d98a14 20%); outline: none; transform: translateX(-50%) translateY(-1px); }
-.ko-roadmap-next-add { position: absolute; z-index: 35; display: grid; place-items: center; width: 1.72rem; height: 1.22rem; border: 1px solid color-mix(in srgb, var(--roadmap-accent) 45%, var(--z-border, #cad7d2)); border-radius: .38rem; padding: 0; color: var(--roadmap-accent); background: var(--z-surface, #fff); box-shadow: 0 3px 9px #10251c1a; cursor: pointer; font-size: .56rem; opacity: .48; transition: opacity .15s, transform .15s, background .15s, box-shadow .15s; }
-.ko-roadmap-next-add:hover,.ko-roadmap-next-add:focus-visible,.ko-roadmap-node-wrap:hover .ko-roadmap-next-add,.ko-roadmap-node-wrap:focus-within .ko-roadmap-next-add,.ko-roadmap-parallel-group:hover .ko-roadmap-next-add { opacity: 1; background: color-mix(in srgb, var(--z-surface, #fff) 82%, var(--roadmap-accent) 18%); outline: none; transform: scale(1.08); }
-.ko-roadmap-next-add.is-task { top: 50%; right: -.86rem; transform: translateY(-50%); }
-.ko-roadmap-next-add.is-task:hover,.ko-roadmap-next-add.is-task:focus-visible { transform: translateY(-50%) scale(1.08); }
-.ko-roadmap-next-add.is-task.is-before { right: auto; left: -.86rem; }
-.ko-roadmap-stage-insert { position: absolute; z-index: 8; display: inline-grid; width: 1.82rem; height: 1.28rem; place-items: center; border: 1px dashed color-mix(in srgb, #497de8 48%, var(--z-border, #cad7d2)); border-radius: .4rem; padding: 0; color: #3566ca; background: color-mix(in srgb, var(--z-surface, #fff) 94%, #497de8 6%); font: inherit; font-size: .6rem; cursor: pointer; transition: border-color .15s, background .15s, transform .15s, box-shadow .15s; }
-.ko-roadmap-stage-insert:hover,.ko-roadmap-stage-insert:focus-visible { border-style: solid; border-color: #497de8; outline: none; background: color-mix(in srgb, var(--z-surface, #fff) 84%, #497de8 16%); box-shadow: 0 5px 14px #497de826; transform: translateY(-1px); }
-.ko-roadmap-next-add.is-group { top: 50%; right: -.86rem; transform: translate(50%, -50%); }
-.ko-roadmap-next-add.is-group:hover,.ko-roadmap-next-add.is-group:focus-visible { transform: translate(50%, -50%) scale(1.08); }
-.ko-roadmap-next-add.is-group.is-before { right: auto; left: -.86rem; transform: translate(-50%, -50%); }
-.ko-roadmap-next-add.is-group.is-before:hover,.ko-roadmap-next-add.is-group.is-before:focus-visible { transform: translate(-50%, -50%) scale(1.08); }
+.ko-roadmap-flow-insert { position: absolute; z-index: 35; display: grid; width: 2.38rem; height: 2.38rem; place-items: center; border: 2px solid color-mix(in srgb, #13a876 78%, var(--z-border, #cad7d2)); border-radius: 50%; padding: 0; color: #075f46; background: color-mix(in srgb, var(--z-surface, #fff) 70%, #13a876 30%); box-shadow: 0 0 0 5px color-mix(in srgb, #13a876 10%, transparent), 0 7px 18px #0874532b; cursor: pointer; opacity: 1; transition: border-color .15s, background .15s, transform .15s, box-shadow .15s; }
+.ko-roadmap-flow-insert.is-terminal::before { content: ""; position: absolute; z-index: -1; top: 50%; right: calc(100% + 5px); width: 1.45rem; height: 2px; transform: translateY(-50%); background: linear-gradient(90deg, #13a87633, #13a876aa); pointer-events: none; }
+.ko-roadmap-flow-insert-mark { display: block; color: #075f46; font-family: Arial, sans-serif; font-size: 1.08rem; font-weight: 800; line-height: 1; opacity: 1; text-shadow: 0 1px 0 #fff8; transform: translateY(-.03rem); }
+.ko-roadmap-flow-insert:hover,.ko-roadmap-flow-insert:focus-visible { border-color: #07845d; outline: none; background: color-mix(in srgb, var(--z-surface, #fff) 56%, #13a876 44%); box-shadow: 0 0 0 7px color-mix(in srgb, #13a876 16%, transparent), 0 9px 22px #0874533d; transform: scale(1.06); }
+.ko-roadmap-flow-insert:hover .ko-roadmap-flow-insert-mark,.ko-roadmap-flow-insert:focus-visible .ko-roadmap-flow-insert-mark { color: #044c38; }
+.ko-roadmap-stage-insert { position: absolute; z-index: 8; display: inline-grid; width: 2.4rem; height: 2.4rem; place-items: center; border: 2px solid color-mix(in srgb, #497de8 78%, var(--z-border, #cad7d2)); border-radius: 50%; padding: 0; color: #2858bd; background: color-mix(in srgb, var(--z-surface, #fff) 72%, #497de8 28%); box-shadow: 0 0 0 5px color-mix(in srgb, #497de8 11%, transparent), 0 7px 18px #294f9f30; font: inherit; font-size: .76rem; cursor: pointer; opacity: 1; transition: border-color .15s, background .15s, transform .15s, box-shadow .15s; }
+.ko-roadmap-stage-insert::before,.ko-roadmap-stage-insert::after { content: ""; position: absolute; z-index: -1; left: 50%; width: 2px; height: 1.1rem; transform: translateX(-50%); background: linear-gradient(#497de82b, #497de899); pointer-events: none; }
+.ko-roadmap-stage-insert::before { bottom: calc(100% + 5px); }
+.ko-roadmap-stage-insert::after { top: calc(100% + 5px); background: linear-gradient(#497de899, #497de82b); }
+.ko-roadmap-stage-insert-mark { display: block; color: #173f9e; font-family: Arial, sans-serif; font-size: 1.08rem; font-weight: 800; line-height: 1; opacity: 1; text-shadow: 0 1px 0 #fff8; transform: translateY(-.03rem); }
+.ko-roadmap-stage-insert:hover,.ko-roadmap-stage-insert:focus-visible { border-color: #285fd1; outline: none; background: color-mix(in srgb, var(--z-surface, #fff) 58%, #497de8 42%); box-shadow: 0 0 0 7px color-mix(in srgb, #497de8 16%, transparent), 0 9px 22px #294f9f40; transform: translateY(-1px) scale(1.06); }
+.ko-roadmap-stage-insert:hover .ko-roadmap-stage-insert-mark,.ko-roadmap-stage-insert:focus-visible .ko-roadmap-stage-insert-mark { color: #0d3287; }
 .ko-roadmap-placeholder-wrap { z-index: 4; }
 .ko-roadmap-placeholder-wrap.is-flow { left: 50%; transform: translateX(-50%); }
-.ko-roadmap-placeholder { box-sizing: border-box; border-style: dashed; border-left-style: solid; color: var(--z-text, var(--od-text, #16211d)); font: inherit; box-shadow: none; }
-.ko-roadmap-placeholder .ko-roadmap-node-copy { opacity: .86; }
-.ko-roadmap-placeholder .ko-roadmap-node-open { color: var(--node-color); }
-.ko-roadmap-placeholder:hover,.ko-roadmap-placeholder:focus-visible { border-style: dashed; border-left-style: solid; border-color: var(--node-color); background: color-mix(in srgb, var(--z-surface, var(--od-surface, #fff)) 84%, var(--node-color) 16%); box-shadow: 0 10px 24px color-mix(in srgb, var(--node-color) 16%, transparent); outline: none; }
+.ko-roadmap-node.ko-roadmap-placeholder:is(.is-trigger,.is-stage,.is-task) { box-sizing: border-box; justify-content: center; border: 1.5px dashed color-mix(in srgb, var(--node-color) 70%, var(--z-border, #cad7d2)); padding: 0; color: var(--node-color); background: color-mix(in srgb, var(--z-surface, var(--od-surface, #fff)) 97%, var(--node-color) 3%); font: inherit; box-shadow: none; }
+.ko-roadmap-placeholder-label { display: inline-flex; align-items: center; gap: .42rem; font-size: .66rem; font-weight: 760; letter-spacing: .01em; }
+.ko-roadmap-node.ko-roadmap-placeholder:is(.is-trigger,.is-stage,.is-task):hover,.ko-roadmap-node.ko-roadmap-placeholder:is(.is-trigger,.is-stage,.is-task):focus-visible { border-style: solid; border-color: var(--node-color); background: color-mix(in srgb, var(--z-surface, var(--od-surface, #fff)) 90%, var(--node-color) 10%); box-shadow: 0 8px 20px color-mix(in srgb, var(--node-color) 14%, transparent); outline: none; }
 .ko-roadmap-insert-menu { position: fixed; z-index: 1500; display: flex; align-items: center; gap: .18rem; border: 1px solid var(--z-border, #cad7d2); border-radius: 999px; padding: .28rem; background: var(--z-surface, #fff); box-shadow: 0 16px 42px #10251c36; }
 .ko-roadmap-insert-menu > button { display: grid; width: 2.15rem; height: 2.15rem; place-items: center; border: 0; border-radius: 50%; padding: 0; color: var(--z-text, #16211d); background: transparent; font: inherit; font-size: .82rem; cursor: pointer; }
 .ko-roadmap-insert-menu > button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -160,7 +161,7 @@
 .ko-roadmap-node-actions button:hover,.ko-roadmap-node-actions button:focus-visible { color: var(--roadmap-accent); background: color-mix(in srgb, var(--roadmap-accent) 12%, transparent); transform: translateY(-1px); outline: none; }
 .ko-roadmap-node-actions button.is-danger:hover,.ko-roadmap-node-actions button.is-danger:focus-visible { color: #bd2546; background: color-mix(in srgb, #bd2546 12%, transparent); }
 .ko-roadmap.is-overview-scale .ko-roadmap-node-actions,
-.ko-roadmap.is-overview-scale .ko-roadmap-next-add,
+.ko-roadmap.is-overview-scale .ko-roadmap-flow-insert,
 .ko-roadmap.is-overview-scale .ko-roadmap-stage-insert,
 .ko-roadmap.is-overview-scale .ko-roadmap-group-add-task { opacity: 0 !important; pointer-events: none !important; }
 .ko-roadmap-context-menu { position: fixed; z-index: 1400; display: grid; min-width: 11.5rem; overflow: hidden; border: 1px solid var(--z-border, #cad7d2); border-radius: .65rem; padding: .3rem; background: var(--z-surface, #fff); box-shadow: 0 18px 48px #10251c38; }

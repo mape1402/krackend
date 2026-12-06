@@ -1453,6 +1453,21 @@
         showViewAfterReload(view);
     };
 
+    const roadmapPackageIdentity = node => {
+        const kind = nodeKind(node);
+        const id = rawId(nodeId(node), `${kind}-`);
+        const stageId = kind === 'task' ? rawId(value(node, 'ParentNodeId', ''), 'stage-') : '';
+        return { kind, id, stageId };
+    };
+    const copyRoadmapElement = async node => {
+        const { kind, id, stageId } = roadmapPackageIdentity(node);
+        await writeClipboard(await loadRoadmapPackage(kind, id, stageId), kind);
+    };
+    const exportRoadmapElement = async node => {
+        const { kind, id, stageId } = roadmapPackageIdentity(node);
+        exportPackage(await loadRoadmapPackage(kind, id, stageId), kind);
+    };
+
     let contextMenu = null;
     let contextMenuKey = '';
     const closeContextMenu = () => { contextMenu?.remove(); contextMenu = null; contextMenuKey = ''; };
@@ -1465,8 +1480,6 @@
         closeContextMenu();
         const kind = nodeKind(node);
         if (!['trigger', 'stage', 'task'].includes(kind)) return;
-        const id = rawId(nodeId(node), `${kind}-`);
-        const stageId = kind === 'task' ? rawId(value(node, 'ParentNodeId', ''), 'stage-') : '';
         const menu = el('div', 'ko-roadmap-context-menu');
         menu.setAttribute('role', 'menu');
         const item = (icon, text, action, danger = false) => {
@@ -1475,8 +1488,8 @@
             button.addEventListener('click', async () => { closeContextMenu(); await action(); });
             menu.append(button);
         };
-        item('bi-clipboard', `Copy ${kind}`, async () => writeClipboard(await loadRoadmapPackage(kind, id, stageId), kind));
-        item('bi-download', `Export ${kind}`, async () => exportPackage(await loadRoadmapPackage(kind, id, stageId), kind));
+        item('bi-clipboard', `Copy ${kind}`, () => copyRoadmapElement(node));
+        item('bi-download', `Export ${kind}`, () => exportRoadmapElement(node));
         if (canEdit) item('bi-trash3', `Delete ${kind}`, () => deleteRoadmapElement(root, node), true);
         document.body.append(menu);
         const rect = menu.getBoundingClientRect();
@@ -1775,23 +1788,36 @@
         root.addEventListener('click', async event => {
             const insertButton = event.target.closest('[data-roadmap-insert]');
             const groupConditionButton = event.target.closest('[data-roadmap-group-condition]');
-            const groupMenuButton = event.target.closest('[data-roadmap-group-menu]');
+            const copyGroupButton = event.target.closest('[data-roadmap-copy-group]');
+            const exportGroupButton = event.target.closest('[data-roadmap-export-group]');
+            const deleteGroupButton = event.target.closest('[data-roadmap-delete-group]');
             const gateButton = event.target.closest('[data-roadmap-gate-action]');
             const addCompensationButton = event.target.closest('[data-roadmap-add-compensation]');
+            const copyButton = event.target.closest('[data-roadmap-copy-node]');
+            const exportButton = event.target.closest('[data-roadmap-export-node]');
             const deleteButton = event.target.closest('[data-roadmap-delete-node]');
-            const menuButton = event.target.closest('[data-roadmap-context-menu]');
-            if (!insertButton && !groupConditionButton && !groupMenuButton && !gateButton && !addCompensationButton && !deleteButton && !menuButton) return;
+            if (!insertButton && !groupConditionButton && !copyGroupButton && !exportGroupButton && !deleteGroupButton &&
+                !gateButton && !addCompensationButton && !copyButton && !exportButton && !deleteButton) return;
             event.preventDefault();
             event.stopImmediatePropagation();
             if (insertButton) {
                 openInsertMenu(root, insertButton);
                 return;
             }
-            if (groupConditionButton || groupMenuButton) {
-                const group = (groupConditionButton || groupMenuButton).closest('[data-roadmap-parallel-group]');
+            if (groupConditionButton || copyGroupButton || exportGroupButton || deleteGroupButton) {
+                const groupAction = groupConditionButton || copyGroupButton || exportGroupButton || deleteGroupButton;
+                const group = groupAction.closest('[data-roadmap-parallel-group]');
                 try {
                     if (groupConditionButton) openParallelGroupCondition(root, group);
-                    else openParallelGroupMenu(root, group, groupMenuButton.getBoundingClientRect().right + 4, groupMenuButton.getBoundingClientRect().top);
+                    else {
+                        const groupId = group.dataset.roadmapParallelGroup;
+                        const stageId = rawId(group.dataset.roadmapStage, 'stage-');
+                        if (copyGroupButton)
+                            await writeClipboard(await loadRoadmapPackage('parallelGroup', groupId, stageId), 'parallel group');
+                        else if (exportGroupButton)
+                            exportPackage(await loadRoadmapPackage('parallelGroup', groupId, stageId), 'parallel group');
+                        else await deleteParallelGroup(root, group);
+                    }
                 }
                 catch (error) { notify(error.message || 'The parallel group action could not be completed.', 'danger'); }
                 return;
@@ -1801,8 +1827,9 @@
             try {
                 if (gateButton) await openGate(root, node, gateButton.dataset.roadmapGateAction);
                 else if (addCompensationButton) await activateCompensation(root, node);
+                else if (copyButton) await copyRoadmapElement(node);
+                else if (exportButton) await exportRoadmapElement(node);
                 else if (deleteButton) await deleteRoadmapElement(root, node);
-                else openContextMenu(root, node, menuButton.getBoundingClientRect().right + 4, menuButton.getBoundingClientRect().top);
             } catch (error) { notify(error.message || 'The roadmap action could not be completed.', 'danger'); }
         }, true);
         root.addEventListener('contextmenu', event => {
