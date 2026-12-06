@@ -160,10 +160,7 @@
 .ko-roadmap-node-actions button { display: grid; place-items: center; width: 1.52rem; height: 1.52rem; flex: 0 0 1.52rem; border: 0; border-radius: .36rem; padding: 0; color: var(--z-muted, #60716a); background: transparent; cursor: pointer; font-size: .68rem; transition: color .14s, background .14s, transform .14s; }
 .ko-roadmap-node-actions button:hover,.ko-roadmap-node-actions button:focus-visible { color: var(--roadmap-accent); background: color-mix(in srgb, var(--roadmap-accent) 12%, transparent); transform: translateY(-1px); outline: none; }
 .ko-roadmap-node-actions button.is-danger:hover,.ko-roadmap-node-actions button.is-danger:focus-visible { color: #bd2546; background: color-mix(in srgb, #bd2546 12%, transparent); }
-.ko-roadmap.is-overview-scale .ko-roadmap-node-actions,
-.ko-roadmap.is-overview-scale .ko-roadmap-flow-insert,
-.ko-roadmap.is-overview-scale .ko-roadmap-stage-insert,
-.ko-roadmap.is-overview-scale .ko-roadmap-group-add-task { opacity: 0 !important; pointer-events: none !important; }
+.ko-roadmap.is-overview-scale .ko-roadmap-node-actions { opacity: 0 !important; pointer-events: none !important; }
 .ko-roadmap-context-menu { position: fixed; z-index: 1400; display: grid; min-width: 11.5rem; overflow: hidden; border: 1px solid var(--z-border, #cad7d2); border-radius: .65rem; padding: .3rem; background: var(--z-surface, #fff); box-shadow: 0 18px 48px #10251c38; }
 .ko-roadmap-context-menu[hidden] { display: none; }
 .ko-roadmap-context-menu button { display: flex; align-items: center; gap: .55rem; width: 100%; border: 0; border-radius: .42rem; padding: .52rem .65rem; color: var(--z-text, #16211d); background: transparent; font: inherit; font-size: .72rem; text-align: left; cursor: pointer; }

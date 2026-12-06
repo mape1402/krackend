@@ -198,6 +198,133 @@ public sealed class ArtifactRoadmapSetBuilderTests
     }
 
     [Fact]
+    public void ParallelFanOutUsesDedicatedSpacingAndOneTrackPerLane()
+    {
+        var stage = new OrchestrationRoadmapNode(
+            "stage-parallel", OrchestrationRoadmapNodeKind.Stage, "Parallel stage",
+            new OrchestrationRoadmapPoint(0, 0), true, null,
+            new Dictionary<string, string?> { ["Order"] = "1" });
+        var split = new OrchestrationRoadmapNode(
+            "parallel-split-group", OrchestrationRoadmapNodeKind.ParallelSplit, "Fork",
+            new OrchestrationRoadmapPoint(0, 0), true, null,
+            new Dictionary<string, string?> { ["Group"] = "group", ["Tasks"] = "6" },
+            ParentNodeId: stage.Id);
+        var tasks = Enumerable.Range(1, 6).Select(index => new OrchestrationRoadmapNode(
+            $"task-{index}", OrchestrationRoadmapNodeKind.Task, $"Task {index}",
+            new OrchestrationRoadmapPoint(0, 0), true, null,
+            new Dictionary<string, string?> { ["Parallel group"] = "group" },
+            ParentNodeId: stage.Id)).ToArray();
+        var join = new OrchestrationRoadmapNode(
+            "parallel-join-group", OrchestrationRoadmapNodeKind.ParallelJoin, "Join",
+            new OrchestrationRoadmapPoint(0, 0), true, null,
+            new Dictionary<string, string?> { ["Group"] = "group", ["Tasks"] = "6" },
+            ParentNodeId: stage.Id);
+        var edges = new List<OrchestrationRoadmapEdge>
+        {
+            new("stage-split", stage.Id, split.Id)
+        };
+        edges.AddRange(tasks.Select((task, index) =>
+            new OrchestrationRoadmapEdge($"split-{index}", split.Id, task.Id)));
+        edges.AddRange(tasks.Select((task, index) =>
+            new OrchestrationRoadmapEdge($"join-{index}", task.Id, join.Id)));
+        var roadmap = new OrchestrationRoadmap(
+            new OrchestrationRoadmapDocument(1, [stage, split, .. tasks, join], edges,
+                "draft", "Parallel", "Parallel"),
+            0, 1, tasks.Length, 1, 0);
+
+        var result = Assert.IsType<ViewViewComponentResult>(new OrchestrationRoadmapViewComponent().Invoke(
+            new OrchestrationRoadmapOptions
+            {
+                Roadmap = roadmap,
+                Interaction = OrchestrationRoadmapInteraction.Design,
+                CanEdit = true
+            }));
+        var model = Assert.IsType<OrchestrationRoadmapViewModel>(result.ViewData!.Model);
+        var renderedSplit = Assert.Single(model.Nodes, node => node.Node.Id == split.Id);
+        var renderedJoin = Assert.Single(model.Nodes, node => node.Node.Id == join.Id);
+        var renderedTasks = model.Nodes.Where(node => tasks.Any(task => task.Id == node.Node.Id)).ToArray();
+
+        Assert.All(renderedTasks, task =>
+            Assert.True(task.X - (renderedSplit.X + renderedSplit.Width) >= 190m));
+        Assert.All(renderedTasks, task =>
+            Assert.True(renderedJoin.X - (task.X + task.Width) >= 190m));
+        var fanEdges = model.Edges.Where(edge => edge.Edge.FromNodeId == split.Id || edge.Edge.ToNodeId == join.Id)
+            .ToArray();
+        Assert.Equal(12, fanEdges.Length);
+        Assert.All(fanEdges, edge => Assert.Equal(1, edge.Path.Count(character => character == 'C')));
+        Assert.Equal(fanEdges.Length, fanEdges.Select(edge => edge.Path).Distinct().Count());
+        var orderedTasks = renderedTasks.OrderBy(task => task.Y).ToArray();
+        for (var index = 1; index < orderedTasks.Length; index++)
+            Assert.True(orderedTasks[index].Y - (orderedTasks[index - 1].Y + orderedTasks[index - 1].Height) >= 74m);
+        var stageEntrance = Assert.Single(model.Edges, edge => edge.Edge.Id == "stage-split");
+        Assert.Equal(3, stageEntrance.Path.Count(character => character == 'C'));
+        var parallelFrame = Assert.Single(model.ParallelGroups);
+        Assert.True(stageEntrance.LabelY < parallelFrame.Y);
+        var beforeGroup = Assert.Single(model.Insertions, insertion => insertion.BeforeGroupId == "group");
+        Assert.True(beforeGroup.Y + 38m < parallelFrame.Y);
+    }
+
+    [Fact]
+    public void StageEntranceAndFirstInsertionStayClearOfLaterParallelGroup()
+    {
+        var stage = new OrchestrationRoadmapNode(
+            "stage-mixed", OrchestrationRoadmapNodeKind.Stage, "Mixed stage",
+            new OrchestrationRoadmapPoint(0, 0), true, null,
+            new Dictionary<string, string?> { ["Order"] = "1" });
+        var leading = new OrchestrationRoadmapNode(
+            "task-leading", OrchestrationRoadmapNodeKind.Task, "Leading task",
+            new OrchestrationRoadmapPoint(0, 0), true, null,
+            new Dictionary<string, string?>(), ParentNodeId: stage.Id);
+        var split = new OrchestrationRoadmapNode(
+            "parallel-split-later", OrchestrationRoadmapNodeKind.ParallelSplit, "Fork",
+            new OrchestrationRoadmapPoint(0, 0), true, null,
+            new Dictionary<string, string?> { ["Group"] = "later", ["Tasks"] = "6" },
+            ParentNodeId: stage.Id);
+        var lanes = Enumerable.Range(1, 6).Select(index => new OrchestrationRoadmapNode(
+            $"lane-{index}", OrchestrationRoadmapNodeKind.Task, $"Lane {index}",
+            new OrchestrationRoadmapPoint(0, 0), true, null,
+            new Dictionary<string, string?> { ["Parallel group"] = "later" },
+            ParentNodeId: stage.Id)).ToArray();
+        var join = new OrchestrationRoadmapNode(
+            "parallel-join-later", OrchestrationRoadmapNodeKind.ParallelJoin, "Join",
+            new OrchestrationRoadmapPoint(0, 0), true, null,
+            new Dictionary<string, string?> { ["Group"] = "later", ["Tasks"] = "6" },
+            ParentNodeId: stage.Id);
+        var edges = new List<OrchestrationRoadmapEdge>
+        {
+            new("stage-leading", stage.Id, leading.Id),
+            new("leading-split", leading.Id, split.Id)
+        };
+        edges.AddRange(lanes.Select((lane, index) =>
+            new OrchestrationRoadmapEdge($"later-split-{index}", split.Id, lane.Id)));
+        edges.AddRange(lanes.Select((lane, index) =>
+            new OrchestrationRoadmapEdge($"later-join-{index}", lane.Id, join.Id)));
+        var roadmap = new OrchestrationRoadmap(
+            new OrchestrationRoadmapDocument(1, [stage, leading, split, .. lanes, join], edges,
+                "draft", "Mixed", "Mixed"),
+            0, 1, lanes.Length + 1, 1, 0);
+
+        var result = Assert.IsType<ViewViewComponentResult>(new OrchestrationRoadmapViewComponent().Invoke(
+            new OrchestrationRoadmapOptions
+            {
+                Roadmap = roadmap,
+                Interaction = OrchestrationRoadmapInteraction.Design,
+                CanEdit = true
+            }));
+        var model = Assert.IsType<OrchestrationRoadmapViewModel>(result.ViewData!.Model);
+        var parallelFrame = Assert.Single(model.ParallelGroups);
+        var leadingRender = Assert.Single(model.Nodes, node => node.Node.Id == leading.Id);
+        var entrance = Assert.Single(model.Edges, edge => edge.Edge.Id == "stage-leading");
+        var firstInsertion = Assert.Single(model.Insertions, insertion =>
+            insertion.BeforeNodeId == leading.Id && insertion.AfterNodeId is null);
+
+        Assert.Equal(3, entrance.Path.Count(character => character == 'C'));
+        Assert.True(entrance.LabelY < parallelFrame.Y);
+        Assert.True(firstInsertion.Y + 38m < parallelFrame.Y);
+        Assert.True(firstInsertion.X > leadingRender.X + leadingRender.Width);
+    }
+
+    [Fact]
     public void ProjectedCompensationBackboneIsInverseAndOverlaysOnlyExplicitConfiguration()
     {
         var trigger = new TriggerBindingArtifact(
