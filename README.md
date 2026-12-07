@@ -12,6 +12,16 @@ Modular backend building blocks for .NET services and orchestration runtimes.
 
 Krackend runtime libraries, hosts, and samples target .NET 10. Applications consuming these packages require .NET 10 or later. The Roslyn analyzer retains its compatible `netstandard2.0` target.
 
+## Version 6.6 highlights
+
+`v6.6.0` introduces explicit compensation roadmaps as a first-class orchestration model. Forward stages, tasks, triggers, and parallel groups can be linked to reverse-ordered compensation elements, while compensation-only work can be inserted before, between, or after the forward backbone. The Runtime persists and resumes the resulting compensation plan independently of the legacy per-task compensation path.
+
+The Control Plane now uses the shared `Krackend.Sagas.Orchestrations.WebUI.Roadmaps` package for visual authoring, reviews, and artifact previews. The editor provides forward and compensation views, contextual insertion, drag-and-drop ordering, undo/redo, parallel-group gates, element drawers, and ButterMorph-backed schema, transformation, and validation editing. Runtime artifact details use the same roadmap representation and expose transport-neutral ingress inventory. Messaging tasks also accept an optional provider-specific routing scope for a subscription, exchange, namespace, or equivalent boundary.
+
+Runtime health is served from bounded background snapshots and durable projections rather than the orchestration hot path. The dashboard summarizes throughput, resources, ingress and replica capacity, service continuity, and grouped warning/error incidents. Hosts may select Redis or the new CrowCast adapter for replica coordination; neither provider is required by Runtime core.
+
+Control Plane EF hosts must generate migrations for the explicit compensation graph and parallel-group fields. Runtime EF hosts must generate migrations for compensation-plan execution and the health, incident, and replica-resource projections. Existing artifacts without explicit compensation remain compatible, but deploy artifacts containing the new compensation plan only after upgrading Runtime nodes to 6.6. See the [v6.6.0 upgrade notes](CHANGELOG.md#v660---2026-12-06) and [Runtime functional health](docs/runtime-health-dashboard.md).
+
 ## Version 6.5 highlights
 
 `v6.5.2` packages the portable SQL Server performance model in `Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.SqlServer`. Runtime and design-time hosts opt in with `UseKrackendSqlServerRuntime()`, after which host-owned EF migrations generate the hot-path indexes, covering columns, row compression, fill factors, and distributed clustered storage required by the provider. The running application never creates or alters database structures.
@@ -115,7 +125,7 @@ dotnet add package Krackend.Sagas.Orchestrations.Runtime.Api
 
 Runtime hosts include a cached functional-health collector and Zoorce dashboard for pipeline progress, durable backlogs, recovery, completion SLA, resources, and optional replica membership. Redis and CrowCast are mutually exclusive host-selected replica providers. See [Runtime functional health](docs/runtime-health-dashboard.md).
 
-Saga orchestration client and schema packages:
+Saga orchestration client, schema, and shared Web UI packages:
 
 ```bash
 dotnet add package Krackend.Sagas.Orchestrations.Client
@@ -124,6 +134,7 @@ dotnet add package Krackend.Sagas.Orchestrations.Client.Spider
 dotnet add package Krackend.Sagas.Orchestrations.SchemaRegistry.Abstractions
 dotnet add package Krackend.Sagas.Orchestrations.SchemaRegistry.KnOwl
 dotnet add package Krackend.Sagas.Orchestrations.WebUI.Shell
+dotnet add package Krackend.Sagas.Orchestrations.WebUI.Roadmaps
 ```
 
 Authentication integration package:
@@ -246,7 +257,7 @@ Krackend Sagas Orchestrations is split into composable libraries so the runtime,
 - The Spider client extension supports inline and deferred consumer execution. `EmitEvent` publishes new orchestration trigger events, while `UseOrchestration` keeps the service connected to an existing saga backchannel. Both can be composed in the same pipeline, allowing a consumer to emit one or more events and still report success or failure to the orchestration that invoked it. For deferred SquirrelBox consumers, orchestration metadata is restored from the inbox entry so success and failure callbacks still reach the runtime backchannel without wrapping or mutating the business payload.
 - Failed client operations publish an `OrchestrationExecutionResultMetadata` record. By default it includes the normalized error code, message, CLR exception type, and complete `Exception.ToString()` diagnostic (including inner exceptions and stack trace). The runtime persists that diagnostic only on the matching task attempt and exposes it in the saga attempt detail with a copy action. Set `IncludeExceptionDetails = false` to redact all exception information, or set `IncludeExceptionStackTrace = false` to retain the message and type without the complete diagnostic. Treat complete diagnostics as sensitive operational data: secure the transport and runtime diagnostics access accordingly.
 - `Krackend.Sagas.Orchestrations.SchemaRegistry*` keeps schema resolution provider-neutral, with KnOwl Control Plane available as the plug-in adapter for deployed ButterMorph contracts.
-- `Krackend.Sagas.Orchestrations.WebUI.Shell`, `ControlPlane.WebUI`, and `Runtime.WebUI` provide Razor UI modules for host applications.
+- `Krackend.Sagas.Orchestrations.WebUI.Roadmaps` provides the shared forward/compensation roadmap used by Control Plane and Runtime; `WebUI.Shell`, `ControlPlane.WebUI`, and `Runtime.WebUI` provide the surrounding Razor UI modules for host applications.
 - `Krackend.Sagas.Orchestrations.ControlPlane.Api` and `Runtime.Api` expose optional REST endpoints over the same application/runtime services used by the WebUI modules.
 - `Krackend.Sagas.Orchestrations.WolfAuth` adds optional WebUI authentication gates over host-owned WolfAuth/ASP.NET Core authentication. Krackend no longer ships its own subject, role, permission, or security storage packages.
 - Control Plane and runtime ButterMorph integration is aligned with ButterMorph `2.1.5` for schema design, mapping, execution-condition authoring, runtime transforms, and runtime validations.

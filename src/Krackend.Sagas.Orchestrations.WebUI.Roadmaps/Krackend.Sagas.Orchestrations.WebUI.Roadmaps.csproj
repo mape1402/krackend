@@ -5,7 +5,7 @@
     <AddRazorSupportForMvc>true</AddRazorSupportForMvc>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
     <PackageId>Krackend.Sagas.Orchestrations.WebUI.Roadmaps</PackageId>
-    <Description>Shared read-only orchestration roadmap components for Krackend runtime and control-plane Web UIs.</Description>
+    <Description>Shared orchestration roadmap visualization and authoring components for Krackend runtime and control-plane Web UIs.</Description>
     <PackageTags>krackend;sagas;orchestrations;webui;roadmap</PackageTags>
     <NoWarn>$(NoWarn);CS1573;CS1574;CS1587;CS1591;NU5104</NoWarn>
   </PropertyGroup>

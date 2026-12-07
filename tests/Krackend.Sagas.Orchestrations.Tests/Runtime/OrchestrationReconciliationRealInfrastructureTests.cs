@@ -279,8 +279,12 @@ public sealed class OrchestrationReconciliationRealInfrastructureTests(RuntimeRe
         var queue = await channel.QueueDeclarePassiveAsync(topic);
         Assert.Equal(0u, queue.ConsumerCount);
         Assert.Equal(1u, queue.MessageCount);
-        var transitions = await runtime.QueryAsync(db => db.ExecutionTransitions.AsNoTracking()
-            .Where(x => x.TaskExecutionId == task.Id && x.TransitionType == "TaskTimedOut").ToArrayAsync());
-        Assert.Single(transitions);
+        var transitions = await PollingAssert.EventuallyAsync(
+            () => runtime.QueryAsync(db => db.ExecutionTransitions.AsNoTracking()
+                .Where(x => x.OrchestrationInstanceId == task.OrchestrationInstanceId).ToArrayAsync()),
+            items => items.Count(x => x.TaskExecutionId == task.Id && x.TransitionType == "TaskTimedOut") == 1,
+            "The repaired timeout must project exactly one TaskTimedOut transition.",
+            TimeSpan.FromSeconds(10));
+        Assert.Single(transitions, x => x.TaskExecutionId == task.Id && x.TransitionType == "TaskTimedOut");
     }
 }
