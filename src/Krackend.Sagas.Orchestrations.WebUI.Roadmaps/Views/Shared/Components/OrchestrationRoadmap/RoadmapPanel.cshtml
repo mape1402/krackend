@@ -136,8 +136,10 @@
                         <section class="ko-roadmap-parallel-group" style="@parallelStyle" data-roadmap-parallel-group="@parallel.Id" data-roadmap-stage="@parallel.StageNodeId" tabindex="0" aria-label="Parallel group @parallel.Name">
                             <header data-roadmap-parallel-handle>
                                 <span><i class="bi bi-grip-vertical" aria-hidden="true"></i><strong>@parallel.Name</strong><small>@parallel.TaskCount @(parallel.TaskCount == 1 ? "task" : "tasks")</small></span>
-                                @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && !isBackboneParallel)
-                                {
+                            </header>
+                            @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && !isBackboneParallel)
+                            {
+                                <div class="ko-roadmap-node-actions ko-roadmap-parallel-actions" data-roadmap-node-actions aria-label="Actions for parallel group @parallel.Name">
                                     <button type="button" data-roadmap-group-condition aria-label="Add or edit group condition" title="Group execution condition"><i class="bi bi-signpost-split" aria-hidden="true"></i></button>
                                     @if (!isCompensationView)
                                     {
@@ -145,10 +147,7 @@
                                         <button type="button" data-roadmap-export-group aria-label="Export parallel group" title="Export parallel group"><i class="bi bi-download" aria-hidden="true"></i></button>
                                     }
                                     <button type="button" class="is-danger" data-roadmap-delete-group aria-label="Delete parallel group" title="Delete parallel group"><i class="bi bi-trash3" aria-hidden="true"></i></button>
-                                }
-                            </header>
-                            @if (options.Interaction == OrchestrationRoadmapInteraction.Design && options.CanEdit && !isBackboneParallel)
-                            {
+                                </div>
                                 <button type="button" class="ko-roadmap-group-add-task" data-roadmap-insert data-roadmap-scope="parallel-group" data-roadmap-stage="@parallel.StageNodeId" data-roadmap-group="@parallel.Id"><i class="bi bi-check2-square" aria-hidden="true"></i><span>Add task</span></button>
                             }
                         </section>

@@ -74,12 +74,11 @@ test('dial paste targets the correct editable section', async () => {
     assert.equal(readOnly.requests.length, 0);
 });
 
-test('roadmap editor exposes its integrated import menu and task view keeps its paste action', () => {
+test('roadmap editor omits the global import button and keeps task paste actions', () => {
     const pages = path.resolve(__dirname, '../../../../src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/Areas/OrchestratorDesign/Pages');
     const designer = fs.readFileSync(path.resolve(__dirname, '../../../../src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/wwwroot/js/orchestration-designer.js'), 'utf8');
     const tasks = fs.readFileSync(path.join(pages, 'OrchestrationStages/Details.cshtml'), 'utf8');
-    assert.match(designer, /Paste trigger[\s\S]*Import trigger[\s\S]*Paste stage[\s\S]*Import stage/);
-    assert.match(designer, /Import or paste roadmap element/);
+    assert.doesNotMatch(designer, /Import or paste roadmap element/);
     assert.match(tasks, /ZoorceSpeedDial[\s\S]*Value = "paste-task"/);
 });
 
@@ -88,6 +87,8 @@ test('roadmap designer uses one contextual insertion control and complete group 
         '../../../../src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/wwwroot/js/orchestration-designer.js'), 'utf8');
     const panel = fs.readFileSync(path.resolve(__dirname,
         '../../../../src/Krackend.Sagas.Orchestrations.WebUI.Roadmaps/Views/Shared/Components/OrchestrationRoadmap/RoadmapPanel.cshtml'), 'utf8');
+    const roadmapCss = fs.readFileSync(path.resolve(__dirname,
+        '../../../../src/Krackend.Sagas.Orchestrations.WebUI.Roadmaps/wwwroot/css/orchestration-roadmap.css'), 'utf8');
 
     assert.match(panel, /data-roadmap-insert data-roadmap-scope="triggers"/);
     assert.match(panel, /data-roadmap-insert data-roadmap-scope="stages"/);
@@ -95,7 +96,9 @@ test('roadmap designer uses one contextual insertion control and complete group 
     assert.match(panel, /data-roadmap-insert data-roadmap-scope="parallel-group"/);
     assert.match(panel, /data-roadmap-before-stage/);
     assert.match(panel, /data-roadmap-group-condition/);
+    assert.match(panel, /data-roadmap-parallel-handle[\s\S]*<\/header>[\s\S]*ko-roadmap-node-actions ko-roadmap-parallel-actions/);
     assert.doesNotMatch(panel, /data-roadmap-add-task|data-roadmap-add-stage|data-roadmap-add-trigger/);
+    assert.doesNotMatch(roadmapCss, /\.ko-roadmap-parallel-group:hover\s*\{[^}]*z-index/);
 
     assert.match(designer, /Duplicate previous[\s\S]*Paste[\s\S]*Import/);
     assert.match(designer, /Copy parallel group[\s\S]*Export parallel group[\s\S]*Delete parallel group/);

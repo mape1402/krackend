@@ -63,9 +63,6 @@
 .ko-roadmap-parallel-group > header > span { display: flex; min-width: 0; align-items: center; gap: .3rem; }
 .ko-roadmap-parallel-group > header strong { overflow: hidden; max-width: 10rem; font-size: .58rem; text-overflow: ellipsis; white-space: nowrap; }
 .ko-roadmap-parallel-group > header small { color: var(--z-muted, #60716a); font-size: .5rem; white-space: nowrap; }
-.ko-roadmap-parallel-group > header button { display: grid; place-items: center; width: 1.32rem; height: 1.32rem; border: 0; border-radius: 50%; padding: 0; color: #9b5a00; background: color-mix(in srgb, #d98a14 12%, transparent); cursor: pointer; font-size: .58rem; transition: background .14s, transform .14s; }
-.ko-roadmap-parallel-group > header button:hover,.ko-roadmap-parallel-group > header button:focus-visible { background: color-mix(in srgb, #d98a14 24%, transparent); outline: none; transform: scale(1.06); }
-.ko-roadmap-parallel-group > header button.is-danger:hover,.ko-roadmap-parallel-group > header button.is-danger:focus-visible { color: #bd2546; background: color-mix(in srgb, #bd2546 12%, transparent); }
 .ko-roadmap-parallel-group:hover,.ko-roadmap-parallel-group:focus-within { border-style: solid; border-color: #d98a14; background: color-mix(in srgb, var(--z-surface, #fff) 87%, #d98a14 13%); }
 .ko-roadmap-parallel-group.is-dragging-node { opacity: .55; transform: scale(.985); }
 .ko-roadmap-parallel-group.is-drop-target { border-style: solid; border-color: var(--roadmap-accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--roadmap-accent) 18%, transparent); }
@@ -154,9 +151,12 @@
 .ko-roadmap-node.is-parallel-split .ko-roadmap-node-copy, .ko-roadmap-node.is-parallel-join .ko-roadmap-node-copy { flex: 0 1 auto; }
 .ko-roadmap-node.is-parallel-split strong, .ko-roadmap-node.is-parallel-join strong, .ko-roadmap-node.is-parallel-split .ko-roadmap-node-open, .ko-roadmap-node.is-parallel-join .ko-roadmap-node-open { display: none; }
 .ko-roadmap-node.is-parallel-split .ko-roadmap-node-eyebrow, .ko-roadmap-node.is-parallel-join .ko-roadmap-node-eyebrow { font-size: .5rem; }
-.ko-roadmap-node-actions { position: absolute; z-index: 20; right: .26rem; bottom: .24rem; display: flex; width: max-content; max-width: calc(100% - .52rem); align-items: center; justify-content: flex-end; gap: .12rem; padding: .16rem; border: 1px solid color-mix(in srgb, var(--z-border, #cad7d2) 86%, transparent); border-radius: .48rem; background: color-mix(in srgb, var(--z-surface, #fff) 96%, transparent); box-shadow: 0 6px 18px #132a2129; opacity: 0; pointer-events: auto; transform: translateY(.16rem); transition: opacity .14s, transform .14s; }
+.ko-roadmap-node-actions { position: absolute; z-index: 20; right: .26rem; bottom: .24rem; display: flex; width: max-content; max-width: calc(100% - .52rem); align-items: center; justify-content: flex-end; gap: .12rem; padding: .16rem; border: 1px solid color-mix(in srgb, var(--z-border, #cad7d2) 86%, transparent); border-radius: .48rem; background: color-mix(in srgb, var(--z-surface, #fff) 96%, transparent); box-shadow: 0 6px 18px #132a2129; opacity: 0; pointer-events: none; transform: translateY(.16rem); transition: opacity .14s, transform .14s; }
 .ko-roadmap-node-wrap:hover { z-index: 30; }
 .ko-roadmap-node-wrap:hover .ko-roadmap-node-actions,.ko-roadmap-node-wrap:focus-within .ko-roadmap-node-actions { opacity: 1; pointer-events: auto; transform: translateY(0); }
+.ko-roadmap-parallel-actions { --roadmap-accent: #d98a14; top: -.78rem; right: .7rem; bottom: auto; }
+.ko-roadmap-parallel-group:hover > header,.ko-roadmap-parallel-group:focus-within > header { max-width: calc(100% - 8.6rem); }
+.ko-roadmap-parallel-group:hover .ko-roadmap-parallel-actions,.ko-roadmap-parallel-group:focus-within .ko-roadmap-parallel-actions { opacity: 1; pointer-events: auto; transform: translateY(0); }
 .ko-roadmap-node-actions button { display: grid; place-items: center; width: 1.52rem; height: 1.52rem; flex: 0 0 1.52rem; border: 0; border-radius: .36rem; padding: 0; color: var(--z-muted, #60716a); background: transparent; cursor: pointer; font-size: .68rem; transition: color .14s, background .14s, transform .14s; }
 .ko-roadmap-node-actions button:hover,.ko-roadmap-node-actions button:focus-visible { color: var(--roadmap-accent); background: color-mix(in srgb, var(--roadmap-accent) 12%, transparent); transform: translateY(-1px); outline: none; }
 .ko-roadmap-node-actions button.is-danger:hover,.ko-roadmap-node-actions button.is-danger:focus-visible { color: #bd2546; background: color-mix(in srgb, #bd2546 12%, transparent); }
