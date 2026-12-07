@@ -122,7 +122,9 @@ public sealed record OrchestrationRoadmapRenderEdge(
     string Path,
     string ArrowPath,
     decimal LabelX,
-    decimal LabelY);
+    decimal LabelY,
+    decimal InsertionX,
+    decimal InsertionY);
 
 /// <summary>A stage boundary normalized for the custom renderer.</summary>
 public sealed record OrchestrationRoadmapRenderGroup(
