@@ -138,6 +138,16 @@ public sealed class ControlPlaneReviewRoadmapBuilderTests
         var chargeNode = Assert.Single(view.Nodes, node => node.Node.Id == "task-task-3");
         Assert.Equal(reserveNode.X, chargeNode.X);
         Assert.NotEqual(reserveNode.Y, chargeNode.Y);
+        var joinNode = Assert.Single(view.Nodes, node => node.Node.Id == "parallel-join-group-1");
+        var parallelGroup = Assert.Single(view.ParallelGroups, group => group.Id == "group-1");
+        var stageExit = Assert.Single(view.Edges, edge =>
+            edge.Edge.FromNodeId == "parallel-join-group-1" &&
+            edge.Edge.ToNodeId == "stage-stage-2");
+        var expectedLateralStart = FormattableString.Invariant(
+            $"M {joinNode.X + joinNode.Width:0.###} {joinNode.Y + (joinNode.Height / 2m):0.###} ");
+        Assert.StartsWith(expectedLateralStart, stageExit.Path, StringComparison.Ordinal);
+        Assert.True(stageExit.LabelY > parallelGroup.Y + parallelGroup.Height,
+            "The inter-stage rail must turn only after it has cleared the parallel group.");
     }
 
     [Fact]

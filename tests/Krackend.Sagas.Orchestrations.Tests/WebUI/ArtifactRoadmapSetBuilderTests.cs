@@ -189,8 +189,13 @@ public sealed class ArtifactRoadmapSetBuilderTests
         var firstRender = Assert.Single(model.Nodes, node => node.Node.Id == first.Id);
         var secondRender = Assert.Single(model.Nodes, node => node.Node.Id == second.Id);
         var stageFrame = Assert.Single(model.Groups);
+        var firstInsertion = model.Insertions[0];
         var between = model.Insertions[1];
         var terminal = model.Insertions[2];
+        var firstEdge = Assert.Single(model.Edges, edge => edge.Edge.Id == "stage-first");
+        Assert.Equal(firstEdge.InsertionX, firstInsertion.X + 19m);
+        Assert.Equal(firstEdge.InsertionY, firstInsertion.Y + 19m);
+        Assert.NotEqual(firstRender.X + (firstRender.Width / 2m), firstInsertion.X + 19m);
         Assert.True(between.X > firstRender.X + firstRender.Width);
         Assert.True(between.X + 38m < secondRender.X);
         Assert.True(terminal.X + 38m < stageFrame.X + stageFrame.Width);
@@ -261,7 +266,9 @@ public sealed class ArtifactRoadmapSetBuilderTests
         var parallelFrame = Assert.Single(model.ParallelGroups);
         Assert.True(stageEntrance.LabelY < parallelFrame.Y);
         var beforeGroup = Assert.Single(model.Insertions, insertion => insertion.BeforeGroupId == "group");
-        Assert.True(beforeGroup.Y + 38m < parallelFrame.Y);
+        Assert.Equal(stageEntrance.InsertionX, beforeGroup.X + 19m);
+        Assert.Equal(stageEntrance.InsertionY, beforeGroup.Y + 19m);
+        Assert.True(beforeGroup.X + 38m < parallelFrame.X);
     }
 
     [Fact]
@@ -320,8 +327,10 @@ public sealed class ArtifactRoadmapSetBuilderTests
 
         Assert.Equal(3, entrance.Path.Count(character => character == 'C'));
         Assert.True(entrance.LabelY < parallelFrame.Y);
-        Assert.True(firstInsertion.Y + 38m < parallelFrame.Y);
-        Assert.True(firstInsertion.X > leadingRender.X + leadingRender.Width);
+        Assert.Equal(entrance.InsertionX, firstInsertion.X + 19m);
+        Assert.Equal(entrance.InsertionY, firstInsertion.Y + 19m);
+        Assert.NotEqual(leadingRender.X + (leadingRender.Width / 2m), firstInsertion.X + 19m);
+        Assert.True(firstInsertion.X + 38m < parallelFrame.X);
     }
 
     [Fact]

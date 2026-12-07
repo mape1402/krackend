@@ -26,6 +26,7 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
     private const decimal StageFlowGap = 98m;
     private const decimal EntryTop = 76m;
     private const decimal InsertionSize = 38m;
+    private const decimal InsertionPathOffset = 40m;
     private const decimal TerminalInsertionReserve = (FlowGap / 2m) + (InsertionSize / 2m) + StagePadding;
 
     public IViewComponentResult Invoke(OrchestrationRoadmapOptions options)
@@ -227,19 +228,16 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
             }
 
             if (blocks.Count == 0) continue;
-            var allMembers = blocks.SelectMany(block => block.MemberIds)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var first = blocks[0];
             var firstEdge = renderedEdges.FirstOrDefault(edge =>
-                !edge.Edge.IsBranch &&
-                first.MemberIds.Contains(edge.Edge.ToNodeId) &&
-                !allMembers.Contains(edge.Edge.FromNodeId));
-            // The entrance renderer publishes a safe label point on its clear routing
-            // rail. Keep the first add control on that connector instead of detaching it
-            // from the flow or allowing it to overlap a later parallel container.
+                string.Equals(edge.Edge.FromNodeId, stage.Id, StringComparison.OrdinalIgnoreCase) &&
+                first.MemberIds.Contains(edge.Edge.ToNodeId));
+            // Anchor the first insertion to the rendered connector itself. Deriving it
+            // from the target card with a fixed X/Y offset leaves the control floating
+            // whenever the stage entrance approaches the first item on a diagonal.
             var firstCenter = firstEdge is null
                 ? new OrchestrationRoadmapPoint(first.Left - (FlowGap / 2m), first.CenterY)
-                : new OrchestrationRoadmapPoint(firstEdge.LabelX, firstEdge.LabelY + 10m);
+                : new OrchestrationRoadmapPoint(firstEdge.InsertionX, firstEdge.InsertionY);
             result.Add(CreateInsertion(stage.Id, null, first, firstCenter,
                 $"Insert before {first.Label}", true, false));
 
@@ -676,14 +674,27 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
             var endY = targetCenterY + targetOffset;
             var curveEndX = endX - 14m;
             var handle = Math.Clamp((curveEndX - startX) * .42m, 24m, 132m);
+            var insertion = PointBeforeCubicEnd(
+                new OrchestrationRoadmapPoint(startX, startY),
+                new OrchestrationRoadmapPoint(startX + handle, startY),
+                new OrchestrationRoadmapPoint(curveEndX - handle, endY),
+                new OrchestrationRoadmapPoint(curveEndX, endY),
+                InsertionPathOffset);
             return new OrchestrationRoadmapRenderEdge(edge,
                 $"M {N(startX)} {N(startY)} C {N(startX + handle)} {N(startY)} {N(curveEndX - handle)} {N(endY)} {N(curveEndX)} {N(endY)} L {N(endX)} {N(endY)}",
                 ArrowRight(endX, endY),
-                (startX + endX) / 2m, ((startY + endY) / 2m) - 10m);
+                (startX + endX) / 2m, ((startY + endY) / 2m) - 10m,
+                insertion.X, insertion.Y);
         }
 
         if (orientation == EdgeOrientation.Downstream)
         {
+            if (source.Node.Kind == OrchestrationRoadmapNodeKind.ParallelJoin &&
+                !string.Equals(source.Node.ParentNodeId, target.Node.ParentNodeId,
+                    StringComparison.OrdinalIgnoreCase))
+                return RenderParallelStageExit(edge, source, target, sourceOffset, targetOffset,
+                    parallelGroups);
+
             var startY = source.Y + source.Height;
             var endY = target.Y;
             var startX = sourceCenterX + sourceOffset;
@@ -717,17 +728,31 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
                                    $"C {N(firstRailX + (direction * middle))} {N(entranceRouteY)} {N(lastRailX - (direction * middle))} {N(entranceRouteY)} {N(lastRailX)} {N(entranceRouteY)} " +
                                    $"C {N(endX)} {N(entranceRouteY)} {N(endX)} {N(curveEndY - 20m)} {N(endX)} {N(curveEndY)} " +
                                    $"L {N(endX)} {N(endY)}";
+                    var insertion = PointBeforeCubicEnd(
+                        new OrchestrationRoadmapPoint(lastRailX, entranceRouteY),
+                        new OrchestrationRoadmapPoint(endX, entranceRouteY),
+                        new OrchestrationRoadmapPoint(endX, curveEndY - 20m),
+                        new OrchestrationRoadmapPoint(endX, curveEndY),
+                        InsertionPathOffset);
                     return new OrchestrationRoadmapRenderEdge(edge, entrance,
                         ArrowDown(endX, endY),
-                        (firstRailX + lastRailX) / 2m, entranceRouteY - 10m);
+                        (firstRailX + lastRailX) / 2m, entranceRouteY - 10m,
+                        insertion.X, insertion.Y);
                 }
             }
 
             var handle = Math.Clamp((curveEndY - startY) * .42m, 28m, 150m);
             var downstream = $"M {N(startX)} {N(startY)} C {N(startX)} {N(startY + handle)} {N(endX)} {N(curveEndY - handle)} {N(endX)} {N(curveEndY)} L {N(endX)} {N(endY)}";
+            var downstreamInsertion = PointBeforeCubicEnd(
+                new OrchestrationRoadmapPoint(startX, startY),
+                new OrchestrationRoadmapPoint(startX, startY + handle),
+                new OrchestrationRoadmapPoint(endX, curveEndY - handle),
+                new OrchestrationRoadmapPoint(endX, curveEndY),
+                InsertionPathOffset);
             return new OrchestrationRoadmapRenderEdge(edge, downstream,
                 ArrowDown(endX, endY),
-                (startX + endX) / 2m, ((startY + endY) / 2m) - 10m);
+                (startX + endX) / 2m, ((startY + endY) / 2m) - 10m,
+                downstreamInsertion.X, downstreamInsertion.Y);
         }
 
         var returnStartX = sourceCenterX + sourceOffset;
@@ -737,9 +762,120 @@ public sealed class OrchestrationRoadmapViewComponent : ViewComponent
         var returnCurveEndY = targetTopY - 14m;
         var routeY = Math.Max(18m, Math.Min(startTopY, targetTopY) - 64m);
         var reverse = $"M {N(returnStartX)} {N(startTopY)} C {N(returnStartX)} {N(routeY)} {N(returnEndX)} {N(routeY)} {N(returnEndX)} {N(returnCurveEndY)} L {N(returnEndX)} {N(targetTopY)}";
+        var reverseInsertion = PointBeforeCubicEnd(
+            new OrchestrationRoadmapPoint(returnStartX, startTopY),
+            new OrchestrationRoadmapPoint(returnStartX, routeY),
+            new OrchestrationRoadmapPoint(returnEndX, routeY),
+            new OrchestrationRoadmapPoint(returnEndX, returnCurveEndY),
+            InsertionPathOffset);
         return new OrchestrationRoadmapRenderEdge(edge, reverse,
             ArrowDown(returnEndX, targetTopY),
-            (returnStartX + returnEndX) / 2m, routeY - 10m);
+            (returnStartX + returnEndX) / 2m, routeY - 10m,
+            reverseInsertion.X, reverseInsertion.Y);
+    }
+
+    private static OrchestrationRoadmapRenderEdge RenderParallelStageExit(
+        OrchestrationRoadmapEdge edge,
+        OrchestrationRoadmapRenderNode source,
+        OrchestrationRoadmapRenderNode target,
+        decimal sourceOffset,
+        decimal targetOffset,
+        IReadOnlyList<OrchestrationRoadmapRenderParallelGroup> parallelGroups)
+    {
+        // A join is the right-hand exit of its parallel block. Leaving from its bottom
+        // makes the generic downstream curve bend back underneath the lanes before it
+        // reaches the following stage. Exit laterally first, descend on a clear rail to
+        // the right of the group, and only turn toward the next stage in the inter-stage
+        // gap. This keeps both the connector and its insertion controls unobstructed.
+        var startX = source.X + source.Width;
+        var startY = source.Y + (source.Height / 2m) + sourceOffset;
+        var endX = target.X + (target.Width / 2m) + targetOffset;
+        var endY = target.Y;
+        var curveEndY = endY - 14m;
+        var groupId = source.Node.Data.GetValueOrDefault("Group") ??
+            source.Node.Id.Replace("parallel-join-", string.Empty, StringComparison.OrdinalIgnoreCase);
+        var group = parallelGroups.FirstOrDefault(candidate =>
+            string.Equals(candidate.Id, groupId, StringComparison.OrdinalIgnoreCase));
+        var corridorX = Math.Max(startX + 48m,
+            group is null ? startX + 48m : group.X + group.Width + 48m);
+        var railY = Math.Max(startY + 72m, endY - 54m);
+        railY = Math.Min(railY, curveEndY - 26m);
+        var exitCorner = 24m;
+        var approachCorner = 22m;
+        var path = $"M {N(startX)} {N(startY)} " +
+                   $"C {N(startX + exitCorner)} {N(startY)} {N(corridorX)} {N(startY)} {N(corridorX)} {N(startY + exitCorner)} " +
+                   $"L {N(corridorX)} {N(railY - exitCorner)} " +
+                   $"C {N(corridorX)} {N(railY - 10m)} {N(corridorX - 10m)} {N(railY)} {N(corridorX - exitCorner)} {N(railY)} " +
+                   $"L {N(endX + approachCorner)} {N(railY)} " +
+                   $"C {N(endX + 10m)} {N(railY)} {N(endX)} {N(curveEndY - 10m)} {N(endX)} {N(curveEndY)} " +
+                   $"L {N(endX)} {N(endY)}";
+        var insertion = PointBeforeCubicEnd(
+            new OrchestrationRoadmapPoint(endX + approachCorner, railY),
+            new OrchestrationRoadmapPoint(endX + 10m, railY),
+            new OrchestrationRoadmapPoint(endX, curveEndY - 10m),
+            new OrchestrationRoadmapPoint(endX, curveEndY),
+            InsertionPathOffset);
+
+        return new OrchestrationRoadmapRenderEdge(edge, path,
+            ArrowDown(endX, endY),
+            (corridorX + endX) / 2m, railY - 10m,
+            insertion.X, insertion.Y);
+    }
+
+    private static OrchestrationRoadmapPoint PointBeforeCubicEnd(
+        OrchestrationRoadmapPoint start,
+        OrchestrationRoadmapPoint control1,
+        OrchestrationRoadmapPoint control2,
+        OrchestrationRoadmapPoint end,
+        decimal distance)
+    {
+        const int samples = 64;
+        var previous = end;
+        var covered = 0m;
+        for (var index = 1; index <= samples; index++)
+        {
+            var t = 1m - (index / (decimal)samples);
+            var current = CubicPoint(start, control1, control2, end, t);
+            var segment = Distance(previous, current);
+            if (covered + segment >= distance && segment > 0m)
+            {
+                var ratio = (distance - covered) / segment;
+                return new OrchestrationRoadmapPoint(
+                    previous.X + ((current.X - previous.X) * ratio),
+                    previous.Y + ((current.Y - previous.Y) * ratio));
+            }
+
+            covered += segment;
+            previous = current;
+        }
+
+        return start;
+    }
+
+    private static OrchestrationRoadmapPoint CubicPoint(
+        OrchestrationRoadmapPoint start,
+        OrchestrationRoadmapPoint control1,
+        OrchestrationRoadmapPoint control2,
+        OrchestrationRoadmapPoint end,
+        decimal t)
+    {
+        var inverse = 1m - t;
+        var startWeight = inverse * inverse * inverse;
+        var control1Weight = 3m * inverse * inverse * t;
+        var control2Weight = 3m * inverse * t * t;
+        var endWeight = t * t * t;
+        return new OrchestrationRoadmapPoint(
+            (start.X * startWeight) + (control1.X * control1Weight) +
+            (control2.X * control2Weight) + (end.X * endWeight),
+            (start.Y * startWeight) + (control1.Y * control1Weight) +
+            (control2.Y * control2Weight) + (end.Y * endWeight));
+    }
+
+    private static decimal Distance(OrchestrationRoadmapPoint first, OrchestrationRoadmapPoint second)
+    {
+        var x = (double)(second.X - first.X);
+        var y = (double)(second.Y - first.Y);
+        return (decimal)Math.Sqrt((x * x) + (y * y));
     }
 
     private static string ArrowRight(decimal tipX, decimal tipY)
