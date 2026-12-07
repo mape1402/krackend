@@ -405,6 +405,104 @@
         host.append(list, entry); render(); commit();
         return { element: host, value: () => [...values].join(',') };
     };
+    const policyEditor = (title, description, icon, initialValue, controls, onChange = null) => {
+        const wrapper = el('section', 'od-task-policy-editor');
+        const heading = el('div', 'od-task-policy-heading');
+        const identity = el('div', 'od-task-policy-identity');
+        const glyph = el('i', `bi ${icon}`);
+        const copy = el('div');
+        copy.append(el('h3', '', title), el('p', '', description));
+        identity.append(glyph, copy);
+        const enabled = input('checkbox');
+        enabled.checked = Boolean(initialValue);
+        heading.append(identity, toggleField(`Enable ${title.toLowerCase()}`, `Apply this policy to the task.`, enabled));
+        const fields = el('div', 'od-element-editor-grid od-task-policy-fields');
+        controls.forEach(control => fields.append(control));
+        const state = { value: enabled.checked };
+        const listeners = [];
+        const refresh = () => {
+            state.value = enabled.checked;
+            wrapper.classList.toggle('is-enabled', state.value);
+            fields.hidden = !state.value;
+            fields.querySelectorAll('input, select, textarea, button').forEach(control => { control.disabled = !state.value; });
+            onChange?.(state.value);
+            listeners.forEach(listener => listener(state.value));
+        };
+        enabled.addEventListener('change', refresh);
+        wrapper.append(heading, fields);
+        refresh();
+        return { element: wrapper, state, onStateChanged: listener => listeners.push(listener) };
+    };
+    const taskWizard = steps => {
+        const wizard = el('div', 'od-task-wizard');
+        const navigation = el('nav', 'od-task-wizard-steps');
+        navigation.setAttribute('aria-label', 'Task editor steps');
+        navigation.setAttribute('role', 'tablist');
+        const panels = el('div', 'od-task-wizard-panels');
+        const buttons = [];
+        const statuses = [];
+        const prefix = `task_wizard_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+        let activeStep = 0;
+
+        steps.forEach((step, index) => {
+            const button = el('button', 'od-task-wizard-step');
+            button.type = 'button';
+            button.setAttribute('role', 'tab');
+            button.setAttribute('aria-controls', `${prefix}_panel_${index}`);
+            const marker = el('span', 'od-task-wizard-step-number', String(index + 1));
+            const label = el('span', 'od-task-wizard-step-copy');
+            label.append(el('strong', '', step.title));
+            const status = el('small');
+            label.append(status);
+            button.append(marker, label);
+            navigation.append(button);
+            buttons.push(button);
+            statuses.push(status);
+
+            step.element.classList.add('od-task-wizard-panel');
+            step.element.id = `${prefix}_panel_${index}`;
+            step.element.setAttribute('role', 'tabpanel');
+            panels.append(step.element);
+            button.addEventListener('click', () => showStep(index));
+            step.onStatusChanged?.(() => render());
+        });
+
+        const controls = el('div', 'od-task-wizard-controls');
+        const progress = el('span', 'od-item-meta');
+        const actions = el('div');
+        const back = el('button', 'z-button z-button-ghost', 'Back'); back.type = 'button';
+        const next = el('button', 'z-button z-button-secondary'); next.type = 'button';
+        back.addEventListener('click', () => showStep(activeStep - 1));
+        next.addEventListener('click', () => showStep(activeStep + 1));
+        actions.append(back, next);
+        controls.append(progress, actions);
+
+        const render = () => {
+            steps.forEach((step, index) => {
+                const active = index === activeStep;
+                buttons[index].classList.toggle('is-active', active);
+                buttons[index].setAttribute('aria-selected', String(active));
+                buttons[index].tabIndex = active ? 0 : -1;
+                step.element.hidden = !active;
+                statuses[index].textContent = step.status?.() || (index === 0 ? 'Task configuration' : 'Optional');
+            });
+            progress.textContent = `Step ${activeStep + 1} of ${steps.length}`;
+            back.hidden = activeStep === 0;
+            next.hidden = activeStep === steps.length - 1;
+            if (!next.hidden) next.textContent = `Next: ${steps[activeStep + 1].title}`;
+        };
+        const showStep = index => {
+            if (index < 0 || index >= steps.length) return;
+            activeStep = index;
+            render();
+            editorBody?.scrollTo({ top: 0, behavior: 'smooth' });
+            window.setTimeout(() => steps[index].element.querySelector('input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true }), 0);
+        };
+
+        wizard.append(navigation, panels, controls);
+        render();
+        return wizard;
+    };
     const openButterMorph = (contextKey, designerKind, title) => {
         if (!window.ButterMorphHost?.openFrame) {
             notify('The ButterMorph designer could not be loaded.', 'danger');
@@ -505,6 +603,7 @@
         hidden.StageId.value = stageId;
         const taskIdRaw = input('hidden'); taskIdRaw.name = 'taskId'; taskIdRaw.value = hidden.TaskId.value; form.append(taskIdRaw);
         const anti = input('hidden'); anti.name = '__RequestVerificationToken'; anti.value = token; form.append(anti);
+        const generalPanel = el('div', 'od-task-wizard-panel-content');
 
         const overview = section('Task', 'Only fields relevant to this task are shown.');
         const overviewGrid = el('div', 'od-element-editor-grid');
@@ -524,7 +623,7 @@
             toggleField('Available for execution', 'The runtime can schedule and dispatch this task.', enabled),
             field('Notes', notes, true));
         overview.append(overviewGrid);
-        form.append(overview);
+        generalPanel.append(overview);
 
         const configuration = section('Operation', 'Only configuration for the selected task type is shown.');
         const messagingGrid = el('div', 'od-element-editor-grid');
@@ -550,7 +649,7 @@
         const approvalInfo = el('div', 'od-element-editor-empty');
         approvalInfo.append(el('i', 'bi bi-person-check'), el('strong', '', 'Human approval'), el('span', '', 'The runtime pauses until an authorized decision is received.'));
         configuration.append(messagingGrid, httpGrid, pluginGrid, approvalInfo);
-        form.append(configuration);
+        generalPanel.append(configuration);
 
         const schemaBinding = section('Schema binding', 'Optional KnOwl contract associated with the task payload.');
         const messagingSchemaGrid = el('div', 'od-element-editor-grid');
@@ -572,7 +671,7 @@
         httpContract.dataset.schemaVersionTarget = httpContractVersion.id;
         httpSchemaGrid.append(field('Contract key', httpContract), field('Contract version', httpContractVersion));
         schemaBinding.append(messagingSchemaGrid, httpSchemaGrid);
-        form.append(schemaBinding);
+        generalPanel.append(schemaBinding);
 
         const syncSchemaBindings = () => {
             hidden.HasMessagingSchemaValidation.value = String(Boolean(messagingContract.value.trim()));
@@ -581,13 +680,11 @@
         messagingContract.addEventListener('input', syncSchemaBindings);
         httpContract.addEventListener('input', syncSchemaBindings);
 
-        const resilience = section('Resilience', 'Retry and timeout are policies, not executable nodes.');
-        const policies = el('div', 'od-element-editor-gates');
         const retryStrategy = bind(select(['Fixed']), hidden.RetryStrategyType);
         const retries = bind(input('number'), hidden.RetryMaxRetries); retries.min = '0';
         const retryDelay = bind(input('number'), hidden.RetryDelaySeconds); retryDelay.min = '0'; retryDelay.step = '.1';
         const retryCodes = chipEditor(hidden.RetryableErrorCodes.value, value => { hidden.RetryableErrorCodes.value = value; });
-        const timeout = bind(input('number'), hidden.TimeoutSeconds); timeout.min = '1'; timeout.step = '.1';
+        const timeoutSeconds = bind(input('number'), hidden.TimeoutSeconds); timeoutSeconds.min = '1'; timeoutSeconds.step = '.1';
         const timeoutBehavior = bind(select(['Fail', 'Wait', 'Reconcile']), hidden.TimeoutBehavior);
         const timeoutError = bind(input(), hidden.TimeoutFailErrorCode);
         const timeoutWait = bind(input('number'), hidden.TimeoutWaitSeconds); timeoutWait.min = '1';
@@ -596,12 +693,20 @@
         const reconcileDelay = bind(input('number'), hidden.TimeoutReconcileDelaySeconds); reconcileDelay.min = '0'; reconcileDelay.step = '.1';
         const reconcileStrategy = bind(select(['Fixed']), hidden.TimeoutReconcileRetryStrategyType);
         const reconcileCodes = chipEditor(hidden.TimeoutReconcileRetryableErrorCodes.value, value => { hidden.TimeoutReconcileRetryableErrorCodes.value = value; });
-        policies.append(
-            taskGate('Retry policy', 'bi-arrow-repeat', 'HasRetryPolicy', hidden, [field('Strategy', retryStrategy), field('Retries', retries), field('Delay in seconds', retryDelay), field('Retryable error codes', retryCodes.element, true)]),
-            taskGate('Timeout policy', 'bi-clock-history', 'HasTimeoutPolicy', hidden, [field('Timeout in seconds', timeout), field('Behavior', timeoutBehavior), field('Failure code', timeoutError), field('Wait in seconds', timeoutWait), field('Timeout action', timeoutAction), field('Reconcile strategy', reconcileStrategy), field('Reconcile retries', reconcileRetries), field('Reconcile delay', reconcileDelay), field('Reconcile error codes', reconcileCodes.element, true)])
-        );
-        resilience.append(policies);
-        form.append(resilience);
+        const retryPolicy = policyEditor(
+            'Retry policy',
+            'Control how transient failures are retried before the task is considered unsuccessful.',
+            'bi-arrow-repeat',
+            hidden.HasRetryPolicy.value === 'true',
+            [field('Strategy', retryStrategy), field('Retries', retries), field('Delay in seconds', retryDelay), field('Retryable error codes', retryCodes.element, true)],
+            configured => { hidden.HasRetryPolicy.value = String(configured); });
+        const timeoutPolicy = policyEditor(
+            'Timeout policy',
+            'Define what happens when the task does not complete within its expected window.',
+            'bi-clock-history',
+            hidden.HasTimeoutPolicy.value === 'true',
+            [field('Timeout in seconds', timeoutSeconds), field('Behavior', timeoutBehavior), field('Failure code', timeoutError), field('Wait in seconds', timeoutWait), field('Timeout action', timeoutAction), field('Reconcile strategy', reconcileStrategy), field('Reconcile retries', reconcileRetries), field('Reconcile delay', reconcileDelay), field('Reconcile error codes', reconcileCodes.element, true)],
+            configured => { hidden.HasTimeoutPolicy.value = String(configured); });
 
         const refreshKind = () => {
             const current = kind.value;
@@ -620,6 +725,12 @@
         };
         kind.addEventListener('change', refreshKind);
         refreshKind();
+
+        form.append(taskWizard([
+            { title: 'General', element: generalPanel, status: () => 'Task configuration' },
+            { title: 'Retry policy', element: retryPolicy.element, status: () => retryPolicy.state.value ? 'Configured' : 'Optional', onStatusChanged: retryPolicy.onStateChanged },
+            { title: 'Timeout policy', element: timeoutPolicy.element, status: () => timeoutPolicy.state.value ? 'Configured' : 'Optional', onStatusChanged: timeoutPolicy.onStateChanged }
+        ]));
 
         const footer = el('footer', 'od-element-editor-footer');
         const status = el('span', 'od-item-meta', 'Unsaved changes remain local until Save.');
@@ -1032,6 +1143,7 @@
 
     const createCompensationTaskForm = payload => {
         const form = el('div', 'od-element-editor-form');
+        const generalPanel = el('div', 'od-task-wizard-panel-content');
         const taskId = value(payload, 'id', '');
         const stageId = value(payload, 'stageId', '');
         const overview = section('Task', 'Destination and execution behavior for this compensation operation.');
@@ -1052,7 +1164,7 @@
             field('On error', onError),
             toggleField('Available for execution', 'The runtime can schedule and dispatch this task.', enabled),
             field('Notes', notes, true));
-        overview.append(grid); form.append(overview);
+        overview.append(grid); generalPanel.append(overview);
 
         const configuration = section('Operation', 'Messaging destination used by this recovery task.');
         const messagingGrid = el('div', 'od-element-editor-grid');
@@ -1077,7 +1189,7 @@
         pluginGrid.append(field('Plugin id', pluginId, true));
         const approvalInfo = el('div', 'od-element-editor-empty');
         approvalInfo.append(el('i', 'bi bi-person-check'), el('strong', '', 'Human approval'), el('span', '', 'The compensation path pauses until an authorized decision is received.'));
-        configuration.append(messagingGrid, httpGrid, pluginGrid, approvalInfo); form.append(configuration);
+        configuration.append(messagingGrid, httpGrid, pluginGrid, approvalInfo); generalPanel.append(configuration);
 
         const conditionDsl = setControlValue(document.createElement('textarea'), value(payload, 'conditionExpression', 'true'));
         const transformationDsl = setControlValue(document.createElement('textarea'), value(payload, 'transformationDsl', ''));
@@ -1116,7 +1228,7 @@
         httpContract.dataset.schemaVersionTarget = httpContractVersion.id;
         httpSchemaGrid.append(field('Contract key', httpContract), field('Contract version', httpContractVersion));
         schemaBinding.append(messagingSchemaGrid, httpSchemaGrid);
-        form.append(schemaBinding);
+        generalPanel.append(schemaBinding);
         const syncSchemaBindings = () => {
             messagingSchema.state.value = Boolean(messagingContract.value.trim());
             httpSchema.state.value = Boolean(httpContract.value.trim());
@@ -1138,10 +1250,18 @@
         const reconcileDelay = setControlValue(input('number'), value(payload, 'timeoutReconcileDelaySeconds', 5)); reconcileDelay.min = '0'; reconcileDelay.step = '.1';
         const reconcileStrategy = setControlValue(select(['Fixed']), value(payload, 'timeoutReconcileRetryStrategyType', 'Fixed'));
         const reconcileCodes = chipEditor(value(payload, 'timeoutReconcileRetryableErrorCodes', ''));
-        const retry = progressiveGate('Retry policy', 'bi-arrow-repeat', value(payload, 'hasRetryPolicy', false), [field('Strategy', retryStrategy), field('Retries', retries), field('Delay in seconds', retryDelay), field('Retryable errors', retryCodes.element, true), field('Stop on non-retryable error', retryStop)]);
-        const timeout = progressiveGate('Timeout policy', 'bi-clock-history', value(payload, 'hasTimeoutPolicy', false), [field('Timeout in seconds', timeoutSeconds), field('Behavior', timeoutBehavior), field('Failure code', timeoutError), field('Wait in seconds', timeoutWait), field('Timeout action', timeoutAction), field('Reconcile strategy', reconcileStrategy), field('Reconcile retries', reconcileRetries), field('Reconcile delay', reconcileDelay), field('Reconcile errors', reconcileCodes.element, true)]);
-        const resilience = section('Resilience', 'Policies remain attached to the task and do not add misleading roadmap nodes.');
-        const policyList = el('div', 'od-element-editor-gates'); policyList.append(retry.element, timeout.element); resilience.append(policyList); form.append(resilience);
+        const retry = policyEditor(
+            'Retry policy',
+            'Control how transient failures are retried before the recovery task is considered unsuccessful.',
+            'bi-arrow-repeat',
+            value(payload, 'hasRetryPolicy', false),
+            [field('Strategy', retryStrategy), field('Retries', retries), field('Delay in seconds', retryDelay), field('Retryable errors', retryCodes.element, true), toggleField('Stop on non-retryable error', 'Do not retry errors outside the configured list.', retryStop, true)]);
+        const timeout = policyEditor(
+            'Timeout policy',
+            'Define what happens when the recovery task does not complete within its expected window.',
+            'bi-clock-history',
+            value(payload, 'hasTimeoutPolicy', false),
+            [field('Timeout in seconds', timeoutSeconds), field('Behavior', timeoutBehavior), field('Failure code', timeoutError), field('Wait in seconds', timeoutWait), field('Timeout action', timeoutAction), field('Reconcile strategy', reconcileStrategy), field('Reconcile retries', reconcileRetries), field('Reconcile delay', reconcileDelay), field('Reconcile errors', reconcileCodes.element, true)]);
 
         const refreshKind = () => {
             const current = taskKind.value;
@@ -1201,7 +1321,13 @@
         const pickerRow = el('div', 'od-link-picker'); pickerRow.append(relationPicker, addRelation);
         relationEditor.append(relationChips, pickerRow); renderRelations();
         const activation = setControlValue(select(['AnyCompleted', 'AllCompleted']), value(payload, 'activationPolicy', 'AnyCompleted'));
-        relationsSection.append(relationEditor, field('Activation policy', activation)); form.append(relationsSection);
+        relationsSection.append(relationEditor, field('Activation policy', activation)); generalPanel.append(relationsSection);
+
+        form.append(taskWizard([
+            { title: 'General', element: generalPanel, status: () => 'Task configuration' },
+            { title: 'Retry policy', element: retry.element, status: () => retry.state.value ? 'Configured' : 'Optional', onStatusChanged: retry.onStateChanged },
+            { title: 'Timeout policy', element: timeout.element, status: () => timeout.state.value ? 'Configured' : 'Optional', onStatusChanged: timeout.onStateChanged }
+        ]));
 
         form.append(editorFooter(taskId ? 'Save task' : 'Create task', async () => {
             if (!key.value.trim()) throw new Error('Capture the task key.');
