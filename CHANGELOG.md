@@ -9,20 +9,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- No unreleased changes.
+
+------
+
+## [v6.6.0] - 2026-12-06
+
 ### Added
 
-- Add a cached Runtime functional-health dashboard covering pipeline progress, durable backlogs, recovery loops, completion SLA, background workers, dependencies, replicas, and process pressure.
-- Add liveness, readiness, and detailed health endpoints plus an optional host-defined end-to-end functional pulse.
-- Add the optional CrowCast adapter for replica membership, topology, coordinator diagnostics, artifact gossip, and coalesced UI invalidation.
+- Add a cached Runtime functional-health dashboard with throughput, ingress and replica capacity, process resources, heartbeat history, dependency continuity, and grouped warning/error incidents.
+- Add liveness, readiness, and detailed health endpoints, bounded durable health history, traffic counters, replica resource projections, and an optional host-defined end-to-end functional pulse.
+- Add the optional `Krackend.Sagas.Orchestrations.Runtime.Gossip.CrowCast` adapter for replica membership, topology, coordinator diagnostics, artifact gossip, and coalesced UI invalidation.
+- Add `Krackend.Sagas.Orchestrations.WebUI.Roadmaps`, a shared roadmap component used by Control Plane reviews and artifacts and by Runtime artifact details, including read-only ingress inventory and forward/compensation views.
+- Add explicit compensation plans with their own stages, tasks, parallel groups, conditions, reverse forward-backbone placement, forward-to-compensation relations, and durable Runtime plan execution.
+- Add an optional provider-specific messaging routing scope that adapters may map to a subscription, exchange, namespace, or equivalent routing boundary.
 
 ### Changed
 
-- Keep Redis and CrowCast as mutually exclusive optional replica providers selected by the host; Runtime core and health contracts remain provider-neutral.
+- Redesign Control Plane roadmap authoring around one shared forward/compensation surface with contextual insertion, drag-and-drop ordering, undo/redo, inline gates, element drawers, and ButterMorph-backed schema, transformation, and validation editing.
+- Validate deployability when a version review is requested, expose reviews at durable URLs with roadmap previews, and derive release progress from target delivery and activation outcomes.
+- Allow corrected release plans for the same artifact instead of requiring a new orchestration version when the selected deployment strategy was wrong.
+- Preserve disabled stages and tasks when creating a new version and keep rollout, deprecation, rollback, and ready-state transitions consistent across Control Plane and Runtime.
+- Keep Redis and CrowCast as mutually exclusive optional replica providers selected by the host; Runtime core, health contracts, and the shared dashboard remain provider-neutral.
 - Serve dashboard health from bounded background snapshots so browser refreshes never query durable storage or enter the saga hot path.
+
+### Fixed
+
+- Stop the version replaced by a rollout from continuing to appear Ready, and complete release status when all target acknowledgements reach a terminal outcome.
+- Restore rollback lifecycle transitions and ingress projection state across direct, rollout, deprecated, and archived artifact scenarios.
+- Keep roadmap connectors, parallel lanes, insertion controls, drawers, focus mode, and contextual actions visible and aligned without obscuring tasks or resetting the canvas after edits.
+- Keep retry, timeout, schema-binding, execution-condition, and parallel-group editing consistent with the previous editor while using the new visual authoring surface.
 
 ### Upgrade notes
 
-- Entity Framework hosts must generate and apply their host-owned migration for the bounded health-history, log-incident, and replica-resource projections before enabling durable dashboard history. Hosts using CrowCast add `Krackend.Sagas.Orchestrations.Runtime.Gossip.CrowCast` and configure exactly one CrowCast transport/discovery strategy. Existing Redis hosts require no provider change.
+- Control Plane EF hosts must generate and apply a host-owned migration for compensation plans, stages, tasks, branch rules, parallel groups, relations, forward-backbone placement, parallel-group ordering, and parallel-group execution conditions.
+- Runtime EF hosts must generate and apply a host-owned migration for compensation-plan executions, compensation execution links, bounded health history, grouped log incidents, and replica-resource projections before deploying 6.6 artifacts or enabling durable dashboard history.
+- Existing artifacts and drafts without an explicit compensation plan remain readable. Artifacts that contain the new compensation plan require a 6.6 Runtime; upgrade Runtime nodes before deploying those artifacts.
+- Hosts using CrowCast add `Krackend.Sagas.Orchestrations.Runtime.Gossip.CrowCast` and configure one CrowCast transport/discovery strategy. Redis and CrowCast replica providers are alternatives; existing Redis hosts require no provider change.
+- The messaging routing scope is optional and stored in the existing task configuration JSON, so it requires no schema migration. Blank values retain the provider's previous routing behavior.
 
 ------
 
