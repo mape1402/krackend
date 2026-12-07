@@ -2459,39 +2459,10 @@
         button.addEventListener('click', action);
         return button;
     };
-    const openRoadmapImportMenu = anchor => {
-        if (contextMenu && contextMenuKey === 'roadmap-import') { closeContextMenu(); return; }
-        closeContextMenu();
-        const menu = el('div', 'ko-roadmap-context-menu');
-        menu.setAttribute('role', 'menu');
-        const add = (icon, text, action) => {
-            const button = el('button'); button.type = 'button';
-            button.innerHTML = `<i class="bi ${icon}" aria-hidden="true"></i><span>${text}</span>`;
-            button.addEventListener('click', async () => {
-                closeContextMenu();
-                try { await action(); }
-                catch (error) { notify(error.message || 'The roadmap package could not be imported.', 'danger'); }
-            });
-            menu.append(button);
-        };
-        add('bi-clipboard-plus', 'Paste trigger', async () => pasteRoadmapPackage(await readClipboard(), 'trigger'));
-        add('bi-file-earmark-arrow-up', 'Import trigger', () => importRoadmapPackage('trigger'));
-        add('bi-clipboard-plus', 'Paste stage', async () => pasteRoadmapPackage(await readClipboard(), 'stage'));
-        add('bi-file-earmark-arrow-up', 'Import stage', () => importRoadmapPackage('stage'));
-        document.body.append(menu);
-        const anchorBounds = anchor.getBoundingClientRect();
-        const menuBounds = menu.getBoundingClientRect();
-        menu.style.left = `${Math.max(8, Math.min(anchorBounds.right - menuBounds.width, window.innerWidth - menuBounds.width - 8))}px`;
-        menu.style.top = `${Math.max(8, Math.min(anchorBounds.bottom + 6, window.innerHeight - menuBounds.height - 8))}px`;
-        contextMenu = menu;
-        contextMenuKey = 'roadmap-import';
-        menu.querySelector('button')?.focus();
-    };
     const integrateEditorToolbar = scope => {
         (scope?.matches?.('[data-orchestration-roadmap]') ? [scope] : [...(scope?.querySelectorAll?.('[data-orchestration-roadmap]') || [])]).forEach(root => {
             const host = root.querySelector('[data-roadmap-context-tools]');
             if (!host || host.querySelector('[data-roadmap-editor-tools]')) return;
-            const view = currentView(root);
             const tools = el('div', 'od-roadmap-editor-tools');
             tools.dataset.roadmapEditorTools = '';
             const roadmapToolbar = root.querySelector('.ko-roadmap-toolbar');
@@ -2512,12 +2483,6 @@
             tools.append(editorTool('bi-sliders', 'Properties', openSettings, 'is-properties'));
             tools.lastElementChild.setAttribute('aria-label', 'Version properties');
             tools.lastElementChild.title = 'Version properties';
-            if (canEdit && view === 'forward') {
-                const importButton = editorTool('bi-box-arrow-in-down', 'Import', event => openRoadmapImportMenu(event.currentTarget), 'is-import');
-                importButton.setAttribute('aria-label', 'Import or paste roadmap element');
-                importButton.title = 'Import or paste trigger or stage';
-                tools.append(importButton);
-            }
             host.append(tools);
         });
         syncHistoryButtons();
