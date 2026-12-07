@@ -114,14 +114,14 @@ public sealed class MessagingTaskRuntimeAdapter : ITaskRuntimeAdapter
     public string GetDestination(TaskArtifact task)
     {
         var messaging = GetMessagingConfiguration(task);
-        return $"{messaging.Topic}:{messaging.Version}";
+        return FormatDestination(messaging);
     }
 
     /// <inheritdoc />
     public string GetCompensationDestination(CompensationArtifact compensation)
     {
         var messaging = GetMessagingConfiguration(compensation);
-        return $"{messaging.Topic}:{messaging.Version}";
+        return FormatDestination(messaging);
     }
 
     /// <inheritdoc />
@@ -145,6 +145,7 @@ public sealed class MessagingTaskRuntimeAdapter : ITaskRuntimeAdapter
             SettingsPayload = _messagingCommandSerializer.Serialize(new MessagingCommand
             {
                 Topic = messagingConfiguration.Topic,
+                RoutingScope = messagingConfiguration.RoutingScope,
                 Version = messagingConfiguration.Version.ToString()
             }),
             ReplyAddress = replyAddress
@@ -166,6 +167,7 @@ public sealed class MessagingTaskRuntimeAdapter : ITaskRuntimeAdapter
             SettingsPayload = _messagingCommandSerializer.Serialize(new MessagingCommand
             {
                 Topic = messagingConfiguration.Topic,
+                RoutingScope = messagingConfiguration.RoutingScope,
                 Version = messagingConfiguration.Version.ToString()
             }),
             ReplyAddress = replyAddress
@@ -179,6 +181,11 @@ public sealed class MessagingTaskRuntimeAdapter : ITaskRuntimeAdapter
     private static MessagingTaskConfigurationArtifact GetMessagingConfiguration(CompensationArtifact compensation)
         => compensation.Configuration as MessagingTaskConfigurationArtifact
             ?? throw new InvalidOperationException($"Compensation task kind '{compensation.CompensationTaskKind}' does not contain a messaging configuration.");
+
+    private static string FormatDestination(MessagingTaskConfigurationArtifact messaging)
+        => string.IsNullOrWhiteSpace(messaging.RoutingScope)
+            ? $"{messaging.Topic}:{messaging.Version}"
+            : $"{messaging.RoutingScope}/{messaging.Topic}:{messaging.Version}";
 
     private async Task<OrchestrationReplyAddress> ResolveBackchannelReplyAddressAsync(
         OrchestrationInstance instance,

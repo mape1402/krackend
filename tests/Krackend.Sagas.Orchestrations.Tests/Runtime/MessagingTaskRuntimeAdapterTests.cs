@@ -23,6 +23,9 @@ public sealed class MessagingTaskRuntimeAdapterTests
 
         Assert.True(adapter.ValidateTask(task, "stage-one").Succeeded);
         Assert.Equal("commands.sales.reserve:1.0.0", adapter.GetDestination(task));
+        Assert.Equal(
+            "sales-commands/commands.sales.reserve:1.0.0",
+            adapter.GetDestination(task with { Configuration = MessagingConfiguration("commands.sales.reserve", "sales-commands") }));
         Assert.True(adapter.ValidateCompensation(task with { Compensation = null! }, "stage-one").Succeeded);
         Assert.True(adapter.ValidateCompensation(task with { Compensation = compensation with { Configuration = null! } }, "stage-one").Succeeded);
         Assert.True(adapter.ValidateCompensation(task with { Compensation = compensation }, "stage-one").Succeeded);
@@ -56,9 +59,9 @@ public sealed class MessagingTaskRuntimeAdapterTests
     [Fact]
     public async Task BuildCommandsSerializeMessagingPayloadsAndResolveBackchannelReplyAddress()
     {
-        MessagingCommand? captured = null;
+        var captured = new List<MessagingCommand>();
         var serializer = Substitute.For<IMessagingCommandSerializer>();
-        serializer.Serialize(Arg.Do<MessagingCommand>(command => captured = command))
+        serializer.Serialize(Arg.Do<MessagingCommand>(captured.Add))
             .Returns("serialized-command");
         var accessor = Substitute.For<IGetIngressConfigurationByArtifactAccessor>();
         accessor.GetConfigurationAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
@@ -88,7 +91,7 @@ public sealed class MessagingTaskRuntimeAdapterTests
             Instance = Instance(),
             StageExecutionId = Id.New(),
             StageKey = "stage-one",
-            Task = MessagingTask(TaskDispatchType.FireAndWaitCallback),
+            Task = MessagingTask(TaskDispatchType.FireAndWaitCallback, "sales-commands"),
             TaskExecution = TaskExecution(),
             Attempt = new TaskExecutionAttempt { Id = Id.New() },
             Dispatch = Dispatch(),
@@ -99,7 +102,7 @@ public sealed class MessagingTaskRuntimeAdapterTests
             Instance = Instance(),
             SourceTaskExecution = TaskExecution(),
             CompensationExecution = CompensationExecution(),
-            Compensation = Compensation("commands.sales.undo", TaskKind.Messaging, TaskDispatchType.FireAndForget),
+            Compensation = Compensation("commands.sales.undo", TaskKind.Messaging, TaskDispatchType.FireAndForget, "sales-compensation"),
             Payload = """{"undo":true}"""
         });
 
@@ -107,9 +110,12 @@ public sealed class MessagingTaskRuntimeAdapterTests
         Assert.Equal("serialized-command", command.SettingsPayload);
         Assert.Equal("messaging", command.ReplyAddress!.Transport);
         Assert.Equal("backchannel-settings", command.ReplyAddress.SettingsPayload);
-        Assert.Equal("commands.sales.undo", captured!.Topic);
-        Assert.Equal("1.0.0", captured.Version);
-        Assert.Null(captured.Payload);
+        Assert.Equal("sales-commands", captured[0].RoutingScope);
+        Assert.Equal("commands.sales.reserve", captured[0].Topic);
+        Assert.Equal("sales-compensation", captured[1].RoutingScope);
+        Assert.Equal("commands.sales.undo", captured[1].Topic);
+        Assert.Equal("1.0.0", captured[1].Version);
+        Assert.Null(captured[1].Payload);
         Assert.Equal(RemoteCommandTransport.Messaging, compensation.Transport);
         Assert.Equal("backchannel-settings", compensation.ReplyAddress!.SettingsPayload);
     }
@@ -246,7 +252,9 @@ public sealed class MessagingTaskRuntimeAdapterTests
             Status = "Pending"
         };
 
-    private static TaskArtifact MessagingTask(TaskDispatchType dispatchType = TaskDispatchType.FireAndWaitCallback)
+    private static TaskArtifact MessagingTask(
+        TaskDispatchType dispatchType = TaskDispatchType.FireAndWaitCallback,
+        string routingScope = null)
         => new(
             Id.New(),
             "sales.reserve",
@@ -258,7 +266,7 @@ public sealed class MessagingTaskRuntimeAdapterTests
             null,
             null!,
             null!,
-            MessagingConfiguration("commands.sales.reserve"),
+            MessagingConfiguration("commands.sales.reserve", routingScope),
             null!,
             null!,
             OnErrorPolicy.Stop,
@@ -269,16 +277,17 @@ public sealed class MessagingTaskRuntimeAdapterTests
     private static CompensationArtifact Compensation(
         string topic,
         TaskKind taskKind,
-        TaskDispatchType dispatchType)
+        TaskDispatchType dispatchType,
+        string routingScope = null)
         => new(
             taskKind,
             null!,
             null!,
-            MessagingConfiguration(topic),
+            MessagingConfiguration(topic, routingScope),
             null!,
             null!,
             dispatchType);
 
-    private static MessagingTaskConfigurationArtifact MessagingConfiguration(string topic)
-        => new(topic, Version, null);
+    private static MessagingTaskConfigurationArtifact MessagingConfiguration(string topic, string routingScope = null)
+        => new(topic, Version, null) { RoutingScope = routingScope };
 }

@@ -134,6 +134,7 @@ public sealed class DefinitionEntityMapperTests
         Assert.True(roundTrip.HasExecutionCondition);
         Assert.True(roundTrip.HasTransformation);
         Assert.Equal("source-hash", Assert.IsType<DslTransformationConfiguration>(roundTrip.Transformation!.Configuration).SourceContextHash);
+        Assert.Equal("inventory-commands", messaging.RoutingScope);
         Assert.True(messaging.HasRequestValidation);
         Assert.True(messaging.HasResponseValidation);
         Assert.Equal(SchemaContractKind.CommandRequest, messaging.RequestSchemaBinding!.ContractKind);
@@ -1454,6 +1455,7 @@ public sealed class DefinitionEntityMapperTests
         => new()
         {
             Topic = "inventories.reserve",
+            RoutingScope = "inventory-commands",
             Version = new SemanticVersion(1, 0, 0),
             SchemaBinding = CreateSchemaBinding(SchemaContractKind.CommandRequest, elementId, "legacy-hash"),
             RequestSchemaBinding = CreateSchemaBinding(SchemaContractKind.CommandRequest, elementId, "request-hash"),

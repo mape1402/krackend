@@ -382,6 +382,8 @@ public sealed class ArtifactRoadmapBuilder
             case MessagingTaskConfigurationArtifact messaging:
                 data["Destination"] = messaging.Topic;
                 data["Message version"] = messaging.Version.ToString();
+                if (!string.IsNullOrWhiteSpace(messaging.RoutingScope))
+                    data["Routing scope"] = messaging.RoutingScope;
                 break;
             case HttpTaskConfigurationArtifact http:
                 data["Destination"] = $"{http.Method} {http.RelativePath}".Trim();

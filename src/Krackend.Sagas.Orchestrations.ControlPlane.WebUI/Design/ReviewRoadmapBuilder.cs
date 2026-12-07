@@ -446,6 +446,8 @@ public sealed class ReviewRoadmapBuilder
             case MessagingTaskConfiguration messaging:
                 data["Destination"] = messaging.Topic;
                 data["Message version"] = messaging.Version.ToString();
+                if (!string.IsNullOrWhiteSpace(messaging.RoutingScope))
+                    data["Routing scope"] = messaging.RoutingScope;
                 data["Schema"] = Schema(messaging.SchemaBinding);
                 data["Request schema"] = Schema(messaging.RequestSchemaBinding);
                 data["Response schema"] = Schema(messaging.ResponseSchemaBinding);

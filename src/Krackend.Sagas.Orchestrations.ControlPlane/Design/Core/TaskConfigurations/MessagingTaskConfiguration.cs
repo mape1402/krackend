@@ -18,6 +18,15 @@ public sealed class MessagingTaskConfiguration : ITaskConfiguration
     public required string Topic { get; set; }
 
     /// <summary>
+    /// Gets or sets the optional provider-specific routing scope.
+    /// </summary>
+    /// <remarks>
+    /// A blank value uses the messaging provider default. Providers may map the value to a subscription,
+    /// exchange, namespace, or equivalent routing boundary.
+    /// </remarks>
+    public string RoutingScope { get; set; }
+
+    /// <summary>
     /// Gets or sets the semantic version of the software component.
     /// </summary>
     /// <remarks>The version follows the semantic versioning format (Major.Minor.Patch), which is used to

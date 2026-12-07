@@ -426,6 +426,30 @@ public sealed class AdaptersAndContractsTests
     }
 
     [Fact]
+    public async Task RuntimePigeonDispatchAdapterUsesRoutingScopeAsExchangeAndTopicAsRoutingKey()
+    {
+        var producer = new RecordingProducer();
+        var adapter = (IMessagingDispatchAdapter)CreateInternal(
+            typeof(Krackend.Sagas.Orchestrations.Runtime.Messaging.Pigeon.ServiceCollectionExtensions).Assembly,
+            "Krackend.Sagas.Orchestrations.Runtime.Messaging.Pigeon.PigeonDispatchAdapter",
+            producer);
+
+        await adapter.PublishAsync(new MessagingCommand
+        {
+            RoutingScope = "inventory-commands",
+            Topic = "inventories.reserve",
+            Version = "2.1.0",
+            Payload = """{"sku":"ABC"}"""
+        });
+
+        Assert.Equal("inventory-commands", producer.Exchange);
+        Assert.Equal("inventories.reserve", producer.RoutingKey);
+        Assert.Equal("2.1.0", producer.Version?.ToString());
+        Assert.IsType<System.Text.Json.Nodes.JsonObject>(producer.Payload);
+        Assert.Null(producer.Topic);
+    }
+
+    [Fact]
     public void ClientPigeonExtensionRegistersPublisherAndValidatesArguments()
     {
         KrackendOrchestrationsClientBuilder nullBuilder = null!;

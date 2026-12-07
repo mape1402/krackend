@@ -14,10 +14,14 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Dispatching.Messaging
 
         public Task PublishAsync(MessagingCommand command, CancellationToken cancellationToken = default)
         {
-            var message = $"No messaging dispatch adapter is registered for topic '{command.Topic}' and version '{command.Version}'.";
+            var route = string.IsNullOrWhiteSpace(command.RoutingScope)
+                ? $"topic '{command.Topic}'"
+                : $"routing scope '{command.RoutingScope}' and topic '{command.Topic}'";
+            var message = $"No messaging dispatch adapter is registered for {route} and version '{command.Version}'.";
 
             _logger.LogError(
-                "Messaging command for topic '{topic}' and version '{version}' cannot be published because no messaging dispatch adapter is registered.",
+                "Messaging command for routing scope '{routingScope}', topic '{topic}' and version '{version}' cannot be published because no messaging dispatch adapter is registered.",
+                command.RoutingScope,
                 command.Topic,
                 command.Version);
 

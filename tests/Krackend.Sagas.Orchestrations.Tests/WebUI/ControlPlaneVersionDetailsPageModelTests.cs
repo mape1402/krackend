@@ -917,6 +917,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
             {
                 HasCompensation = true,
                 CompensationMessagingTopic = " commands.undo ",
+                CompensationMessagingRoutingScope = " undo-commands ",
                 CompensationMessagingVersion = "bad",
                 CompensationOnErrorPolicy = OnErrorPolicy.StopAndCompensate.ToString(),
                 HasCompensationSchemaValidation = false,
@@ -984,6 +985,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         Assert.NotNull(compensationWithoutSchema);
         var messaging = Assert.IsType<MessagingTaskConfiguration>(compensationWithoutSchema!.Configuration);
         Assert.Equal("commands.undo", messaging.Topic);
+        Assert.Equal("undo-commands", messaging.RoutingScope);
         Assert.Equal(new SemanticVersion(1, 0, 0), messaging.Version);
         Assert.Null(messaging.SchemaBinding);
         Assert.Equal(OnErrorPolicy.Stop, compensationWithoutSchema.OnErrorPolicy);
@@ -1175,6 +1177,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
                 Configuration = new MessagingTaskConfiguration
                 {
                     Topic = "commands.sales.cancel",
+                    RoutingScope = "sales-compensation",
                     Version = new SemanticVersion(3, 2, 1),
                     HasSchemaValidation = true,
                     SchemaBinding = new SchemaBinding
@@ -1230,6 +1233,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         Assert.Equal("$payload.saleId != null", root.GetProperty("EventValidationDsl").GetString());
         Assert.True(root.GetProperty("HasCompensation").GetBoolean());
         Assert.Equal("commands.sales.cancel", root.GetProperty("CompensationMessagingTopic").GetString());
+        Assert.Equal("sales-compensation", root.GetProperty("CompensationMessagingRoutingScope").GetString());
         Assert.Equal("3.2.1", root.GetProperty("CompensationMessagingVersion").GetString());
         Assert.True(root.GetProperty("HasCompensationSchemaValidation").GetBoolean());
         Assert.Equal(compensationRegistryProviderId.ToString(), root.GetProperty("CompensationSchemaRegistryProviderId").GetString());
@@ -1548,6 +1552,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         var messagingRequest = new VersionDetailsModel.SaveCompensationTaskRequest
         {
             Topic = " commands.undo ",
+            RoutingScope = " compensation-commands ",
             MessagingVersion = "invalid",
             HasRequestValidation = false,
             HasResponseValidation = false
@@ -1555,6 +1560,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         var builtMessaging = Assert.IsType<MessagingTaskConfiguration>(InvokePrivateStatic<ITaskConfiguration>(
             "BuildExplicitCompensationTaskConfiguration", messagingRequest, TaskKind.Messaging, Id.New(), "knowl"));
         Assert.Equal(new SemanticVersion(1, 0, 0), builtMessaging.Version);
+        Assert.Equal("compensation-commands", builtMessaging.RoutingScope);
         Assert.Null(builtMessaging.SchemaBinding);
         Assert.Null(builtMessaging.RequestValidation);
         Assert.Null(builtMessaging.ResponseValidation);
@@ -2129,6 +2135,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
                 TaskKind = TaskKind.Messaging.ToString(),
                 DispatchType = TaskDispatchType.FireAndWaitCallback.ToString(),
                 Topic = "payments.refund",
+                RoutingScope = " payment-commands ",
                 MessagingVersion = "2.0.0",
                 HasExecutionCondition = true,
                 ConditionExpression = "payload.paymentId != null",
@@ -2149,6 +2156,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         Assert.Equal(TaskDispatchType.FireAndWaitCallback, task.DispatchType);
         var messaging = Assert.IsType<MessagingTaskConfiguration>(task.Configuration);
         Assert.Equal("payments.refund", messaging.Topic);
+        Assert.Equal("payment-commands", messaging.RoutingScope);
         Assert.Equal(new SemanticVersion(2, 0, 0), messaging.Version);
         Assert.NotNull(task.Transformation);
         Assert.NotNull(task.RetryPolicy);
@@ -2162,6 +2170,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
             stage.Id.ToString()));
         Assert.Equal("Messaging", payload.RootElement.GetProperty("taskKind").GetString());
         Assert.Equal("payments.refund", payload.RootElement.GetProperty("topic").GetString());
+        Assert.Equal("payment-commands", payload.RootElement.GetProperty("routingScope").GetString());
         Assert.Equal(task.Id.ToString(), SerializeJsonResult(create).RootElement.GetProperty("id").GetString());
         Assert.IsType<BadRequestObjectResult>(await context.Page.OnPostSaveCompensationTaskAsync(
             new VersionDetailsModel.SaveCompensationTaskRequest

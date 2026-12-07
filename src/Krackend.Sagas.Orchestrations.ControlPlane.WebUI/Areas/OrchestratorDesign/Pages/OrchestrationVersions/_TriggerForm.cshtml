@@ -94,6 +94,10 @@
                                         <label asp-for="TriggerInput.CompensationOnErrorPolicy" class="z-form-label">On error policy</label>
                                         <select asp-for="TriggerInput.CompensationOnErrorPolicy" class="z-form-input z-form-select" asp-items="Model.CompensationOnErrorPolicies"></select>
                                     </div>
+                                    <div class="col-md-3">
+                                        <label asp-for="TriggerInput.CompensationMessagingRoutingScope" class="z-form-label">Subscription / exchange <span class="text-muted">(optional)</span></label>
+                                        <input asp-for="TriggerInput.CompensationMessagingRoutingScope" class="z-form-input" placeholder="Provider default" />
+                                    </div>
                                     <div class="col-md-4">
                                         <label asp-for="TriggerInput.CompensationMessagingTopic" class="z-form-label">Topic</label>
                                         <input asp-for="TriggerInput.CompensationMessagingTopic" class="z-form-input" />

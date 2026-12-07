@@ -11,6 +11,11 @@ public sealed record MessagingTaskConfigurationArtifact(
     SchemaBindingArtifact SchemaBinding) : ITaskConfigurationArtifact
 {
     /// <summary>
+    /// Gets the optional provider-specific routing scope. Null or blank uses the provider default.
+    /// </summary>
+    public string RoutingScope { get; init; }
+
+    /// <summary>
     /// Gets messaging task kind.
     /// </summary>
     public TaskKind Kind => TaskKind.Messaging;

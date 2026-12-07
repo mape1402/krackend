@@ -340,7 +340,7 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
     {
         MessagingTaskConfigurationArtifact messaging => new MessagingTaskConfiguration
         {
-            Topic = messaging.Topic, Version = messaging.Version,
+            Topic = messaging.Topic, RoutingScope = messaging.RoutingScope, Version = messaging.Version,
             SchemaBinding = MapBinding(messaging.SchemaBinding, ElementType.Task, taskId),
             RequestSchemaBinding = MapBinding(messaging.RequestSchemaBinding, ElementType.Task, taskId),
             ResponseSchemaBinding = MapBinding(messaging.ResponseSchemaBinding, ElementType.Task, taskId),
