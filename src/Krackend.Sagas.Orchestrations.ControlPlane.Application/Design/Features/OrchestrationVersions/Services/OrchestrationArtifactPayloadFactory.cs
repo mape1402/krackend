@@ -339,6 +339,9 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
                     IsRequestValidationEnabled(messaging),
                     SchemaContractKind.CommandRequest))
             {
+                RoutingScope = string.IsNullOrWhiteSpace(messaging.RoutingScope)
+                    ? null
+                    : messaging.RoutingScope.Trim(),
                 RequestSchemaBinding = MapSchemaBinding(
                     GetRequestSchemaBinding(messaging),
                     IsRequestValidationEnabled(messaging),

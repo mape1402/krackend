@@ -334,6 +334,7 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
         task.Configuration = new MessagingTaskConfiguration
         {
             Topic = "inventory.reserve",
+            RoutingScope = "inventory-commands",
             Version = new SemanticVersion(1, 0, 0),
             RequestSchemaBinding = requestBinding,
             ResponseSchemaBinding = responseBinding
@@ -483,6 +484,7 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
         task.Configuration = new MessagingTaskConfiguration
         {
             Topic = "inventory.reserve",
+            RoutingScope = "inventory-commands",
             Version = new SemanticVersion(1, 0, 0),
             SchemaBinding = CreateSchemaBinding(
                 ElementType.Task,
@@ -498,6 +500,7 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
         Assert.Equal((int)SchemaContractKind.CommandRequest, taskConfiguration["SchemaBinding"]!["ContractKind"]!.GetValue<int>());
         Assert.Equal((int)SchemaContractKind.CommandRequest, taskConfiguration["RequestSchemaBinding"]!["ContractKind"]!.GetValue<int>());
         Assert.Equal((int)SchemaContractKind.CommandResponse, taskConfiguration["ResponseSchemaBinding"]!["ContractKind"]!.GetValue<int>());
+        Assert.Equal("inventory-commands", taskConfiguration["RoutingScope"]!.GetValue<string>());
         Assert.Equal("inventory.reserve", taskConfiguration["RequestSchemaBinding"]!["ContractKey"]!.GetValue<string>());
         Assert.Equal("inventory.reserve", taskConfiguration["ResponseSchemaBinding"]!["ContractKey"]!.GetValue<string>());
     }

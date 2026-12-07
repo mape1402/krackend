@@ -72,6 +72,7 @@ public sealed class OrchestrationVersionPackageServiceTests
         var unitOfWork = Substitute.For<IControlPlaneUnitOfWork>();
         var createdVersions = new List<OrchestrationVersion>();
         var createdStages = new List<StageDefinition>();
+        var createdTasks = new List<TaskDefinition>();
 
         var definitionId = Id.New();
         definitions.GetById(definitionId, Arg.Any<CancellationToken>()).Returns(CreateDefinition(definitionId));
@@ -79,10 +80,12 @@ public sealed class OrchestrationVersionPackageServiceTests
         versions.Create(Arg.Do<OrchestrationVersion>(createdVersions.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
         var stages = Substitute.For<IStageRepository>();
         stages.Create(Arg.Do<StageDefinition>(createdStages.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+        var tasks = Substitute.For<ITaskRepository>();
+        tasks.Create(Arg.Do<TaskDefinition>(createdTasks.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
         unitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.ArgAt<Func<CancellationToken, Task>>(0)(call.ArgAt<CancellationToken>(1)));
 
-        var service = CreateService(definitions, versions, stages, unitOfWork);
+        var service = CreateService(definitions, versions, stages, unitOfWork, taskDefinitions: tasks);
 
         var importedVersionId = await service.ImportAsync(definitionId.ToString(), CreatePackageJson(), "operator");
 
@@ -91,6 +94,9 @@ public sealed class OrchestrationVersionPackageServiceTests
         Assert.Equal(OrchestrationVersionStatus.Draft, version.Status);
         Assert.Equal(version.Id.ToString(), importedVersionId);
         Assert.Single(createdStages);
+        var importedTask = Assert.Single(createdTasks);
+        var messaging = Assert.IsType<MessagingTaskConfiguration>(importedTask.Configuration);
+        Assert.Equal("sales-commands", messaging.RoutingScope);
     }
 
     [Fact]
@@ -222,11 +228,12 @@ public sealed class OrchestrationVersionPackageServiceTests
         IOrchestrationVersionRepository? versions = null,
         IStageRepository? stages = null,
         IControlPlaneUnitOfWork? unitOfWork = null,
-        IOrchestrationArtifactPayloadFactory? payloadFactory = null)
+        IOrchestrationArtifactPayloadFactory? payloadFactory = null,
+        ITaskRepository? taskDefinitions = null)
     {
         var triggers = Substitute.For<ITriggerBindingRepository>();
         var variables = Substitute.For<IVariableDefinitionRepository>();
-        var taskDefinitions = Substitute.For<ITaskRepository>();
+        taskDefinitions ??= Substitute.For<ITaskRepository>();
         var groups = Substitute.For<IParallelGroupRepository>();
         var branches = Substitute.For<IBranchRuleRepository>();
         var metadata = Substitute.For<IMetadataDescriptorRepository>();
@@ -273,9 +280,13 @@ public sealed class OrchestrationVersionPackageServiceTests
     private static string CreatePackageJson()
     {
         var task = new TaskArtifact(
-            Id.New(), "sales.create", "Create sale", 0, string.Empty, TaskKind.HumanApproval,
-            TaskExecutionMode.Sequential, null, null!, null!, new HumanApprovalTaskConfigurationArtifact(), null!, null!,
-            OnErrorPolicy.Stop, null!, TaskDispatchType.FireAndForget, true);
+            Id.New(), "sales.create", "Create sale", 0, string.Empty, TaskKind.Messaging,
+            TaskExecutionMode.Sequential, null, null!, null!,
+            new MessagingTaskConfigurationArtifact("sales.create", new SemanticVersion(1, 0, 0), null!)
+            {
+                RoutingScope = "sales-commands"
+            },
+            null!, null!, OnErrorPolicy.Stop, null!, TaskDispatchType.FireAndForget, true);
         var artifact = new OrchestrationArtifact(
             Id.New(), Id.New(), "sales.sale.created", "Sale created", "Sales", new SemanticVersion(0, 0, 0),
             new Checksum("draft:portable"), [], [],

@@ -13,6 +13,11 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Dispatching.Messaging
         public string Topic { get; set; }
 
         /// <summary>
+        /// Gets or sets the optional provider-specific routing scope.
+        /// </summary>
+        public string RoutingScope { get; set; }
+
+        /// <summary>
         /// Gets or sets the messaging contract version used by the command.
         /// </summary>
         public string Version { get; set; }

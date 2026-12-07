@@ -970,6 +970,7 @@ internal static class DefinitionEntityMapper
                 Messaging = new MessagingTaskConfigurationJsonModel
                 {
                     Topic = messaging.Topic,
+                    RoutingScope = messaging.RoutingScope,
                     Version = messaging.Version.ToString(),
                     SchemaBinding = ToJson(messaging.SchemaBinding, HasAnyMessagingValidation(messaging)),
                     RequestSchemaBinding = ToJson(
@@ -1343,6 +1344,7 @@ internal static class DefinitionEntityMapper
         return new MessagingTaskConfiguration
         {
             Topic = source?.Topic,
+            RoutingScope = string.IsNullOrWhiteSpace(source?.RoutingScope) ? null : source.RoutingScope.Trim(),
             Version = ParseSemanticVersion(source?.Version),
             SchemaBinding = ToModel(source?.SchemaBinding),
             RequestSchemaBinding = requestSchemaBinding,

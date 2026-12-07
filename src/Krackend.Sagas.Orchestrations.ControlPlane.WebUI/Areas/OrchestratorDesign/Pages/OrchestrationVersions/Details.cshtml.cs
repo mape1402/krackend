@@ -1614,6 +1614,7 @@ public sealed class DetailsModel : PageModel
             taskKind = task?.Kind.ToString() ?? TaskKind.Messaging.ToString(),
             dispatchType = task?.DispatchType.ToString() ?? TaskDispatchType.FireAndForget.ToString(),
             topic = messaging?.Topic ?? string.Empty,
+            routingScope = messaging?.RoutingScope ?? string.Empty,
             messagingVersion = messaging?.Version.ToString() ?? "1.0.0",
             hasMessagingSchemaValidation = messaging?.HasSchemaValidation ?? false,
             messagingSchemaContractKey = messaging?.SchemaBinding?.ContractKey ?? string.Empty,
@@ -2243,6 +2244,9 @@ public sealed class DetailsModel : PageModel
     private static Id? ParseOptionalId(string value)
         => string.IsNullOrWhiteSpace(value) ? null : ParseId(value);
 
+    private static string NormalizeRoutingScope(string value)
+        => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
     private async Task LoadDataAsync(CancellationToken cancellationToken)
     {
         try
@@ -2464,6 +2468,7 @@ public sealed class DetailsModel : PageModel
             CompensationDispatchType = trigger.CompensationDefinition?.DispatchType.ToString() ?? TaskDispatchType.FireAndForget.ToString(),
             CompensationOnErrorPolicy = ResolveCompensationOnErrorPolicy(trigger.CompensationDefinition?.OnErrorPolicy ?? OnErrorPolicy.Stop).ToString(),
             CompensationMessagingTopic = compensationMessaging?.Topic ?? string.Empty,
+            CompensationMessagingRoutingScope = compensationMessaging?.RoutingScope ?? string.Empty,
             CompensationMessagingVersion = compensationMessaging?.Version.ToString() ?? "1.0.0",
             HasCompensationSchemaValidation = compensationMessaging?.HasSchemaValidation ?? false,
             CompensationSchemaContractKey = compensationSchema?.ContractKey ?? string.Empty,
@@ -2569,6 +2574,7 @@ public sealed class DetailsModel : PageModel
         compensation.Configuration = new MessagingTaskConfiguration
         {
             Topic = input.CompensationMessagingTopic.Trim(),
+            RoutingScope = NormalizeRoutingScope(input.CompensationMessagingRoutingScope),
             Version = ParseSemanticVersion(input.CompensationMessagingVersion, new SemanticVersion(1, 0, 0)),
             HasSchemaValidation = input.HasCompensationSchemaValidation,
             SchemaBinding = hasSchemaBinding
@@ -2697,6 +2703,7 @@ public sealed class DetailsModel : PageModel
             _ => new MessagingTaskConfiguration
             {
                 Topic = request.Topic.Trim(),
+                RoutingScope = NormalizeRoutingScope(request.RoutingScope),
                 Version = ParseSemanticVersion(request.MessagingVersion, new SemanticVersion(1, 0, 0)),
                 HasSchemaValidation = request.HasMessagingSchemaValidation,
                 SchemaBinding = HasExplicitSchemaBinding(
@@ -3163,6 +3170,9 @@ public sealed class DetailsModel : PageModel
         [MaxLength(512)]
         public string CompensationMessagingTopic { get; set; } = string.Empty;
 
+        [MaxLength(256)]
+        public string CompensationMessagingRoutingScope { get; set; } = string.Empty;
+
         [RegularExpression(@"^\d+\.\d+\.\d+$", ErrorMessage = "Use semantic version format, for example 1.0.0.")]
         public string CompensationMessagingVersion { get; set; } = "1.0.0";
 
@@ -3347,6 +3357,8 @@ public sealed class DetailsModel : PageModel
         public string TaskKind { get; set; } = nameof(Krackend.Sagas.Orchestrations.Abstractions.Primitives.TaskKind.Messaging);
         public string DispatchType { get; set; } = nameof(TaskDispatchType.FireAndForget);
         public string Topic { get; set; } = string.Empty;
+        [MaxLength(256)]
+        public string RoutingScope { get; set; } = string.Empty;
         public string MessagingVersion { get; set; } = "1.0.0";
         public bool HasMessagingSchemaValidation { get; set; }
         public string MessagingSchemaContractKey { get; set; } = string.Empty;

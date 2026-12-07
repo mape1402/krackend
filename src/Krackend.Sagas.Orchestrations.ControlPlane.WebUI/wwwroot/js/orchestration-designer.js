@@ -432,7 +432,7 @@
         HasTransformation: 'false', TransformationEngine: 'DSL', TransformationDsl: '',
         HttpBaseUrlVariableRef: '', HttpRelativePath: '', HttpMethod: 'POST', HttpExpectedStatusCodes: '200', HttpAllowSyncResponse: 'false',
         HasHttpSchemaValidation: 'false', HttpSchemaContractKey: '', HttpSchemaContractVersion: '1.0.0', HttpSchemaRegistryProviderId: '', HttpSchemaStrictMode: 'false',
-        MessagingTopic: '', MessagingVersion: '1.0.0', HasMessagingSchemaValidation: 'false',
+        MessagingTopic: '', MessagingRoutingScope: '', MessagingVersion: '1.0.0', HasMessagingSchemaValidation: 'false',
         MessagingSchemaContractKey: '', MessagingSchemaContractVersion: '1.0.0', MessagingSchemaRegistryProviderId: '', MessagingSchemaStrictMode: 'false',
         HasMessagingRequestValidation: 'false', MessagingRequestValidationDsl: '', MessagingRequestValidationErrorCode: 'RequestValidationFailed',
         HasMessagingResponseValidation: 'false', MessagingResponseValidationDsl: '', MessagingResponseValidationErrorCode: 'ResponseValidationFailed',
@@ -443,7 +443,7 @@
         HasCompensation: 'false', CompensationKind: 'Messaging', CompensationDispatchType: 'FireAndForget', CompensationOnErrorPolicy: 'Stop',
         CompensationHttpBaseUrlVariableRef: '', CompensationHttpRelativePath: '', CompensationHttpMethod: 'POST', CompensationHttpExpectedStatusCodes: '200', CompensationHttpAllowSyncResponse: 'false',
         HasCompensationHttpSchemaValidation: 'false', CompensationHttpSchemaContractKey: '', CompensationHttpSchemaContractVersion: '1.0.0', CompensationHttpSchemaRegistryProviderId: '', CompensationHttpSchemaStrictMode: 'false',
-        CompensationMessagingTopic: '', CompensationMessagingVersion: '1.0.0', HasCompensationMessagingSchemaValidation: 'false',
+        CompensationMessagingTopic: '', CompensationMessagingRoutingScope: '', CompensationMessagingVersion: '1.0.0', HasCompensationMessagingSchemaValidation: 'false',
         CompensationMessagingSchemaContractKey: '', CompensationMessagingSchemaContractVersion: '1.0.0', CompensationMessagingSchemaRegistryProviderId: '', CompensationMessagingSchemaStrictMode: 'false',
         HasCompensationMessagingRequestValidation: 'false', CompensationMessagingRequestValidationDsl: '', CompensationMessagingRequestValidationErrorCode: 'RequestValidationFailed',
         HasCompensationMessagingResponseValidation: 'false', CompensationMessagingResponseValidationDsl: '', CompensationMessagingResponseValidationErrorCode: 'ResponseValidationFailed',
@@ -529,8 +529,14 @@
         const configuration = section('Operation', 'Only configuration for the selected task type is shown.');
         const messagingGrid = el('div', 'od-element-editor-grid');
         const topic = bind(input(), hidden.MessagingTopic);
+        const routingScope = bind(input(), hidden.MessagingRoutingScope);
+        routingScope.placeholder = 'Provider default';
+        routingScope.title = 'Optional subscription, exchange, or equivalent provider routing scope.';
         const version = bind(input(), hidden.MessagingVersion);
-        messagingGrid.append(field('Destination', topic, true), field('Message version', version));
+        messagingGrid.append(
+            field('Subscription / exchange (optional)', routingScope, true),
+            field('Topic', topic, true),
+            field('Message version', version));
         const httpGrid = el('div', 'od-element-editor-grid');
         const httpBase = bind(input(), hidden.HttpBaseUrlVariableRef);
         const httpPath = bind(input(), hidden.HttpRelativePath);
@@ -727,7 +733,7 @@
         EventSchemaContractKey: '', EventSchemaContractVersion: '1.0.0', EventSchemaRegistryProviderId: '', EventSchemaStrictMode: false,
         HasEventValidation: false, EventValidationDsl: '', EventValidationErrorCode: 'TriggerValidationFailed',
         HasCompensation: false, CompensationKind: 'Messaging', CompensationDispatchType: 'FireAndForget', CompensationOnErrorPolicy: 'Stop',
-        CompensationMessagingTopic: '', CompensationMessagingVersion: '1.0.0', HasCompensationSchemaValidation: false,
+        CompensationMessagingTopic: '', CompensationMessagingRoutingScope: '', CompensationMessagingVersion: '1.0.0', HasCompensationSchemaValidation: false,
         CompensationSchemaContractKey: '', CompensationSchemaContractVersion: '1.0.0', CompensationSchemaRegistryProviderId: '', CompensationSchemaStrictMode: false,
         HasCompensationExecutionCondition: false, CompensationConditionDslExpression: 'true', HasCompensationTransformation: false,
         CompensationTransformationDsl: '', HasCompensationRetryPolicy: false, CompensationRetryStrategyType: 'Fixed', CompensationRetryMaxRetries: 0,
@@ -1051,8 +1057,14 @@
         const configuration = section('Operation', 'Messaging destination used by this recovery task.');
         const messagingGrid = el('div', 'od-element-editor-grid');
         const topic = setControlValue(input(), value(payload, 'topic', ''));
+        const routingScope = setControlValue(input(), value(payload, 'routingScope', ''));
+        routingScope.placeholder = 'Provider default';
+        routingScope.title = 'Optional subscription, exchange, or equivalent provider routing scope.';
         const version = setControlValue(input(), value(payload, 'messagingVersion', '1.0.0'));
-        messagingGrid.append(field('Destination', topic, true), field('Message version', version));
+        messagingGrid.append(
+            field('Subscription / exchange (optional)', routingScope, true),
+            field('Topic', topic, true),
+            field('Message version', version));
         const httpGrid = el('div', 'od-element-editor-grid');
         const httpBase = setControlValue(input(), value(payload, 'httpBaseUrlVariableRef', ''));
         const httpPath = setControlValue(input(), value(payload, 'httpRelativePath', ''));
@@ -1200,7 +1212,7 @@
             await postJson(workspace.dataset.saveCompensationTaskUrl, {
                 orchestrationId, versionId, stageId, taskId, key: key.value, name: name.value,
                 notes: notes.value, taskKind: taskKind.value, dispatchType: dispatch.value,
-                topic: topic.value, messagingVersion: version.value,
+                topic: topic.value, routingScope: routingScope.value, messagingVersion: version.value,
                 hasMessagingSchemaValidation: messagingSchema.state.value, messagingSchemaContractKey: messagingContract.value,
                 messagingSchemaContractVersion: messagingContractVersion.value, messagingSchemaRegistryProviderId: messagingProvider.value,
                 messagingSchemaStrictMode: messagingStrict.checked,

@@ -19,7 +19,18 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Messaging.Pigeon
                 ? null
                 : JsonNode.Parse(command.Payload);
 
-            await _producer.PublishAsync(payload, command.Topic, command.Version, cancellationToken);
+            if (string.IsNullOrWhiteSpace(command.RoutingScope))
+            {
+                await _producer.PublishAsync(payload, command.Topic, command.Version, cancellationToken);
+                return;
+            }
+
+            await _producer.PublishAsync(
+                payload,
+                command.RoutingScope.Trim(),
+                command.Topic,
+                command.Version,
+                cancellationToken);
         }
     }
 }

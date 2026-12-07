@@ -1785,6 +1785,7 @@ public sealed class ControlPlaneStageDetailsPageModelTests
             OnErrorPolicy = OnErrorPolicy.StopAndCompensate.ToString(),
             Notes = "critical",
             MessagingTopic = "Inventories.Reserve-Request_v2",
+            MessagingRoutingScope = " inventory-commands ",
             MessagingVersion = "2.1.0",
             HasMessagingSchemaValidation = true,
             MessagingSchemaContractKey = "ReserveInventory",
@@ -1813,6 +1814,7 @@ public sealed class ControlPlaneStageDetailsPageModelTests
             CompensationKind = TaskKind.Messaging.ToString(),
             CompensationOnErrorPolicy = OnErrorPolicy.Continue.ToString(),
             CompensationMessagingTopic = "Inventories.Release-Undo_v1",
+            CompensationMessagingRoutingScope = " inventory-compensation ",
             CompensationMessagingVersion = "1.2.3",
             HasCompensationMessagingSchemaValidation = true,
             CompensationMessagingSchemaContractKey = "ReleaseInventory",
@@ -1839,6 +1841,7 @@ public sealed class ControlPlaneStageDetailsPageModelTests
         Assert.Equal(OnErrorPolicy.StopAndCompensate, captured.OnErrorPolicy);
         var config = Assert.IsType<MessagingTaskConfiguration>(captured.Configuration);
         Assert.Equal("Inventories.Reserve-Request_v2", config.Topic);
+        Assert.Equal("inventory-commands", config.RoutingScope);
         Assert.Equal(new SemanticVersion(2, 1, 0), config.Version);
         Assert.True(config.HasSchemaValidation);
         Assert.Equal("ReserveInventory", config.SchemaBinding!.ContractKey);
@@ -1848,7 +1851,9 @@ public sealed class ControlPlaneStageDetailsPageModelTests
         Assert.Equal(3, captured.RetryPolicy!.MaxRetries);
         Assert.Equal(["TEMP", "LOCKED"], captured.RetryPolicy.RetryableErrorCodes.ToArray());
         Assert.Equal(TimeoutBehavior.Reconcile, captured.TimeoutPolicy!.TimeoutBehavior);
-        Assert.Equal("Inventories.Release-Undo_v1", Assert.IsType<MessagingTaskConfiguration>(captured.CompensationDefinition!.Configuration).Topic);
+        var compensationConfiguration = Assert.IsType<MessagingTaskConfiguration>(captured.CompensationDefinition!.Configuration);
+        Assert.Equal("Inventories.Release-Undo_v1", compensationConfiguration.Topic);
+        Assert.Equal("inventory-compensation", compensationConfiguration.RoutingScope);
         Assert.True(captured.CompensationDefinition.HasExecutionCondition);
         Assert.True(captured.CompensationDefinition.HasTransformation);
         Assert.Equal(OnErrorPolicy.Continue, captured.CompensationDefinition.OnErrorPolicy);

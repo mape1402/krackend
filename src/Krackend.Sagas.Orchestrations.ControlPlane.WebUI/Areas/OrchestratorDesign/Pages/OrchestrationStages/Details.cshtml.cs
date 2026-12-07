@@ -999,6 +999,7 @@ public sealed class DetailsModel : PageModel
         else if (task.Configuration is MessagingTaskConfiguration messaging)
         {
             payload["MessagingTopic"] = messaging.Topic ?? string.Empty;
+            payload["MessagingRoutingScope"] = messaging.RoutingScope ?? string.Empty;
             payload["MessagingVersion"] = messaging.Version.ToString();
             payload["HasMessagingSchemaValidation"] = messaging.HasSchemaValidation;
             payload["MessagingSchemaContractKey"] = messaging.SchemaBinding?.ContractKey ?? string.Empty;
@@ -1069,6 +1070,7 @@ public sealed class DetailsModel : PageModel
             else if (task.CompensationDefinition.Configuration is MessagingTaskConfiguration compMsg)
             {
                 payload["CompensationMessagingTopic"] = compMsg.Topic ?? string.Empty;
+                payload["CompensationMessagingRoutingScope"] = compMsg.RoutingScope ?? string.Empty;
                 payload["CompensationMessagingVersion"] = compMsg.Version.ToString();
                 payload["HasCompensationMessagingSchemaValidation"] = compMsg.HasSchemaValidation;
                 payload["CompensationMessagingSchemaContractKey"] = compMsg.SchemaBinding?.ContractKey ?? string.Empty;
@@ -1401,6 +1403,7 @@ public sealed class DetailsModel : PageModel
                     ? BuildValidation(input.MessagingResponseValidationDsl, input.MessagingResponseValidationErrorCode)
                     : null,
                 Topic = input.MessagingTopic.Trim(),
+                RoutingScope = NormalizeRoutingScope(input.MessagingRoutingScope),
                 Version = ParseSemanticVersion(input.MessagingVersion, new SemanticVersion(1, 0, 0)),
                 SchemaBinding = HasSchemaBinding(input.MessagingSchemaContractKey) || input.HasMessagingSchemaValidation ? CreateSchemaBinding(
                     ElementType.Task,
@@ -1457,6 +1460,7 @@ public sealed class DetailsModel : PageModel
                     ? BuildValidation(input.CompensationMessagingResponseValidationDsl, input.CompensationMessagingResponseValidationErrorCode)
                     : null,
                 Topic = input.CompensationMessagingTopic.Trim(),
+                RoutingScope = NormalizeRoutingScope(input.CompensationMessagingRoutingScope),
                 Version = ParseSemanticVersion(input.CompensationMessagingVersion, new SemanticVersion(1, 0, 0)),
                 SchemaBinding = HasSchemaBinding(input.CompensationMessagingSchemaContractKey) || input.HasCompensationMessagingSchemaValidation ? CreateSchemaBinding(
                     ElementType.Task,
@@ -1689,6 +1693,9 @@ public sealed class DetailsModel : PageModel
         return new SemanticVersion(Math.Max(0, major), Math.Max(0, minor), Math.Max(0, patch));
     }
 
+    private static string NormalizeRoutingScope(string value)
+        => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
     private static Id ParseId(string value)
     {
         return Ulid.TryParse(value, out var parsed)
@@ -1799,6 +1806,9 @@ public sealed class DetailsModel : PageModel
         [MaxLength(512)]
         public string MessagingTopic { get; set; } = string.Empty;
 
+        [MaxLength(256)]
+        public string MessagingRoutingScope { get; set; } = string.Empty;
+
         [RegularExpression(@"^\d+\.\d+\.\d+$", ErrorMessage = "Use semantic version format, for example 1.0.0.")]
         public string MessagingVersion { get; set; } = "1.0.0";
 
@@ -1902,6 +1912,9 @@ public sealed class DetailsModel : PageModel
 
         [MaxLength(512)]
         public string CompensationMessagingTopic { get; set; } = string.Empty;
+
+        [MaxLength(256)]
+        public string CompensationMessagingRoutingScope { get; set; } = string.Empty;
 
         [RegularExpression(@"^\d+\.\d+\.\d+$", ErrorMessage = "Use semantic version format, for example 1.0.0.")]
         public string CompensationMessagingVersion { get; set; } = "1.0.0";

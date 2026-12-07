@@ -10,6 +10,10 @@ public sealed class MessagingTaskConfigurationJsonModel : TaskConfigurationJsonM
     /// </summary>
     public string Topic { get; set; }
     /// <summary>
+    /// Gets or sets the optional provider-specific routing scope.
+    /// </summary>
+    public string RoutingScope { get; set; }
+    /// <summary>
     /// Gets or sets Version.
     /// </summary>
     public string Version { get; set; }
