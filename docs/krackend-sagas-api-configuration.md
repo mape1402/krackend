@@ -250,6 +250,32 @@ ButterMorph 2.1.5 is used in the designer and runtime. Mapping and condition des
 
 Artifact distribution routes are mapped separately with `MapOrchestratorRuntimeDistributionEndpoints` and `MapOrchestratorArtifactDeliveryEndpoints`. Their token, validation, delivery, and acknowledgement flows have their own contracts and authenticators; the optional REST API does not replace that configuration. The following tables inventory routes declared in this revision. Consult the linked code and corresponding types in the .NET index for parameters, request types, responses, and policies; operations do not all have the same responses or authorization guarantees.
 
+Both endpoint modules have library-owned feature flags. The Control Plane application library
+binds `ControlPlane:Distribution:Endpoints:Enabled`; the Runtime library binds
+`Runtime:Distribution:Endpoints:Enabled`. Both default to `true` for upgrade compatibility.
+When one is `false`, its `Map...Endpoints()` extension registers no routes at all, so requests
+resolve as `404`. Keep the mapping calls unconditional in the host and control exposure through
+configuration:
+
+```json
+{
+  "ControlPlane": {
+    "Distribution": {
+      "Endpoints": {
+        "Enabled": false
+      }
+    }
+  },
+  "Runtime": {
+    "Distribution": {
+      "Endpoints": {
+        "Enabled": false
+      }
+    }
+  }
+}
+```
+
 The handler parameters column reproduces the handler signature: `[FromServices]` identifies server-injected dependencies, `CancellationToken` represents request cancellation, and `[FromBody]` marks an explicit body. Other parameters are bound according to ASP.NET Core rules and route keys. Specific responses and errors depend on each handler.
 
 In the Runtime API, `readGroup`, `instancesGroup`, `manageGroup`, and `applyGroup` apply `ReadPolicy`, `InstancesReadPolicy`, `ManagePolicy`, and `ArtifactApplyPolicy`, respectively. In the Control Plane API, `readGroup` uses `ReadPolicy`; `writeGroup`, `DesignWritePolicy`; `releaseGroup` and `executeGroup`, `ReleaseExecutePolicy`; and the security `manageGroup`, `SecurityManagePolicy`. The global `AuthorizationPolicy`, when configured, applies to the root group. Independent distribution routes do not automatically inherit these options.
@@ -14308,8 +14334,6 @@ Displays runtime artifacts and allows operators to request ingress standup again
 - `Task<IActionResult> OnGetGroupsAsync(int page = 1, int pageSize = 25, string search = "", CancellationToken cancellationToken = default)` — Searches orchestration groups in the configured storage.
 - `Task<IActionResult> OnGetHistoryAsync(string artifactId, int page = 1, int pageSize = 25, CancellationToken cancellationToken = default)` — Returns a page of deployment history for an artifact.
 - `Task<IActionResult> OnGetVersionsAsync(string orchestrationKey, int page = 1, int pageSize = 25, string search = "", CancellationToken cancellationToken = default)` — Returns a page of versions belonging to one orchestration.
-- `Task<IActionResult> OnPostImportCandidateAsync(IFormFile candidatePackage, CancellationToken cancellationToken = default)` — Imports a portable runtime artifact through the normal deployment pipeline.
-- `Task<IActionResult> OnPostInspectCandidateAsync(IFormFile candidatePackage, CancellationToken cancellationToken = default)` — Inspects a portable runtime package before an operator applies it.
 - `Task<IActionResult> OnPostRequestStandupAsync(string artifactId, CancellationToken cancellationToken = default)` — Requests local and peer replicas to stand up the selected ready artifact.
 
 #### `class Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Dashboard.IndexModel`

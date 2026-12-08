@@ -13,6 +13,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ------
 
+## [v6.6.1] - 2026-12-08
+
+### Added
+
+- Add library-owned feature flags for the complete Control Plane and Runtime artifact-distribution endpoint modules.
+
+### Changed
+
+- Keep host endpoint mapping unconditional while allowing configuration to omit every Control Plane-to-Runtime push, pull, token, acknowledgement, and deployment route.
+
+### Removed
+
+- Remove the Runtime artifact import-candidate action, inspection dialog, and apply workflow from the Runtime Web UI.
+
+### Upgrade notes
+
+- This patch requires no database migration. Distribution endpoints remain enabled by default for upgrade compatibility. Set `ControlPlane:Distribution:Endpoints:Enabled` or `Runtime:Distribution:Endpoints:Enabled` to `false` to prevent the corresponding library from registering any communication route; disabled routes resolve as `404`.
+
+------
+
 ## [v6.6.0] - 2026-12-06
 
 ### Added

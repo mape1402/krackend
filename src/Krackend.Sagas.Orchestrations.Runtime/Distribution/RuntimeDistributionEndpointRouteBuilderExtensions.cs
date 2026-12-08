@@ -4,6 +4,8 @@ using Krackend.Sagas.Orchestrations.Abstractions.Distribution.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.Distribution;
 
@@ -17,6 +19,15 @@ public static class RuntimeDistributionEndpointRouteBuilderExtensions
     /// </summary>
     public static IEndpointRouteBuilder MapOrchestratorRuntimeDistributionEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        ArgumentNullException.ThrowIfNull(endpoints);
+
+        var options = endpoints.ServiceProvider
+            .GetService<IOptions<RuntimeDistributionEndpointOptions>>()?.Value;
+        if (options?.Enabled == false)
+        {
+            return endpoints;
+        }
+
         endpoints.MapPost("/runtime/distribution/connect/token", async (
             ConnectionTokenRequest request,
             IRuntimeConnectionTokenIssuer tokenIssuer,

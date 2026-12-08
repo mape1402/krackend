@@ -8,7 +8,6 @@
     const gridSearch = grid.querySelector('[data-grid-search]');
     const gridToolbar = grid.querySelector('.z-toolbar');
     const viewControls = root.querySelector('.od-runtime-view-controls');
-    const importAction = root.querySelector('.od-artifact-import-action');
     const toolbarEnd = document.createElement('div');
     toolbarEnd.className = 'od-artifact-toolbar-end';
     const gridCount = document.createElement('span');
@@ -33,10 +32,7 @@
     const placeToolbarEnd = showCards => {
         const target = showCards ? cardToolbar : gridToolbar;
         if (target) target.append(toolbarEnd);
-        // Keep catalog actions predictable: action first, then the factual
-        // loaded count, then the current view selector at the far right.
         toolbarEnd.replaceChildren();
-        if (importAction) toolbarEnd.append(importAction);
         toolbarEnd.append(gridCount);
         if (viewControls) toolbarEnd.append(viewControls);
     };
@@ -156,45 +152,6 @@
         else if (gridSearch.value !== search.value) { gridSearch.value = search.value; gridSearch.dispatchEvent(new Event('input', { bubbles: true })); }
     };
     root.querySelectorAll('[data-artifact-view]').forEach(button => button.addEventListener('click', () => setView(button)));
-    const importModal = document.getElementById('artifactImportModal');
-    const importForm = document.getElementById('artifact-import-form');
-    const importFile = importForm?.querySelector('input[type="file"]');
-    const importInspect = importModal?.querySelector('[data-artifact-import-inspect]');
-    const importApply = importModal?.querySelector('[data-artifact-import-apply]');
-    const importSummary = importForm?.querySelector('[data-artifact-import-summary]');
-    const importMessage = importForm?.querySelector('[data-artifact-import-message]');
-    const resetImportInspection = () => {
-        if (importApply) importApply.disabled = true;
-        if (importSummary) { importSummary.hidden = true; importSummary.replaceChildren(); }
-        if (importMessage) importMessage.textContent = '';
-    };
-    root.querySelector('[data-artifact-import-open]')?.addEventListener('click', () => { resetImportInspection(); importModal?.open(); });
-    importFile?.addEventListener('change', resetImportInspection);
-    importInspect?.addEventListener('click', async () => {
-        resetImportInspection();
-        if (!importForm || !importFile?.files?.length) {
-            if (importMessage) importMessage.textContent = 'Choose a runtime artifact package first.';
-            return;
-        }
-        importInspect.disabled = true;
-        importInspect.textContent = 'Inspecting…';
-        try {
-            const response = await fetch(importForm.dataset.inspectUrl, { method: 'POST', body: new FormData(importForm) });
-            const result = await response.json();
-            if (!response.ok) throw new Error(result.message || 'The package could not be inspected.');
-            const details = [['Orchestration', result.orchestrationKey], ['Version', result.version], ['Artifact', result.artifactType],
-                ['Strategy', result.releaseStrategy], ['Exported', `${result.exportedOnUtc} UTC`]];
-            details.forEach(([label, value]) => importSummary.append(make('dt', '', label), make('dd', '', String(value || '-'))));
-            importSummary.hidden = false;
-            importMessage.textContent = 'Package integrity verified. It is ready to apply.';
-            importApply.disabled = false;
-        } catch (error) {
-            importMessage.textContent = error.message || 'The package could not be inspected.';
-        } finally {
-            importInspect.disabled = false;
-            importInspect.textContent = 'Inspect package';
-        }
-    });
     placeToolbarEnd(false);
     try { if (localStorage.getItem('krackend-runtime-artifact-view') === 'cards') setView(root.querySelector('[data-artifact-view="cards"]')); } catch { }
 

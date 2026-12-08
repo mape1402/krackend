@@ -3,17 +3,49 @@ using System.Text.Json;
 using Krackend.Sagas.Orchestrations.Abstractions.Distribution;
 using Krackend.Sagas.Orchestrations.Abstractions.Distribution.Security;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Distribution;
+using Krackend.Sagas.Orchestrations.Runtime.DependencyInjection;
 using Krackend.Sagas.Orchestrations.Runtime.Distribution;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using NSubstitute;
 
 namespace Krackend.Sagas.Orchestrations.Tests;
 
 public sealed class DistributionEndpointRouteBuilderTests
 {
+    [Fact]
+    public async Task ControlPlaneDistributionEndpointsAreNotRegisteredWhenDisabledByLibraryConfiguration()
+    {
+        await using var app = BuildApp(
+            services => services.AddOrchestratorDistributionApplication(),
+            endpoints => endpoints.MapOrchestratorArtifactDeliveryEndpoints(),
+            builder =>
+            {
+                builder.Configuration[$"{ArtifactDeliveryEndpointOptions.ConfigurationSectionName}:Enabled"] = "false";
+                builder.Host.UseDefaultServiceProvider(options => options.ValidateOnBuild = false);
+            });
+
+        Assert.DoesNotContain(RoutePatterns(app), route => route.StartsWith("/distribution/", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RuntimeDistributionEndpointsAreNotRegisteredWhenDisabledByLibraryConfiguration()
+    {
+        await using var app = BuildApp(
+            services => services.AddKrackendOrchestrationsRuntime(),
+            endpoints => endpoints.MapOrchestratorRuntimeDistributionEndpoints(),
+            builder =>
+            {
+                builder.Configuration[$"{RuntimeDistributionEndpointOptions.ConfigurationSectionName}:Enabled"] = "false";
+                builder.Host.UseDefaultServiceProvider(options => options.ValidateOnBuild = false);
+            });
+
+        Assert.DoesNotContain(RoutePatterns(app), route => route.StartsWith("/runtime/", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task ControlPlaneDistributionEndpointsHandleTokenValidationPushPullAndAck()
     {
@@ -254,14 +286,25 @@ public sealed class DistributionEndpointRouteBuilderTests
         Assert.Equal(StatusCodes.Status400BadRequest, (await Invoke(app, "POST", "/runtime/artifacts/deploy", "")).StatusCode);
     }
 
-    private static WebApplication BuildApp(Action<IServiceCollection> configureServices, Action<IEndpointRouteBuilder> map)
+    private static WebApplication BuildApp(
+        Action<IServiceCollection> configureServices,
+        Action<IEndpointRouteBuilder> map,
+        Action<WebApplicationBuilder>? configureBuilder = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        configureBuilder?.Invoke(builder);
         configureServices(builder.Services);
         var app = builder.Build();
         map(app);
         return app;
     }
+
+    private static string[] RoutePatterns(WebApplication app)
+        => ((IEndpointRouteBuilder)app).DataSources
+            .SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Select(endpoint => endpoint.RoutePattern.RawText ?? string.Empty)
+            .ToArray();
 
     private static async Task<EndpointInvocationResult> Invoke(
         WebApplication app,

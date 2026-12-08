@@ -3,8 +3,6 @@ using Krackend.Sagas.Orchestrations.Abstractions.Runtime;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime.Storage;
 using Krackend.Sagas.Orchestrations.Runtime.Distribution;
 using Krackend.Sagas.Orchestrations.Runtime.Gossip;
-using Microsoft.AspNetCore.Http;
-using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -60,66 +58,6 @@ public sealed class IndexModel : PageModel
         {
             SetMessage("Artifact export failed", exception.Message, "error");
             return RedirectToPage(new { orchestrationKey = OrchestrationKey });
-        }
-    }
-
-    /// <summary>Imports a portable runtime artifact through the normal deployment pipeline.</summary>
-    public async Task<IActionResult> OnPostImportCandidateAsync(IFormFile candidatePackage, CancellationToken cancellationToken = default)
-    {
-        if (candidatePackage is null || candidatePackage.Length == 0)
-        {
-            SetMessage("Artifact import failed", "Choose a runtime artifact package first.", "warning");
-            return RedirectToPage();
-        }
-
-        try
-        {
-            using var reader = new StreamReader(candidatePackage.OpenReadStream());
-            var packageJson = await reader.ReadToEndAsync(cancellationToken);
-            var importedBy = User?.Identity?.Name;
-            var result = await _artifactTransferService.ImportAsync(
-                packageJson,
-                string.IsNullOrWhiteSpace(importedBy) ? "runtime-ui" : importedBy,
-                cancellationToken);
-            SetMessage(
-                result.Accepted ? "Artifact candidate applied" : "Artifact candidate rejected",
-                result.Message,
-                result.Accepted ? "success" : "warning");
-        }
-        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or JsonException)
-        {
-            SetMessage("Artifact import failed", exception.Message, "error");
-        }
-
-        return RedirectToPage();
-    }
-
-    /// <summary>Inspects a portable runtime package before an operator applies it.</summary>
-    public async Task<IActionResult> OnPostInspectCandidateAsync(IFormFile candidatePackage, CancellationToken cancellationToken = default)
-    {
-        if (candidatePackage is null || candidatePackage.Length == 0)
-        {
-            return BadRequest(new { message = "Choose a runtime artifact package first." });
-        }
-
-        try
-        {
-            using var reader = new StreamReader(candidatePackage.OpenReadStream());
-            var packageJson = await reader.ReadToEndAsync(cancellationToken);
-            var inspection = _artifactTransferService.Inspect(packageJson);
-            return new JsonResult(new
-            {
-                sourceArtifactId = inspection.SourceArtifactId,
-                orchestrationKey = inspection.OrchestrationKey,
-                inspection.Version,
-                artifactType = inspection.ArtifactType,
-                releaseStrategy = inspection.ReleaseStrategy,
-                exportedOnUtc = inspection.ExportedOnUtc.ToString("yyyy-MM-dd HH:mm:ss")
-            });
-        }
-        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or JsonException)
-        {
-            return BadRequest(new { message = exception.Message });
         }
     }
 
