@@ -70,6 +70,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.DependencyInjection
             services.TryAddScoped<IMessagingIngressConfigurationSelector, DefaultMessagingIngressConfigurationSelector>();
             services.TryAddScoped<IMessagingIngressAdapter, DefaultMessagingAdapter>();
             services.TryAddScoped<IIntakeBuffer, DefaultIntakeBuffer>();
+            services.AddOptions<RuntimeDistributionEndpointOptions>()
+                .BindConfiguration(RuntimeDistributionEndpointOptions.ConfigurationSectionName);
             services.AddOptions<RuntimeOperationalOptions>().BindConfiguration("Runtime:Operations");
             services.AddOptions<RuntimeHealthOptions>().BindConfiguration("Runtime:Health");
             services.AddOptions<RuntimeReconciliationOptions>().BindConfiguration("Runtime:Reconciliation");

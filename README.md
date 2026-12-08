@@ -12,6 +12,12 @@ Modular backend building blocks for .NET services and orchestration runtimes.
 
 Krackend runtime libraries, hosts, and samples target .NET 10. Applications consuming these packages require .NET 10 or later. The Roslyn analyzer retains its compatible `netstandard2.0` target.
 
+## Version 6.6.1 patch
+
+`v6.6.1` removes Runtime-side artifact candidate import from the operator UI and adds library-owned switches for the complete Control Plane and Runtime distribution endpoint modules. Hosts keep their endpoint mapping calls unchanged. When either switch is disabled, the corresponding library registers no push, pull, token, acknowledgement, or deployment routes, so those addresses resolve as `404` rather than remaining exposed behind an authorization response.
+
+The switches are enabled by default for upgrade compatibility. Set `ControlPlane:Distribution:Endpoints:Enabled` or `Runtime:Distribution:Endpoints:Enabled` to `false` to remove the respective communication surface. This patch requires no database migration.
+
 ## Version 6.6 highlights
 
 `v6.6.0` introduces explicit compensation roadmaps as a first-class orchestration model. Forward stages, tasks, triggers, and parallel groups can be linked to reverse-ordered compensation elements, while compensation-only work can be inserted before, between, or after the forward backbone. The Runtime persists and resumes the resulting compensation plan independently of the legacy per-task compensation path.
@@ -752,6 +758,12 @@ builder.Services.AddOrchestratorControlPlane(options =>
 app.MapOrchestratorArtifactDeliveryEndpoints();
 app.MapKrackendOrchestrationsControlPlaneApi();
 ```
+
+The distribution endpoint modules are controlled by library-owned feature flags and remain enabled by default. Set
+`ControlPlane:Distribution:Endpoints:Enabled` or `Runtime:Distribution:Endpoints:Enabled`
+to `false` to prevent the corresponding library from registering any Control Plane ↔ Runtime
+HTTP routes. Hosts keep their `MapOrchestratorArtifactDeliveryEndpoints()` and
+`MapOrchestratorRuntimeDistributionEndpoints()` calls unconditional.
 
 See [docs/krackend-sagas-api-configuration.md](docs/krackend-sagas-api-configuration.md) for the current Sagas package, API, configuration, endpoint, Redis, storage, and host-integration reference. See [docs/sagas-orchestrations-end-to-end.md](docs/sagas-orchestrations-end-to-end.md) for the Orchestrator walkthrough with models, lifecycle steps, distribution flow, runtime execution, playbooks, risks, and diagnostics. The older [docs/sagas-orchestrations.md](docs/sagas-orchestrations.md) includes historical package names and examples.
 

@@ -4,6 +4,8 @@ using Krackend.Sagas.Orchestrations.Abstractions.Distribution.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Distribution;
 
@@ -11,6 +13,15 @@ public static class ArtifactDeliveryEndpointRouteBuilderExtensions
 {
     public static IEndpointRouteBuilder MapOrchestratorArtifactDeliveryEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        ArgumentNullException.ThrowIfNull(endpoints);
+
+        var options = endpoints.ServiceProvider
+            .GetService<IOptions<ArtifactDeliveryEndpointOptions>>()?.Value;
+        if (options?.Enabled == false)
+        {
+            return endpoints;
+        }
+
         endpoints.MapPost("/distribution/connect/token", async (
             ConnectionTokenRequest request,
             IControlPlaneConnectionTokenIssuer tokenIssuer,

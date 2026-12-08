@@ -11,6 +11,8 @@ public static class ServiceCollectionExtensions
 {
     public static IServiceCollection AddOrchestratorDistributionApplication(this IServiceCollection services)
     {
+        services.AddOptions<ArtifactDeliveryEndpointOptions>()
+            .BindConfiguration(ArtifactDeliveryEndpointOptions.ConfigurationSectionName);
         services.AddScoped<IDistributionEnvironmentApplicationService, DistributionEnvironmentApplicationService>();
         services.AddScoped<IRuntimeNodeApplicationService, RuntimeNodeApplicationService>();
         services.AddHttpClient<IRuntimeNodeConnectionApplicationService, RuntimeNodeConnectionApplicationService>();
