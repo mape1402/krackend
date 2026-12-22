@@ -387,7 +387,11 @@ public sealed class RestApiEndpointRouteBuilderTests
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, detailed.StatusCode);
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, ready.StatusCode);
         Assert.Equal(StatusCodes.Status200OK, live.StatusCode);
-        Assert.Contains("dispatch backlog is stalled", detailed.Body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("dispatch backlog is stalled", detailed.Body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("backlog:dispatch", ready.Body, StringComparison.OrdinalIgnoreCase);
+        using var summary = JsonDocument.Parse(detailed.Body);
+        Assert.Equal("Unhealthy", summary.RootElement.GetProperty("status").GetString());
+        Assert.Equal(2, summary.RootElement.EnumerateObject().Count());
     }
 
     [Fact]

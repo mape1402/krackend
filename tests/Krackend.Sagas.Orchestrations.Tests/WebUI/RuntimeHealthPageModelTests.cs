@@ -1,6 +1,12 @@
 using Krackend.Sagas.Orchestrations.Runtime.Health;
 using Krackend.Sagas.Orchestrations.Runtime.Replication;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Options;
+using System.Security.Claims;
+using Krackend.Sagas.Orchestrations.Runtime.WebUI;
 using NSubstitute;
 using RuntimeHealthIndexModel = Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Health.IndexModel;
 
@@ -21,7 +27,7 @@ public sealed class RuntimeHealthPageModelTests
         health.Current.Returns(snapshot);
 
         var history = Substitute.For<IRuntimeHealthHistoryStore>();
-        var result = Assert.IsType<JsonResult>(await new RuntimeHealthIndexModel(
+        var result = Assert.IsType<JsonResult>(await CreatePage(
             health,
             history,
             TimeProvider.System).OnGetSnapshotAsync());
@@ -70,7 +76,7 @@ public sealed class RuntimeHealthPageModelTests
                 new RuntimeReplicaMemberSnapshot("replica-b", "replica-b", "boot-b", RuntimeReplicaMemberStatus.Alive, now, now)
             ]));
 
-        var page = new RuntimeHealthIndexModel(
+        var page = CreatePage(
             health, history, TimeProvider.System, replicaResources: resources, replicaIdentity: identity,
             replicaDiagnostics: diagnostics);
         var result = Assert.IsType<JsonResult>(await page.OnGetSnapshotAsync());
@@ -104,7 +110,7 @@ public sealed class RuntimeHealthPageModelTests
                 1,
                 0)]);
 
-        var page = new RuntimeHealthIndexModel(health, history, TimeProvider.System);
+        var page = CreatePage(health, history, TimeProvider.System);
         var result = Assert.IsType<JsonResult>(await page.OnGetHistoryAsync(720));
         var json = System.Text.Json.JsonSerializer.Serialize(result.Value);
 
@@ -138,7 +144,7 @@ public sealed class RuntimeHealthPageModelTests
         diagnostics.BufferedCount.Returns(2);
         diagnostics.DroppedCount.Returns(4);
 
-        var page = new RuntimeHealthIndexModel(
+        var page = CreatePage(
             health,
             history,
             TimeProvider.System,
@@ -159,5 +165,25 @@ public sealed class RuntimeHealthPageModelTests
             RuntimeLogIncidentSeverity.Error,
             "dispatch",
             Arg.Any<CancellationToken>());
+    }
+
+    private static RuntimeHealthIndexModel CreatePage(
+        IRuntimeHealthSnapshotProvider health, IRuntimeHealthHistoryStore history, TimeProvider clock,
+        IRuntimeLogIncidentStore? logIncidents = null, IRuntimeLogIncidentDiagnostics? logDiagnostics = null,
+        IRuntimeReplicaResourceStore? replicaResources = null, IRuntimeReplicaIdentity? replicaIdentity = null,
+        IRuntimeReplicaDiagnostics? replicaDiagnostics = null)
+    {
+        var authorization = Substitute.For<IAuthorizationService>();
+        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), "diagnostics")
+            .Returns(AuthorizationResult.Success());
+        return new RuntimeHealthIndexModel(health, history, clock, logIncidents, logDiagnostics,
+            replicaResources, replicaIdentity, replicaDiagnostics, authorization,
+            Options.Create(new OrchestratorRuntimeWebUIOptions { DiagnosticsPolicy = "diagnostics" }))
+        {
+            PageContext = new PageContext
+            {
+                HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([], "host")) }
+            }
+        };
     }
 }

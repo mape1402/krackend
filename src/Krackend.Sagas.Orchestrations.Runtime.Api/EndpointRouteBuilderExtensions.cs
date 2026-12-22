@@ -51,6 +51,13 @@ public static class EndpointRouteBuilderExtensions
         group.MapGet("/health/ready", ([FromServices] IRuntimeHealthSnapshotProvider health) =>
             HealthResult(health.Current));
         group.MapGet("/health/live", () => Results.Ok(new { status = "Alive" }));
+        var healthDetails = group.MapGet("/health/details", ([FromServices] IRuntimeHealthSnapshotProvider health) =>
+            Results.Ok(health.Current));
+        if (string.IsNullOrWhiteSpace(options.Authorization.DiagnosticsReadPolicy))
+            healthDetails.RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireAssertion(_ => false));
+        else
+            healthDetails.RequireAuthorization(options.Authorization.DiagnosticsReadPolicy)
+                .RequireAuthorization(policy => policy.RequireAuthenticatedUser());
         MapDiagnostics(group, options);
         MapArtifacts(group, options);
         MapIngresses(group, options);
@@ -63,7 +70,7 @@ public static class EndpointRouteBuilderExtensions
     private static IResult HealthResult(RuntimeHealthSnapshot snapshot)
     {
         var available = snapshot.Status is not RuntimeHealthStatus.Unhealthy and not RuntimeHealthStatus.Closed;
-        return Results.Json(snapshot, statusCode: available
+        return Results.Json(new RuntimeHealthSummary(snapshot.ObservedOnUtc, snapshot.Status), statusCode: available
             ? StatusCodes.Status200OK
             : StatusCodes.Status503ServiceUnavailable);
     }

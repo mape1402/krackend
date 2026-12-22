@@ -4,6 +4,9 @@ using Krackend.Sagas.Orchestrations.Runtime.Health;
 using Krackend.Sagas.Orchestrations.Runtime.Replication;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Options;
+using Krackend.Sagas.Orchestrations.WebUI.Shell.Authentication;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Health;
 
@@ -16,13 +19,31 @@ public sealed class IndexModel(
     IRuntimeLogIncidentDiagnostics? logDiagnostics = null,
     IRuntimeReplicaResourceStore? replicaResources = null,
     IRuntimeReplicaIdentity? replicaIdentity = null,
-    IRuntimeReplicaDiagnostics? replicaDiagnostics = null) : PageModel
+    IRuntimeReplicaDiagnostics? replicaDiagnostics = null,
+    IAuthorizationService? authorization = null,
+    IOptions<OrchestratorRuntimeWebUIOptions>? options = null) : PageModel
 {
-    public void OnGet() { }
+    /// <summary>Gets whether the host policy authorizes this viewer to load diagnostic details.</summary>
+    public bool CanViewDiagnostics { get; private set; }
+
+    /// <summary>Gets basic availability without exposing internal messages or identifiers.</summary>
+    public RuntimeHealthSummary Summary { get; private set; } = new(DateTime.MinValue, RuntimeHealthStatus.Unknown);
+
+    /// <summary>Loads a safe availability view and evaluates access to the detailed dashboard.</summary>
+    public async Task OnGetAsync()
+    {
+        var snapshot = health.Current;
+        Summary = new(snapshot.ObservedOnUtc, snapshot.Status);
+        CanViewDiagnostics = await CanReadDiagnostics();
+    }
+
+    private Task<bool> CanReadDiagnostics() => authorization!.CanReadSensitiveDetailsAsync(
+        User, options?.Value.DiagnosticsPolicy!);
 
     /// <summary>Returns the latest snapshot with resource capacity aggregated across active replicas.</summary>
     public async Task<IActionResult> OnGetSnapshotAsync(CancellationToken cancellationToken = default)
     {
+        if (!await CanReadDiagnostics()) return Forbid();
         var snapshot = health.Current;
         if (replicaResources is null || replicaIdentity is null)
             return new JsonResult(snapshot);
@@ -81,6 +102,7 @@ public sealed class IndexModel(
         string? search = null,
         CancellationToken cancellationToken = default)
     {
+        if (!await CanReadDiagnostics()) return Forbid();
         var normalizedHours = NormalizeHours(hours);
         var toUtc = clock.GetUtcNow().UtcDateTime;
         var fromUtc = toUtc.AddHours(-normalizedHours);
@@ -120,6 +142,7 @@ public sealed class IndexModel(
         int hours = 1,
         CancellationToken cancellationToken = default)
     {
+        if (!await CanReadDiagnostics()) return Forbid();
         var normalizedHours = NormalizeHours(hours);
         var bucketMinutes = BucketMinutes(normalizedHours);
         var toUtc = clock.GetUtcNow().UtcDateTime;

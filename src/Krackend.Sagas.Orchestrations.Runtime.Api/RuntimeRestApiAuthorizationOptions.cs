@@ -10,6 +10,9 @@ public sealed class RuntimeRestApiAuthorizationOptions
     /// </summary>
     public string ReadPolicy { get; set; } = string.Empty;
 
+    /// <summary>Gets or sets the host policy for full health diagnostics. Empty denies detailed access.</summary>
+    public string DiagnosticsReadPolicy { get; set; } = string.Empty;
+
     /// <summary>
     /// Gets or sets the policy required by runtime instance diagnostics endpoints.
     /// </summary>

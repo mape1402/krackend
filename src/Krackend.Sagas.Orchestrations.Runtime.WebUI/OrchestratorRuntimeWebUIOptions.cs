@@ -15,6 +15,9 @@ public sealed class OrchestratorRuntimeWebUIOptions
     /// <summary>Optional authorization policy for operator actions in the runtime UI.</summary>
     public string ManagePolicy { get; set; } = string.Empty;
 
+    /// <summary>Host policy for internal health diagnostics. Empty denies detailed access.</summary>
+    public string DiagnosticsPolicy { get; set; } = string.Empty;
+
     /// <summary>
     /// Gets the visual theme and branding options used by the Runtime Web UI.
     /// </summary>
@@ -33,6 +36,7 @@ public sealed class OrchestratorRuntimeWebUIOptions
 
         RoutePrefix = source.RoutePrefix;
         ManagePolicy = source.ManagePolicy;
+        DiagnosticsPolicy = source.DiagnosticsPolicy;
         Theme.ApplyFrom(source.Theme);
     }
 }
