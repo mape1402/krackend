@@ -1,0 +1,224 @@
+using System.Net;
+using System.Security.Claims;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using Krackend.Sagas.Orchestrations.ControlPlane.Api;
+using CPDesign = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
+using CPDistribution = Krackend.Sagas.Orchestrations.ControlPlane.Application.Distribution;
+using CPSecurity = Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using NSubstitute;
+
+namespace Krackend.Sagas.Orchestrations.Tests.Security;
+
+/// <summary>Verifies audit identities at the actual Control Plane HTTP boundary before service effects.</summary>
+public sealed class ControlPlaneApiActorTests
+{
+    [Theory]
+    [InlineData("release")]
+    [InlineData("push")]
+    [InlineData("request")]
+    [InlineData("abandon")]
+    [InlineData("approve")]
+    [InlineData("reject")]
+    [InlineData("abort")]
+    [InlineData("apply")]
+    [InlineData("team-status")]
+    public async Task AuditWritersUseOnlyAuthenticatedIdentityClaims(string operation)
+    {
+        var principal = new ClaimsPrincipal([
+            new ClaimsIdentity([new Claim("oid", "untrusted-identity")]),
+            new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "signed-in-user")], "test")]);
+        await using var host = await BuildHostAsync(principal);
+
+        using var response = await SendAsync(host.App, operation);
+
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        Assert.Equal("signed-in-user", host.RecordedActor(operation));
+    }
+
+    [Theory]
+    [InlineData("release")]
+    [InlineData("push")]
+    [InlineData("request")]
+    [InlineData("abandon")]
+    [InlineData("approve")]
+    [InlineData("reject")]
+    [InlineData("abort")]
+    [InlineData("apply")]
+    [InlineData("team-status")]
+    public async Task AuthenticatedIdentityWithoutActorCannotFallBackToSubmittedActor(string operation)
+    {
+        var principal = new ClaimsPrincipal([
+            new ClaimsIdentity([new Claim("oid", "untrusted-identity")]),
+            new ClaimsIdentity([], "test")]);
+        await using var host = await BuildHostAsync(principal);
+
+        using var response = await SendAsync(host.App, operation);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        host.AssertNoEffects();
+        Assert.DoesNotContain("untrusted-identity", await response.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData("blank")]
+    [InlineData("control")]
+    [InlineData("long")]
+    public async Task InvalidAuthenticatedReleaseActorIsDeniedBeforeCreate(string invalid)
+    {
+        var value = invalid switch { "blank" => " ", "control" => "user\nadmin", _ => new string('a', 129) };
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim("oid", value), new Claim(ClaimTypes.NameIdentifier, "secondary-id")], "test"));
+        await using var host = await BuildHostAsync(principal);
+
+        using var response = await SendAsync(host.App, "release");
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        host.AssertNoEffects();
+    }
+
+    [Theory]
+    [InlineData("oid", "object-id")]
+    [InlineData(ClaimTypes.NameIdentifier, "name-id")]
+    [InlineData("sub", "subject-id")]
+    [InlineData(ClaimTypes.Name, "identity-name")]
+    public async Task ReleaseUsesAvailableAuthenticatedClaim(string claim, string actor)
+    {
+        await using var host = await BuildHostAsync(new ClaimsPrincipal(new ClaimsIdentity([new Claim(claim, actor)], "test")));
+        using var response = await SendAsync(host.App, "release");
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal(actor, host.RecordedActor("release"));
+        var input = Assert.IsType<CPDistribution.CreateReleaseInput>(Assert.Single(host.Releases.ReceivedCalls()).GetArguments()[0]);
+        Assert.Equal("artifact", input.ArtifactId);
+        Assert.Equal("Direct", input.Strategy);
+        Assert.Equal(["node"], input.RuntimeNodeIds);
+        Assert.Equal("notes", input.Notes);
+    }
+
+    [Fact]
+    public async Task AuthenticatedClaimPriorityAndBoundaryArePreserved()
+    {
+        var actor = new string('a', 128);
+        await using var host = await BuildHostAsync(new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim("oid", actor), new Claim(ClaimTypes.NameIdentifier, "secondary-id"),
+            new Claim("sub", "subject-id"), new Claim(ClaimTypes.Name, "name")], "test")));
+        using var response = await SendAsync(host.App, "release");
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal(actor, host.RecordedActor("release"));
+    }
+
+    [Theory]
+    [InlineData("release", "forged-actor", "forged-actor")]
+    [InlineData("release", " ", "web-ui")]
+    [InlineData("push", "forged-actor", "forged-actor")]
+    [InlineData("push", " ", "api")]
+    public async Task ExplicitAnonymousHostRetainsLegacyActorCompatibility(string operation, string submitted, string expected)
+    {
+        await using var host = await BuildHostAsync(new ClaimsPrincipal(), requireAuthentication: false);
+        using var response = await SendAsync(host.App, operation, submitted);
+        Assert.True(response.IsSuccessStatusCode);
+        Assert.Equal(expected, host.RecordedActor(operation));
+    }
+
+    [Fact]
+    public async Task MissingAuthenticationStillRequiresHostAuthorization()
+    {
+        await using var host = await BuildHostAsync(new ClaimsPrincipal());
+        using var response = await SendAsync(host.App, "release");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        host.AssertNoEffects();
+    }
+
+    private static async Task<Host> BuildHostAsync(ClaimsPrincipal principal, bool requireAuthentication = true)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(principal);
+        builder.Services.AddAuthentication("actor-test").AddScheme<AuthenticationSchemeOptions, PrincipalAuthenticationHandler>("actor-test", _ => { });
+        builder.Services.AddAuthorization(options => options.AddPolicy("writers", policy => policy.RequireAuthenticatedUser()));
+        var reviews = Substitute.For<CPDesign.IOrchestrationVersionReviewApplicationService>();
+        var versions = Substitute.For<CPDesign.IOrchestrationVersionApplicationService>();
+        var releases = Substitute.For<CPDistribution.IReleaseApplicationService>();
+        var delivery = Substitute.For<CPDistribution.IArtifactDeliveryApplicationService>();
+        var teams = Substitute.For<CPSecurity.ITeamApplicationService>();
+        builder.Services.AddSingleton(reviews);
+        builder.Services.AddSingleton(versions);
+        builder.Services.AddSingleton(releases);
+        builder.Services.AddSingleton(delivery);
+        builder.Services.AddSingleton(teams);
+        var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapKrackendOrchestrationsControlPlaneApi(options =>
+        {
+            options.RoutePrefix = "/api/control";
+            if (requireAuthentication) options.AuthorizationPolicy = "writers";
+        });
+        await app.StartAsync();
+        return new Host(app, reviews, versions, releases, delivery, teams);
+    }
+
+    private static async Task<HttpResponseMessage> SendAsync(WebApplication app, string operation, string actor = "forged-actor")
+    {
+        var path = operation switch
+        {
+            "release" => "/distribution/releases",
+            "push" => "/distribution/release-targets/target/push",
+            "request" => "/design/versions/version/reviews",
+            "abandon" => "/design/versions/version/abandon",
+            "team-status" => "/security/teams/team/status",
+            _ => $"/design/reviews/review/{operation}"
+        };
+        object body = operation == "release"
+            ? new CPDistribution.CreateReleaseInput("artifact", actor, "Direct", ["node"], "notes")
+            : new { actor, isActive = false, operation = 0, comment = "comment", version = "1.0.0", versionLabel = "v1", description = "description", notes = "notes" };
+        using var client = app.GetTestClient();
+        return await client.PostAsync("/api/control" + path, new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"));
+    }
+
+    private sealed record Host(WebApplication App, CPDesign.IOrchestrationVersionReviewApplicationService Reviews,
+        CPDesign.IOrchestrationVersionApplicationService Versions, CPDistribution.IReleaseApplicationService Releases,
+        CPDistribution.IArtifactDeliveryApplicationService Delivery, CPSecurity.ITeamApplicationService Teams) : IAsyncDisposable
+    {
+        public string? RecordedActor(string operation)
+        {
+            object service = operation switch { "release" => Releases, "push" => Delivery, "abandon" => Versions, "team-status" => Teams, _ => Reviews };
+            var arguments = Assert.Single(service.ReceivedCalls()).GetArguments();
+            if (operation == "push") return Assert.IsType<string>(arguments[1]);
+            var command = arguments[0]!;
+            var name = operation switch
+            {
+                "release" or "request" => "RequestedBy", "abandon" => "AbandonedBy", "approve" => "ApprovedBy",
+                "reject" => "RejectedBy", "abort" => "AbortedBy", "apply" => "AppliedBy", _ => "Actor"
+            };
+            return command.GetType().GetProperty(name)!.GetValue(command) as string;
+        }
+
+        public void AssertNoEffects()
+        {
+            Assert.Empty(Reviews.ReceivedCalls());
+            Assert.Empty(Versions.ReceivedCalls());
+            Assert.Empty(Releases.ReceivedCalls());
+            Assert.Empty(Delivery.ReceivedCalls());
+            Assert.Empty(Teams.ReceivedCalls());
+        }
+
+        public ValueTask DisposeAsync() => App.DisposeAsync();
+    }
+
+    private sealed class PrincipalAuthenticationHandler(IOptionsMonitor<AuthenticationSchemeOptions> options,
+        ILoggerFactory logger, UrlEncoder encoder, ClaimsPrincipal principal) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(
+            principal.Identities.Any(identity => identity.IsAuthenticated)
+                ? AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name)) : AuthenticateResult.NoResult());
+    }
+}

@@ -39,6 +39,13 @@ public static class EndpointRouteBuilderExtensions
             .MapGroup(NormalizePrefix(options.RoutePrefix))
             .WithTags("Krackend Control Plane API");
 
+        group.AddEndpointFilter(async (context, next) =>
+        {
+            try { return await next(context); }
+            catch (BadHttpRequestException exception) when (exception.StatusCode == StatusCodes.Status403Forbidden)
+            { return Results.StatusCode(StatusCodes.Status403Forbidden); }
+        });
+
         if (!string.IsNullOrWhiteSpace(options.AuthorizationPolicy))
         {
             group.RequireAuthorization(options.AuthorizationPolicy);
@@ -412,8 +419,8 @@ public static class EndpointRouteBuilderExtensions
             => Results.Ok(await service.GetAll(DistributionPaged(options, pageNumber, pageSize), cancellationToken)));
         readGroup.MapGet("/distribution/releases", async ([FromServices] CPDistribution.IReleaseApplicationService service, int pageNumber, int pageSize, CancellationToken cancellationToken)
             => Results.Ok(await service.GetAll(DistributionPaged(options, pageNumber, pageSize), cancellationToken)));
-        executeGroup.MapPost("/distribution/releases", async (CPDistribution.CreateReleaseInput input, [FromServices] CPDistribution.IReleaseApplicationService service, CancellationToken cancellationToken)
-            => ApiEndpointResults.Created(await service.Create(input, cancellationToken)));
+        executeGroup.MapPost("/distribution/releases", async (CPDistribution.CreateReleaseInput input, ClaimsPrincipal user, [FromServices] CPDistribution.IReleaseApplicationService service, CancellationToken cancellationToken)
+            => ApiEndpointResults.Created(await service.Create(input with { RequestedBy = NormalizeActor(input.RequestedBy, user, "web-ui") }, cancellationToken)));
         readGroup.MapGet("/distribution/release-targets", async ([FromServices] CPDistribution.IReleaseTargetApplicationService service, int pageNumber, int pageSize, CancellationToken cancellationToken)
             => Results.Ok(await service.GetAll(DistributionPaged(options, pageNumber, pageSize), cancellationToken)));
         readGroup.MapGet("/distribution/release-targets/{releaseTargetId}/attempts", async (string releaseTargetId, [FromServices] CPDistribution.IReleaseTargetApplicationService service, CancellationToken cancellationToken)
@@ -452,45 +459,26 @@ public static class EndpointRouteBuilderExtensions
 
     private static int NormalizePageNumber(int pageNumber) => pageNumber <= 0 ? 1 : pageNumber;
 
-    private static string NormalizeActor(ActorRequest request)
-        => string.IsNullOrWhiteSpace(request?.Actor) ? "api" : request.Actor;
-
     private static string NormalizeActor(SetActiveRequest request, ClaimsPrincipal user)
-    {
-        if (user?.Identity?.IsAuthenticated == true)
-        {
-            var actor =
-                user.FindFirst("oid")?.Value ??
-                user.FindFirst(ClaimTypes.NameIdentifier)?.Value ??
-                user.FindFirst("sub")?.Value ??
-                user.Identity.Name;
-
-            if (!string.IsNullOrWhiteSpace(actor))
-            {
-                return actor;
-            }
-        }
-
-        return string.IsNullOrWhiteSpace(request?.Actor) ? "api" : request.Actor;
-    }
+        => NormalizeActor(request?.Actor, user);
 
     private static string NormalizeActor(ActorRequest request, ClaimsPrincipal user)
+        => NormalizeActor(request?.Actor, user);
+
+    private static string NormalizeActor(string submittedActor, ClaimsPrincipal user, string anonymousFallback = "api")
     {
-        if (user?.Identity?.IsAuthenticated == true)
-        {
-            var actor =
-                user.FindFirst("oid")?.Value ??
-                user.FindFirst(ClaimTypes.NameIdentifier)?.Value ??
-                user.FindFirst("sub")?.Value ??
-                user.Identity.Name;
+        var identity = user?.Identities.FirstOrDefault(candidate => candidate.IsAuthenticated);
+        if (identity is null)
+            return string.IsNullOrWhiteSpace(submittedActor) ? anonymousFallback : submittedActor;
 
-            if (!string.IsNullOrWhiteSpace(actor))
-            {
-                return actor;
-            }
-        }
+        var actor = identity.FindFirst("oid")?.Value
+            ?? identity.FindFirst(ClaimTypes.NameIdentifier)?.Value
+            ?? identity.FindFirst("sub")?.Value
+            ?? identity.Name;
+        if (string.IsNullOrWhiteSpace(actor) || actor.Length > 128 || actor.Any(char.IsControl))
+            throw new BadHttpRequestException("The signed-in identity does not provide a valid audit actor.", StatusCodes.Status403Forbidden);
 
-        return NormalizeActor(request);
+        return actor;
     }
 
     private static int NormalizePageSize(ControlPlaneRestApiOptions options, int pageSize)

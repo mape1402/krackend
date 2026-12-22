@@ -295,9 +295,6 @@ public sealed class RestApiEndpointRouteBuilderTests
         Assert.Equal(12, securityPaged.PageSize);
         Assert.Equal(4, clampedSecurityPaged.PageNumber);
         Assert.Equal(20, clampedSecurityPaged.PageSize);
-        Assert.Equal("api", InvokeControlPlanePrivate<string>("NormalizeActor", [typeof(ActorRequest)], [null]));
-        Assert.Equal("api", InvokeControlPlanePrivate<string>("NormalizeActor", [typeof(ActorRequest)], [new ActorRequest { Actor = " " }]));
-        Assert.Equal("mario", InvokeControlPlanePrivate<string>("NormalizeActor", [typeof(ActorRequest)], [new ActorRequest { Actor = "mario" }]));
         Assert.Equal("api", InvokeControlPlanePrivate<string>(
             "NormalizeActor",
             [typeof(SetActiveRequest), typeof(ClaimsPrincipal)],
@@ -326,10 +323,6 @@ public sealed class RestApiEndpointRouteBuilderTests
             "NormalizeActor",
             [typeof(SetActiveRequest), typeof(ClaimsPrincipal)],
             [new SetActiveRequest { Actor = "body-actor" }, CreateUser((ClaimTypes.Name, "identity-name"))]));
-        Assert.Equal("body-actor", InvokeControlPlanePrivate<string>(
-            "NormalizeActor",
-            [typeof(SetActiveRequest), typeof(ClaimsPrincipal)],
-            [new SetActiveRequest { Actor = "body-actor" }, CreateUser(("oid", " "))]));
         Assert.Equal("name-id", InvokeControlPlanePrivate<string>(
             "NormalizeActor",
             [typeof(ActorRequest), typeof(ClaimsPrincipal)],
@@ -342,10 +335,6 @@ public sealed class RestApiEndpointRouteBuilderTests
             "NormalizeActor",
             [typeof(ActorRequest), typeof(ClaimsPrincipal)],
             [new ActorRequest { Actor = "body-actor" }, CreateUser((ClaimTypes.Name, "identity-name"))]));
-        Assert.Equal("body-actor", InvokeControlPlanePrivate<string>(
-            "NormalizeActor",
-            [typeof(ActorRequest), typeof(ClaimsPrincipal)],
-            [new ActorRequest { Actor = "body-actor" }, CreateUser(("oid", " "))]));
         Assert.Equal("api", InvokeControlPlanePrivate<string>(
             "NormalizeActor",
             [typeof(ActorRequest), typeof(ClaimsPrincipal)],
