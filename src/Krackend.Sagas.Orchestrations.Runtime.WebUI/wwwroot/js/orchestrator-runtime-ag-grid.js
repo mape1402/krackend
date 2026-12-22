@@ -2,14 +2,19 @@
     const root = document.querySelector('[data-runtime-catalog]');
     if (!root) return;
     const grid = root.querySelector('#instancesGrid');
-    if (!window.agGrid) { grid.textContent = 'The instance grid could not load.'; return; }
+    const feedback = window.KrackendCatalogUI.createFeedback({ region: root.querySelector('[data-runtime-grid-region]'),
+        status: root.querySelector('[data-runtime-grid-message]'), progress: root.querySelector('[data-runtime-grid-loading]'),
+        label: 'instances', emptyText: 'No instances in the selected period.', noResultsText: 'No instances match these filters.' });
+    if (!window.agGrid) { feedback.fail('The instance grid could not load.'); return; }
     const search = root.querySelector('[data-instance-search]');
     const workspace = root.querySelector('[data-workspace]');
     const inspector = window.KrackendInstanceInspector.create(root, workspace, () => { selected = null; scheduleInspectorFit(); });
     const counts = { total: 0, running: 0, idle: 0, completed: 0, deadLettered: 0, failed: 0 };
     const pending = [], seen = new Set();
     let hours = 24, statusGroup = '', compact = false, selected = null, countsRequest, sparkRequest, searchTimer, liveTimer, countsTimer, sparkTimer, inspectorTimer, pendingInspectorId, inspectorFitTimer;
-    let revision = 0;
+    let revision = 0, closed = false, searchPending = false, loadedRows = 0;
+    const gridRequests = new Map();
+    feedback.pending();
     let snapshotEnd = new Date(), snapshotTotal = null, flushedAppends = 0, layoutRevision = 0;
     const appended = [], appendedById = new Map();
     const snapshotPages = new Map(), snapshotRows = new Map();
@@ -76,7 +81,12 @@
     ];
     let api;
     const datasource = { getRows: async params => {
+        if (closed) return;
+        if (searchPending) { params.failCallback(); return; }
         const requestRevision = revision, requestLayout = layoutRevision, liveCount = appended.length;
+        const controller = new AbortController();
+        gridRequests.set(controller, { revision: requestRevision, layout: requestLayout });
+        feedback.pending(search.value);
         try {
             let items = [];
             for (let index = params.startRow; index < Math.min(params.endRow, liveCount); index++)
@@ -88,10 +98,11 @@
                 let rowsInPage = snapshotPages.get(page);
                 if (rowsInPage) { snapshotPages.delete(page); snapshotPages.set(page, rowsInPage); }
                 else {
-                    const response = await fetch(listUrl(offset), { headers: { Accept: 'application/json' } });
+                    const response = await fetch(listUrl(offset), { headers: { Accept: 'application/json' }, signal: controller.signal });
                     if (!response.ok) throw new Error('Instances unavailable');
                     const result = await response.json();
-                    if (requestRevision !== revision || requestLayout !== layoutRevision) { params.failCallback(); return; }
+                    if (closed) return;
+                    if (requestRevision !== revision || requestLayout !== layoutRevision || controller.signal.aborted) { params.failCallback(); return; }
                     if (snapshotTotal === null && result.totalCount != null) snapshotTotal = Number(result.totalCount);
                     rowsInPage = result.items;
                     if (snapshotTotal === null && result.hasMore === false)
@@ -115,21 +126,44 @@
                 if (!rows.length) break;
                 offset += rows.length;
             }
-            if (requestRevision !== revision || requestLayout !== layoutRevision) { params.failCallback(); return; }
+            if (closed) return;
+            if (requestRevision !== revision || requestLayout !== layoutRevision || controller.signal.aborted) { params.failCallback(); return; }
+            if (liveCount !== appended.length) { params.failCallback(); flushAppends(); return; }
             const total = snapshotTotal === null ? undefined : snapshotTotal + appended.length;
             params.successCallback(items, total);
+            loadedRows = Math.max(loadedRows, params.startRow + items.length);
+            feedback.complete([search.value.trim(), statusGroup].join(' '), total ?? loadedRows);
             flushedAppends = appended.length;
             root.querySelector('[data-runtime-loaded-copy]').textContent = total == null
                 ? `${(params.startRow + items.length).toLocaleString()}+ matching instances`
                 : `${total.toLocaleString()} matching instances`;
-        } catch (error) { params.failCallback(); if (requestRevision === revision) root.querySelector('[data-runtime-loaded-copy]').textContent = 'Unable to load instances'; }
+        } catch (error) {
+            if (!closed) params.failCallback();
+            if (!closed && requestRevision === revision && requestLayout === layoutRevision && error.name !== 'AbortError') {
+                root.querySelector('[data-runtime-loaded-copy]').textContent = '';
+                feedback.fail('Unable to load instances. Try refreshing again.');
+            }
+        } finally {
+            gridRequests.delete(controller);
+            if (!closed && requestRevision === revision && requestLayout === layoutRevision) {
+                if (searchPending || [...gridRequests.values()].some(request => request.revision === revision && request.layout === layoutRevision)) feedback.pending(search.value);
+                else feedback.finish();
+            }
+        }
     } };
     api = agGrid.createGrid(grid, { theme: theme(), rowModelType: 'infinite', datasource, cacheBlockSize: 25, maxBlocksInCache: 20,
         maxConcurrentDatasourceRequests: 1, blockLoadDebounceMillis: 100, columnDefs, defaultColDef: { sortable: false, resizable: true, minWidth: 80 },
         rowHeight: 45, headerHeight: 34, getRowId: p => String(p.data.id), suppressMultiSort: true,
         onCellClicked: e => { if (!e.data) return; if (e.event?.target?.closest('.copy-id')) { navigator.clipboard?.writeText(String(e.value || '')); return; } if (!e.event?.target?.closest('input, button, a')) renderInspector(e.data); },
         onCellKeyDown: e => { if (e.data && e.event?.key === 'Enter' && !e.event.target?.closest('input, button, a')) { e.event.preventDefault(); renderInspector(e.data); } } });
-    function refresh() { revision++; layoutRevision++; snapshotEnd = new Date(); snapshotTotal = null; flushedAppends = 0; appended.length = 0; appendedById.clear(); snapshotPages.clear(); snapshotRows.clear(); api.setGridOption('datasource', datasource); }
+    function refresh() {
+        clearTimeout(searchTimer); searchPending = false; revision++; layoutRevision++;
+        gridRequests.forEach((_, controller) => controller.abort());
+        snapshotEnd = new Date(); snapshotTotal = null; loadedRows = 0; flushedAppends = 0;
+        appended.length = 0; appendedById.clear(); snapshotPages.clear(); snapshotRows.clear();
+        feedback.pending(search.value); root.querySelector('[data-runtime-loaded-copy]').textContent = '';
+        api.setGridOption('datasource', datasource);
+    }
     function renderCounts() {
         Object.entries(counts).forEach(([key, n]) => { root.querySelector(`[data-monitor-count="${key}"]`).textContent = n.toLocaleString();
             root.querySelector(`[data-monitor-share="${key}"]`).textContent = key === 'total' ? `${hours}h` : counts.total ? `${Math.round(n * 100 / counts.total)}%` : '0%'; });
@@ -165,7 +199,12 @@
         } catch (error) { if (error.name !== 'AbortError') root.querySelectorAll('[data-monitor-count]').forEach(e => { e.textContent = '—'; }); }
         finally { if (countsRequest === controller) { countsRequest = null; root.querySelectorAll('[data-monitor-metric-skeleton]').forEach(e => e.hidden = true); root.querySelectorAll('[data-monitor-metric-data]').forEach(e => e.hidden = false); } }
     }
-    search.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { inspector.close(); refresh(); void refreshCounts(); void refreshSparks(); }, 300); });
+    search.addEventListener('input', () => {
+        clearTimeout(searchTimer); revision++; searchPending = true;
+        gridRequests.forEach((_, controller) => controller.abort());
+        feedback.pending(search.value);
+        searchTimer = setTimeout(() => { inspector.close(); refresh(); void refreshCounts(); void refreshSparks(); }, 300);
+    });
     root.querySelectorAll('[data-runtime-scope-value]').forEach(button => button.addEventListener('click', () => {
         hours = Number(button.dataset.runtimeScopeValue); root.querySelectorAll('[data-runtime-scope-value]').forEach(b => b.setAttribute('aria-pressed', String(b === button))); inspector.close(); refresh(); void refreshCounts(); void refreshSparks();
     }));
@@ -188,6 +227,7 @@
         const viewport = grid.querySelector('.ag-body-vertical-scroll-viewport');
         const scrollTop = viewport?.scrollTop || 0;
         layoutRevision++;
+        feedback.pending(search.value);
         api.setRowCount(total, true);
         if (viewport && scrollTop > 0) viewport.scrollTop = scrollTop + added * (compact ? 35 : 45);
         flushedAppends = appended.length;
@@ -297,5 +337,5 @@
     const themeObserver = new MutationObserver(() => api.setGridOption('theme', theme()));
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-bs-theme', 'data-krackend-theme'] });
     void refreshCounts(); void refreshSparks();
-    window.addEventListener('pagehide', event => { if (event.persisted) return; clearTimeout(searchTimer); clearTimeout(liveTimer); clearTimeout(countsTimer); clearTimeout(sparkTimer); clearTimeout(inspectorTimer); inspector.close(); clearTimeout(inspectorFitTimer); countsRequest?.abort(); sparkRequest?.abort(); themeObserver.disconnect(); api.destroy(); });
+    window.addEventListener('pagehide', event => { if (event.persisted) return; closed = true; gridRequests.forEach((_, controller) => controller.abort()); clearTimeout(searchTimer); clearTimeout(liveTimer); clearTimeout(countsTimer); clearTimeout(sparkTimer); clearTimeout(inspectorTimer); inspector.close(); clearTimeout(inspectorFitTimer); countsRequest?.abort(); sparkRequest?.abort(); themeObserver.disconnect(); api.destroy(); });
 })();

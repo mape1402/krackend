@@ -1,6 +1,7 @@
 @page
 @using System.Text.Json
 @using Zoorce.Web.UI.Foundation.Components
+@using Zoorce.Web.UI.Foundation.Progress
 @using Microsoft.AspNetCore.Html
 @model Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Instances.IndexModel
 @{
@@ -20,9 +21,12 @@
     </div>
     <p class="metric-context instance-metric-context">Counts: current status of instances started in the selected period · Mini charts: recorded transitions for those instances.</p>
     <div class="instances-workspace" data-workspace>
-        <section class="grid-surface" aria-label="Instances data grid">
+        <section class="grid-surface" data-runtime-grid-region aria-label="Instances data grid" aria-busy="true">
             <div class="grid-commandbar">
                 <label class="search-box"><i class="bi bi-search"></i><input data-instance-search type="search" placeholder="Search orchestration, correlation, saga…" aria-label="Search instances" /></label>
+                <div data-runtime-grid-loading aria-hidden="true">
+                    @await Component.InvokeAsync("ZoorceProgress", new { options = new ZoorceProgressOptions { Id = "instances-progress", Label = "Loading instances", Kind = ZoorceProgressKind.Circular, Size = 16 } })
+                </div>
                 <div class="status-tabs" role="group" aria-label="Status filter">
                     @foreach (var filter in new[] { ("", "All"), ("attention", "Attention"), ("running", "Running"), ("idle", "Idle"), ("completed", "Completed") }) {
                         <button type="button" data-status-group="@filter.Item1" aria-pressed="@(filter.Item1 == "" ? "true" : "false")">@filter.Item2</button>
@@ -38,7 +42,7 @@
                 </div>
             </div>
             <div id="instancesGrid" aria-label="Runtime instances grid"></div>
-            <div class="grid-footer"><div class="od-live-indicator" data-live-state="connecting"><span class="od-live-dot"></span><span data-live-label>Connecting</span></div><span data-runtime-loaded-copy aria-live="polite"></span></div>
+            <div class="grid-footer"><div class="od-live-indicator" data-live-state="connecting"><span class="od-live-dot"></span><span data-live-label>Connecting</span></div><span data-runtime-grid-message role="status" aria-live="polite">Loading instances…</span><span data-runtime-loaded-copy aria-live="polite"></span></div>
         </section>
         @await Html.PartialAsync("_InstanceInspector")
     </div>
