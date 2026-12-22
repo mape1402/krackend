@@ -49,3 +49,23 @@ action and start time. Repeated explicit requests record their own initiators
 while preserving the original availability timestamp. Ordinary pending-list reads
 do not invent user attempts. Existing attempt storage is reused; no schema or
 delivery-package change is introduced for this path.
+
+The explicit pull-only operation uses `IReleaseTargetRepository.MakeAvailableForPull`
+to commit the target transition and initiating attempt atomically. Providers must
+implement this guarantee; the default contract throws before any legacy write.
+The EF implementation requires relational storage and a context without pending
+changes. It updates only the target status and its first availability (database
+coalescing preserves an existing timestamp), and inserts the attempt in the same
+transaction. An existing transaction requires savepoint support: a failure rolls
+back both writes to that savepoint, even if its caller later commits. An owned
+transaction commits both or rolls back both. A concurrently activated target is
+not changed back to pull availability.
+
+Cancellation and persistence failure escape the pull-only delivery path without
+independent failure-state or failure-attempt writes. Rollback uses an uncancelled
+token and removes the pending attempt from tracking so a later SaveChanges cannot
+replay it. No automatic retry is added after an ambiguous commit; reconcile the
+identified attempt before deciding what happened. Actual host transaction/retry
+configuration and provider behavior remain qualification requirements. This
+source change executes no schema migration and changes no release creator,
+artifact payload/checksum/publication or delivery package.
