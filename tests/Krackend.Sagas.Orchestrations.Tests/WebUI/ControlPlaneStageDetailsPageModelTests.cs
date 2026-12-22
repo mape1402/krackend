@@ -12,6 +12,7 @@ using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.OrchestrationStages;
 using Krackend.Sagas.Orchestrations.SchemaRegistry;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -20,6 +21,67 @@ using System.Text.Json;
 
 public sealed class ControlPlaneStageDetailsPageModelTests
 {
+    [Theory]
+    [InlineData("create-empty", 409)]
+    [InlineData("update-false", 409)]
+    [InlineData("missing", 404)]
+    [InlineData("validation", 400)]
+    public async Task TaskJsonSaveRejectsUnconfirmedResults(string outcome, int expectedStatus)
+    {
+        var fixture = new Fixture();
+        var task = TaskModel(Id.New().ToString(), "payments.capture", 0);
+        fixture.TaskService.GetById(Arg.Any<GetTaskDefinitionByIdQuery>(), Arg.Any<CancellationToken>())
+            .Returns(outcome == "missing" ? null! : task);
+        fixture.TaskService.Create(Arg.Any<CreateTaskDefinitionCommand>(), Arg.Any<CancellationToken>()).Returns("");
+        fixture.TaskService.Update(Arg.Any<UpdateTaskDefinitionCommand>(), Arg.Any<CancellationToken>()).Returns(false);
+        fixture.TaskService.GetAll(Arg.Any<GetTaskDefinitionsQuery>(), Arg.Any<CancellationToken>()).Returns([]);
+        var model = fixture.CreateModel();
+        model.PageContext = new PageContext { HttpContext = new DefaultHttpContext() };
+        model.Request.Headers.Accept = "application/json";
+        model.NewTask = new DetailsModel.CreateTaskInput
+        {
+            StageId = task.StageDefinitionId, Key = "payments.capture",
+            Name = "Capture payment", Kind = "Messaging", MessagingTopic = outcome == "validation" ? "" : "Payments.Capture", MessagingVersion = "1.0.0"
+        };
+
+        var result = Assert.IsAssignableFrom<ObjectResult>(await model.OnPostCreateTaskAsync("orch-1", "version-1",
+            outcome is "missing" or "update-false" ? task.Id : ""));
+
+        Assert.Equal(expectedStatus, result.StatusCode);
+        Assert.False(JsonSerializer.SerializeToDocument(result.Value).RootElement.GetProperty("success").GetBoolean());
+        if (outcome == "validation")
+        {
+            await fixture.TaskService.DidNotReceive().Create(Arg.Any<CreateTaskDefinitionCommand>(), Arg.Any<CancellationToken>());
+            await fixture.TaskService.DidNotReceive().Update(Arg.Any<UpdateTaskDefinitionCommand>(), Arg.Any<CancellationToken>());
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TaskJsonSaveConfirmsThePersistedIdentity(bool editing)
+    {
+        var fixture = new Fixture();
+        var task = TaskModel(Id.New().ToString(), "payments.capture", 0);
+        fixture.TaskService.GetById(Arg.Any<GetTaskDefinitionByIdQuery>(), Arg.Any<CancellationToken>()).Returns(task);
+        fixture.TaskService.Create(Arg.Any<CreateTaskDefinitionCommand>(), Arg.Any<CancellationToken>()).Returns(task.Id);
+        fixture.TaskService.Update(Arg.Any<UpdateTaskDefinitionCommand>(), Arg.Any<CancellationToken>()).Returns(true);
+        fixture.TaskService.GetAll(Arg.Any<GetTaskDefinitionsQuery>(), Arg.Any<CancellationToken>()).Returns([]);
+        var model = fixture.CreateModel();
+        model.PageContext = new PageContext { HttpContext = new DefaultHttpContext() };
+        model.Request.Headers.Accept = "application/json";
+        model.NewTask = new DetailsModel.CreateTaskInput
+        {
+            StageId = task.StageDefinitionId, Key = "payments.capture", Name = "Capture payment",
+            Kind = "Messaging", MessagingTopic = "Payments.Capture", MessagingVersion = "1.0.0"
+        };
+
+        var result = await model.OnPostCreateTaskAsync("orch-1", "version-1", editing ? task.Id : "");
+
+        AssertJsonBoolean(result, "success", true);
+        AssertJsonString(result, "id", task.Id);
+    }
+
     [Fact]
     public async Task OnGetLoadsStageDataAndOpensEditModalForDraftVersion()
     {

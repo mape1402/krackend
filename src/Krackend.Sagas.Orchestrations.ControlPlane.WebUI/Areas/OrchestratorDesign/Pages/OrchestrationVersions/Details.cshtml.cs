@@ -357,7 +357,7 @@ public sealed class DetailsModel : PageModel
                 new GetStageDefinitionByIdQuery(request.StageId), cancellationToken);
             if (current is null) return NotFound();
             id = current.Id;
-            await _stageService.Update(new UpdateStageDefinitionCommand(
+            var updated = await _stageService.Update(new UpdateStageDefinitionCommand(
                 current.Id,
                 request.Key.Trim(),
                 request.Name.Trim(),
@@ -365,10 +365,14 @@ public sealed class DetailsModel : PageModel
                 current.Order,
                 condition,
                 request.HasExecutionCondition), cancellationToken);
+            if (!updated) return new ConflictObjectResult(new { success = false, message = "The stage save could not be confirmed. Reload and reconcile before retrying." });
         }
 
-        if (request.IsEnabled) await _stageService.Enable(new EnableStageDefinitionCommand(id), cancellationToken);
-        else await _stageService.Disable(new DisableStageDefinitionCommand(id), cancellationToken);
+        if (string.IsNullOrWhiteSpace(id)) return new ConflictObjectResult(new { success = false, message = "The stage save could not be confirmed. Reload and reconcile before retrying." });
+        var availabilityConfirmed = request.IsEnabled
+            ? await _stageService.Enable(new EnableStageDefinitionCommand(id), cancellationToken)
+            : await _stageService.Disable(new DisableStageDefinitionCommand(id), cancellationToken);
+        if (!availabilityConfirmed) return new ConflictObjectResult(new { success = false, message = "The stage availability could not be confirmed. Reload and reconcile before retrying." });
         return new JsonResult(new { success = true, id });
     }
 
@@ -741,10 +745,12 @@ public sealed class DetailsModel : PageModel
         else
         {
             id = existing.Id;
-            await _triggerBindingService.Update(new UpdateTriggerBindingCommand(
+            var updated = await _triggerBindingService.Update(new UpdateTriggerBindingCommand(
                 existing.Id, key, triggerType, channel, request.IsEnabled,
                 request.Description ?? string.Empty, compensation), cancellationToken);
+            if (!updated) return new ConflictObjectResult(new { success = false, message = "The trigger save could not be confirmed. Reload and reconcile before retrying." });
         }
+        if (string.IsNullOrWhiteSpace(id)) return new ConflictObjectResult(new { success = false, message = "The trigger save could not be confirmed. Reload and reconcile before retrying." });
         return new JsonResult(new { success = true, id });
     }
 

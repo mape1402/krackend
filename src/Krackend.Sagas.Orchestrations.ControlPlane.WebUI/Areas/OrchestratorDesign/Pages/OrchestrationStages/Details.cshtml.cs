@@ -165,6 +165,7 @@ public sealed class DetailsModel : PageModel
         ValidateTaskInput();
         if (!ModelState.IsValid)
         {
+            if (WantsJson()) return BadRequest(new { success = false, message = "Review the task configuration before saving." });
             OrchestrationId = orchestrationId;
             VersionId = versionId;
             StageId = NewTask.StageId;
@@ -178,6 +179,7 @@ public sealed class DetailsModel : PageModel
             var current = await _taskService.GetById(new GetTaskDefinitionByIdQuery(effectiveTaskId), cancellationToken);
             if (current is null)
             {
+                if (WantsJson()) return NotFound(new { success = false, message = "The task could not be found." });
                 return RedirectToPage("/OrchestrationStages/Details", new { area = "OrchestratorDesign", orchestrationId, versionId, stageId = NewTask.StageId });
             }
 
@@ -187,7 +189,7 @@ public sealed class DetailsModel : PageModel
             var editOnErrorPolicy = ParseEnum(NewTask.OnErrorPolicy, current.OnErrorPolicy);
             var editParallelGroupId = NormalizeUlid(NewTask.ParallelGroupId);
 
-            await _taskService.Update(
+            var updated = await _taskService.Update(
                 new UpdateTaskDefinitionCommand(
                     current.Id,
                     string.IsNullOrWhiteSpace(NewTask.Key) ? current.Key : NewTask.Key,
@@ -233,7 +235,11 @@ public sealed class DetailsModel : PageModel
                     NewTask.HasTransformation),
                 cancellationToken);
 
-            if (WantsJson()) return new JsonResult(new { success = true, id = current.Id });
+            if (WantsJson())
+            {
+                if (!updated) return new ConflictObjectResult(new { success = false, message = "The task save could not be confirmed. Reload and reconcile before retrying." });
+                return new JsonResult(new { success = true, id = current.Id });
+            }
             return RedirectToPage("/OrchestrationStages/Details", new { area = "OrchestratorDesign", orchestrationId, versionId, stageId = NewTask.StageId });
         }
 
@@ -289,7 +295,11 @@ public sealed class DetailsModel : PageModel
                 true),
             cancellationToken);
 
-        if (WantsJson()) return new JsonResult(new { success = true, id = createdId });
+        if (WantsJson())
+        {
+            if (string.IsNullOrWhiteSpace(createdId)) return new ConflictObjectResult(new { success = false, message = "The task save could not be confirmed. Reload and reconcile before retrying." });
+            return new JsonResult(new { success = true, id = createdId });
+        }
         return RedirectToPage("/OrchestrationStages/Details", new { area = "OrchestratorDesign", orchestrationId, versionId, stageId = NewTask.StageId });
     }
 

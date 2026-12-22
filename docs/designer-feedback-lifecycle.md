@@ -32,10 +32,11 @@ save paths need lifecycle work before the complete cohort can be qualified:
   persisted-field acknowledgement. The task submit currently checks HTTP success
   without validating the returned JSON. refreshRoadmap catches failures into
   feedback, so awaiting it alone does not prove a refreshed projection.
-- Forward SaveStage/SaveTrigger handlers return success/id after create/update;
-  several service Boolean results are not propagated. Task CreateTask has JSON
-  and native redirect behavior. Qualify these exact contracts before introducing
-  clean-baseline acknowledgements or interpreting HTTP 200 as persistence.
+- Forward SaveStage/SaveTrigger and task JSON outcome propagation is now
+  qualified separately in designer-save-outcomes.md. Task CreateTask retains
+  distinct JSON/native navigation behavior. Consumers still need exact response
+  and owner validation before clean-baseline acknowledgement; HTTP 200 alone
+  does not establish persistence.
 
 The planned lifecycle must use shared private FormState/captured persistence,
 explicit owner/context and pending-write boundaries. Newer edits must survive a

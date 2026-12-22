@@ -27,6 +27,53 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
     [Theory]
+    [InlineData("create-empty")]
+    [InlineData("update-false")]
+    [InlineData("enable-false")]
+    [InlineData("disable-false")]
+    public async Task StageEditorRejectsUnconfirmedSaveResults(string outcome)
+    {
+        var context = CreateContext();
+        if (outcome == "create-empty") context.StageService.Create(Arg.Any<CreateStageDefinitionCommand>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult(""));
+        if (outcome == "update-false") context.StageService.Update(Arg.Any<UpdateStageDefinitionCommand>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult(false));
+        if (outcome == "enable-false") context.StageService.Enable(Arg.Any<EnableStageDefinitionCommand>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult(false));
+        if (outcome == "disable-false") context.StageService.Disable(Arg.Any<DisableStageDefinitionCommand>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult(false));
+
+        var result = await context.Page.OnPostSaveStageAsync(new VersionDetailsModel.SaveStageRequest
+        {
+            VersionId = "version-1", StageId = outcome == "create-empty" ? "" : "stage-0",
+            Key = "stage.0", Name = "Edited stage", IsEnabled = outcome != "disable-false"
+        });
+
+        var conflict = Assert.IsType<ConflictObjectResult>(result);
+        Assert.False(JsonSerializer.SerializeToDocument(conflict.Value).RootElement.GetProperty("success").GetBoolean());
+        if (outcome is "create-empty" or "update-false")
+        {
+            await context.StageService.DidNotReceive().Enable(Arg.Any<EnableStageDefinitionCommand>(), Arg.Any<CancellationToken>());
+            await context.StageService.DidNotReceive().Disable(Arg.Any<DisableStageDefinitionCommand>(), Arg.Any<CancellationToken>());
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TriggerEditorRejectsUnconfirmedSaveResults(bool editing)
+    {
+        var context = CreateContext();
+        context.TriggerService.Create(Arg.Any<CreateTriggerBindingCommand>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult(""));
+        context.TriggerService.Update(Arg.Any<UpdateTriggerBindingCommand>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult(false));
+
+        var result = await context.Page.OnPostSaveTriggerAsync("orch-1", "version-1", new VersionDetailsModel.UpsertTriggerInput
+        {
+            TriggerId = editing ? "trigger-1" : "", Key = "sales.created", TriggerType = "Event",
+            EventTopic = "events.sales.created", EventVersion = "1.0.0", IsEnabled = true
+        });
+
+        var conflict = Assert.IsType<ConflictObjectResult>(result);
+        Assert.False(JsonSerializer.SerializeToDocument(conflict.Value).RootElement.GetProperty("success").GetBoolean());
+    }
+
+    [Theory]
     [InlineData("RequestDeployment")]
     [InlineData("RequestDeprecation")]
     [InlineData("RequestArchive")]
