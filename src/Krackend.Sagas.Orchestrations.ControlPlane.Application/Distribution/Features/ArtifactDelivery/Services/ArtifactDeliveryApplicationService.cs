@@ -70,6 +70,7 @@ public sealed class ArtifactDeliveryApplicationService : IArtifactDeliveryApplic
                 target.Status = ReleaseTargetStatus.AvailableForPull;
                 target.AvailableAtUtc ??= DateTime.UtcNow;
                 await _releaseTargetRepository.Update(target, cancellationToken);
+                await AddAttempt(target.Id, "MakeAvailableForPull", initiatedBy, startedAtUtc, true, null, null, cancellationToken);
                 return CreateResult(target, true, "AvailableForPull", "Runtime node is configured for pull.");
             }
 

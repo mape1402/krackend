@@ -35,3 +35,16 @@ configuration before QA/UAT. Synthetic TestServer principals are not proof of a
 deployed Hydra or external identity-provider configuration. Reverting these changes
 restores the previous submitted-actor fallback unless equivalent host restrictions
 remain in place.
+
+## Pull-only availability requests
+
+An explicit Push request to a pull-only Runtime records a successful
+`MakeAvailableForPull` release attempt with the invoking actor and UTC start/end
+times. It makes the existing target available without calling Runtime, publishing
+the artifact or inventing a delivered Runtime artifact ID. The actor is the
+operator of this request, independently of the original release creator and
+artifact author. The existing Assignments attempt history displays that actor,
+action and start time. Repeated explicit requests record their own initiators
+while preserving the original availability timestamp. Ordinary pending-list reads
+do not invent user attempts. Existing attempt storage is reused; no schema or
+delivery-package change is introduced for this path.

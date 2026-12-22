@@ -63,7 +63,33 @@ public sealed class ArtifactDeliveryApplicationServiceTests
         Assert.Equal("AvailableForPull", result.Status);
         Assert.Equal(ReleaseTargetStatus.AvailableForPull, state.Target.Status);
         Assert.NotNull(state.Target.AvailableAtUtc);
-        Assert.Empty(state.Attempts);
+        var attempt = Assert.Single(state.Attempts);
+        Assert.Equal("MakeAvailableForPull", attempt.Action);
+        Assert.Equal("tester", attempt.InitiatedBy);
+        Assert.Equal(state.Target.Id, attempt.ReleaseTargetId);
+        Assert.True(attempt.Succeeded);
+        Assert.True(attempt.FinishedAtUtc >= attempt.StartedAtUtc);
+        Assert.Empty(attempt.ExternalReference);
+        Assert.NotEqual(state.Release.RequestedBy, attempt.InitiatedBy);
+        var recorded = Assert.Single(await new ReleaseTargetApplicationService(state.ReleaseTargets).GetAttempts(state.Target.Id.ToString()));
+        Assert.Equal("tester", recorded.InitiatedBy);
+        Assert.Equal("MakeAvailableForPull", recorded.Action);
+    }
+
+    [Fact]
+    public async Task RepeatedPullAvailabilityRequestsRecordEachInitiatorWithoutChangingOriginalAvailability()
+    {
+        var state = CreateState(DistributionMode.RuntimeFetchesFromDesign);
+        var service = CreateService(state);
+
+        await service.Push(state.Target.Id.ToString(), "first-operator");
+        var availableAt = state.Target.AvailableAtUtc;
+        await service.Push(state.Target.Id.ToString(), "second-operator");
+
+        Assert.Equal(availableAt, state.Target.AvailableAtUtc);
+        Assert.Equal(["first-operator", "second-operator"], state.Attempts.Select(attempt => attempt.InitiatedBy));
+        Assert.All(state.Attempts, attempt => Assert.Equal("MakeAvailableForPull", attempt.Action));
+        Assert.False(state.Artifact.IsPublished);
     }
 
     [Fact]
