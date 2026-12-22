@@ -1,4 +1,5 @@
 @page
+@using Zoorce.Web.UI.Foundation.Progress
 @{
     ViewData["Title"] = "Instance history";
     var from = DateTime.UtcNow.Date.AddDays(-30).ToString("yyyy-MM-dd");
@@ -7,11 +8,14 @@
     <link rel="stylesheet" href="/_content/Krackend.Sagas.Orchestrations.Runtime.WebUI/css/orchestrator-runtime.css" asp-append-version="true" />
     <link rel="stylesheet" href="/_content/Krackend.Sagas.Orchestrations.Runtime.WebUI/css/runtime-reference.css" asp-append-version="true" />
 }
-<section class="runtime-reference instances-reference" data-instance-history data-default-from="@from" data-source="@Url.Page("/Instances/Index", new { area = "OrchestratorRuntime", handler = "List" })" data-stages-source="@Url.Page("/Instances/Index", new { area = "OrchestratorRuntime", handler = "InspectorStages" })" data-detail-template="@Url.Page("/Instances/Detail", new { area = "OrchestratorRuntime", instanceId = "__instance_id__" })">
+<section class="runtime-reference instances-reference" data-instance-history aria-busy="true" data-default-from="@from" data-source="@Url.Page("/Instances/Index", new { area = "OrchestratorRuntime", handler = "List" })" data-stages-source="@Url.Page("/Instances/Index", new { area = "OrchestratorRuntime", handler = "InspectorStages" })" data-detail-template="@Url.Page("/Instances/Detail", new { area = "OrchestratorRuntime", instanceId = "__instance_id__" })">
   <div class="instances-workspace history-workspace" data-workspace>
     <div class="grid-surface history-surface">
         <div class="grid-commandbar">
             <label class="search-box"><i class="bi bi-search" aria-hidden="true"></i><input type="search" data-history-search aria-label="Search history" placeholder="Search orchestration, correlation, saga…" /></label>
+            <div data-history-loading aria-hidden="true">
+                @await Component.InvokeAsync("ZoorceProgress", new { options = new ZoorceProgressOptions { Id = "history-progress", Label = "Loading history", Kind = ZoorceProgressKind.Circular, Size = 16 } })
+            </div>
             <span class="history-context">Dates filter by start time · UTC</span>
         </div>
         <form class="od-history-filters history-filters" data-history-filters>
@@ -24,7 +28,7 @@
             <span class="od-trace-error" data-history-error role="alert" hidden>From must not be after through.</span>
         </form>
         <div id="historyGrid" aria-label="Instance history grid"></div>
-        <div class="grid-footer"><span data-history-message role="status" aria-live="polite"></span><span data-history-count aria-live="polite"></span></div>
+        <div class="grid-footer"><span data-history-message role="status" aria-live="polite">Loading history…</span><span data-history-count aria-live="polite"></span></div>
     </div>
     @await Html.PartialAsync("_InstanceInspector")
   </div>

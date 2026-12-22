@@ -2327,7 +2327,14 @@
             await openForwardTriggerEditor(id);
         } catch (error) { notify(error.message || 'The trigger could not be created.', 'danger'); }
     };
+    let creatingTask = false;
     const createTaskAndEdit = async (view, stageId, root = null, afterNodeId = '', parallelGroupId = '', beforeNodeId = '') => {
+        if (creatingTask) return;
+        if (!window.OrchestratorMessages?.showBusy) {
+            notify('Task creation is unavailable. Reload the page and try again.', 'danger');
+            return;
+        }
+        let closeBusy;
         const key = draftKey(view === 'compensation' ? 'recovery-task' : 'task');
         const insertBeforeForwardTaskId = view === 'compensation' && root
             ? nextForwardAnchor(root, 'task', `stage-${stageId}`, afterNodeId, 'task-')
@@ -2412,7 +2419,12 @@
         const remove = () => view === 'compensation'
             ? postJson(workspace.dataset.deleteCompensationElementUrl, { orchestrationId, versionId, elementType: 'task', elementId: id })
             : postForm(handlerUrl(roadmapElementUrl('task', stageId), 'DeleteTask'), { orchestrationId, versionId, stageId, taskId: id }, true);
+        creatingTask = true;
         try {
+            closeBusy = window.OrchestratorMessages.showBusy({
+                title: view === 'compensation' ? 'Creating recovery task' : 'Creating task',
+                message: 'Please wait while the task is created and its editor is prepared.'
+            });
             await create();
             remember({
                 label: 'new task',
@@ -2423,6 +2435,10 @@
             if (view === 'compensation') await openCompensationElement('task', id, stageId);
             else await openTaskEditor(id, stageId);
         } catch (error) { notify(error.message || 'The task could not be created.', 'danger'); }
+        finally {
+            try { closeBusy?.(); }
+            finally { creatingTask = false; }
+        }
     };
     const createParallelGroupAndEdit = async (view, stageId, root = null, afterNodeId = '', beforeNodeId = '') => {
         let groupId = '';

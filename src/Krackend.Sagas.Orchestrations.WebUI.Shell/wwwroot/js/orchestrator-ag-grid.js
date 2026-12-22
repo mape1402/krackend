@@ -1,14 +1,25 @@
 (() => {
+    /** Mounts one catalog with shared Zoorce progress and request-scoped feedback. */
     function mount(root, options = {}) {
         if (root.krackendGrid) return root.krackendGrid;
         const host = root.querySelector('[data-grid-host]');
         const search = root.querySelector('[data-grid-search]');
         const status = root.querySelector('[data-grid-state]');
-        if (!window.agGrid) { status.textContent = 'The grid could not load.'; return null; }
+        const progress = root.querySelector('[data-grid-loading]');
+        let disposed = false;
+        const feedback = (busy, message) => {
+            if (disposed) return;
+            root.setAttribute('aria-busy', String(busy));
+            if (progress) progress.hidden = !busy;
+            status.textContent = message;
+        };
+        if (!window.agGrid) { feedback(false, 'The grid could not load.'); return null; }
         const config = JSON.parse(root.querySelector('[data-krackend-grid-config]').textContent);
         const size = Math.max(1, Number(config.pageSize) || 25);
-        const requests = new Set(), loaded = new Set();
-        let revision = 0, timer;
+        const requests = new Map(), loaded = new Set();
+        let revision = 0, timer, debouncing = false, settledMessage = '';
+        const loadingMessage = () => search.value.trim() ? 'Searching…' : 'Loading records…';
+        feedback(true, loadingMessage());
         const theme = () => {
             const css = getComputedStyle(document.documentElement);
             const color = (key, fallback) => css.getPropertyValue(key).trim() || fallback;
@@ -53,28 +64,41 @@
                 return describe(text);
             } }));
         const source = { getRows: async params => {
-            const current = revision, controller = new AbortController(); requests.add(controller);
-            const url = new URL(config.binding.source, location.href);
-            url.searchParams.set('page', String(Math.floor(params.startRow / size) + 1));
-            url.searchParams.set('pageSize', String(size));
-            url.searchParams.set('search', search.value.trim());
-            const sort = params.sortModel?.[0];
-            if (sort) { url.searchParams.set('sort', sort.colId); url.searchParams.set('descending', String(sort.sort === 'desc')); }
+            if (disposed) return;
+            if (debouncing) { params.failCallback(); return; }
+            const current = revision, controller = new AbortController(), query = search.value.trim();
+            requests.set(controller, current);
+            feedback(true, loadingMessage());
             try {
+                const url = new URL(config.binding.source, location.href);
+                url.searchParams.set('page', String(Math.floor(params.startRow / size) + 1));
+                url.searchParams.set('pageSize', String(size));
+                url.searchParams.set('search', query);
+                const sort = params.sortModel?.[0];
+                if (sort) { url.searchParams.set('sort', sort.colId); url.searchParams.set('descending', String(sort.sort === 'desc')); }
                 const response = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
                 if (!response.ok) throw new Error('Request failed');
                 const result = await response.json();
-                if (current !== revision) { params.failCallback(); return; }
+                if (disposed) return;
+                if (current !== revision || controller.signal.aborted) { params.failCallback(); return; }
                 const rows = Array.isArray(result.items) ? result.items : [];
                 const total = Number(result.totalCount);
                 rows.forEach((row, i) => loaded.add(String(row.id ?? params.startRow + i)));
                 params.successCallback(rows, Number.isFinite(total) ? total : result.hasMore ? undefined : params.startRow + rows.length);
-                status.textContent = !rows.length && params.startRow === 0 ? 'No matching records.' : '';
+                settledMessage = !rows.length && params.startRow === 0
+                    ? query ? config.noResultsText || 'No matching records. Try another search.' : config.emptyText || 'No records yet.'
+                    : '';
                 options.onLoaded?.(result, loaded.size);
             } catch (error) {
-                params.failCallback();
-                if (error.name !== 'AbortError' && current === revision) status.textContent = 'Unable to load records. Try again.';
-            } finally { requests.delete(controller); }
+                if (!disposed) params.failCallback();
+                if (error.name !== 'AbortError' && current === revision && !disposed) settledMessage = 'Unable to load records. Try again.';
+            } finally {
+                requests.delete(controller);
+                if (current === revision && !disposed) {
+                    const pending = debouncing || [...requests.values()].some(requestRevision => requestRevision === revision);
+                    feedback(pending, pending ? loadingMessage() : settledMessage);
+                }
+            }
         } };
         const api = agGrid.createGrid(host, { theme: theme(), rowModelType: 'infinite', datasource: source,
             cacheBlockSize: size, maxBlocksInCache: 20, maxConcurrentDatasourceRequests: 1,
@@ -89,11 +113,29 @@
             const available = host.getBoundingClientRect().bottom - event.target.getBoundingClientRect().bottom;
             dropdown.classList.toggle('dropup', available < menu.children.length * 40 + 20);
         });
-        const refresh = () => { revision++; requests.forEach(request => request.abort()); loaded.clear(); status.textContent = ''; api.setGridOption('datasource', source); };
-        search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(refresh, 250); });
+        const invalidate = () => {
+            revision++;
+            requests.forEach((_, request) => request.abort());
+            loaded.clear();
+            settledMessage = '';
+            feedback(true, loadingMessage());
+        };
+        const refresh = () => {
+            if (disposed) return;
+            clearTimeout(timer);
+            debouncing = false;
+            invalidate();
+            api.setGridOption('datasource', source);
+        };
+        search.addEventListener('input', () => {
+            clearTimeout(timer);
+            debouncing = true;
+            invalidate();
+            timer = setTimeout(refresh, 250);
+        });
         const observer = new MutationObserver(() => api.setGridOption('theme', theme()));
         observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-bs-theme', 'data-krackend-theme'] });
-        window.addEventListener('pagehide', event => { if (!event.persisted) { clearTimeout(timer); requests.forEach(request => request.abort()); observer.disconnect(); api.destroy(); } });
+        window.addEventListener('pagehide', event => { if (!event.persisted) { disposed = true; clearTimeout(timer); requests.forEach((_, request) => request.abort()); observer.disconnect(); api.destroy(); } });
         return root.krackendGrid = { api, refresh };
     }
     window.KrackendCatalogGrid = { mount };

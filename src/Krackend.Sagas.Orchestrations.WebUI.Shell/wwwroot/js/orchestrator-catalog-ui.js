@@ -59,7 +59,6 @@
         icon.setAttribute('aria-hidden', 'true');
         return icon;
     };
-    window.KrackendCatalogUI = { badge, status, cardIcon };
     // Static view controls use the same focus/hover contract as dynamically rendered actions.
     const describeViewControls = root => root.querySelectorAll('.od-catalog-controls button[aria-label], .od-catalog-controls a[aria-label]').forEach(control => {
         const label = control.getAttribute('aria-label')?.trim();
@@ -67,6 +66,48 @@
         if (!control.hasAttribute('data-z-tooltip-text')) control.dataset.zTooltipText = label;
         if (!control.hasAttribute('title')) control.setAttribute('title', label);
     });
+    /** Creates persistent loading, empty and error feedback for one catalog region. */
+    const createFeedback = ({ region, status, empty, more, label = 'records', progress: existingProgress, progressTemplate, progressHost,
+        emptyText = `No ${label} yet.`, noResultsText = `No matching ${label}. Try another search.` }) => {
+        const progress = existingProgress ?? progressTemplate?.cloneNode(true);
+        if (progress && !existingProgress) {
+            progress.removeAttribute('data-grid-loading');
+            progress.removeAttribute('id');
+            progress.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
+            progress.hidden = true;
+            if (progressHost) progressHost.append(progress);
+            else status.before(progress);
+        }
+        status.setAttribute('role', 'status');
+        status.hidden = false;
+        if (empty) empty.hidden = true;
+        const finish = () => {
+            region.setAttribute('aria-busy', 'false');
+            if (progress) progress.hidden = true;
+        };
+        return Object.freeze({
+            pending(query = '') {
+                region.setAttribute('aria-busy', 'true');
+                if (progress) progress.hidden = false;
+                if (empty) empty.hidden = true;
+                if (more) more.hidden = true;
+                status.textContent = query.trim() ? 'Searching…' : `Loading ${label}…`;
+            },
+            complete(query, count, note = '') {
+                finish();
+                if (empty) empty.hidden = true;
+                const message = count > 0 ? '' : query.trim() ? noResultsText : emptyText;
+                status.textContent = [message, note].filter(Boolean).join(' ');
+            },
+            fail(message) {
+                finish();
+                if (empty) empty.hidden = true;
+                status.textContent = message;
+            },
+            finish
+        });
+    };
+    window.KrackendCatalogUI = { badge, status, cardIcon, createFeedback };
     const start = () => {
         const roots = document.querySelectorAll('[data-catalog], [data-version-catalog], [data-runtime-catalog], [data-artifact-catalog], [data-design-node-catalog]');
         let frame = 0;

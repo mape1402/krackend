@@ -1,0 +1,45 @@
+# EC-114 and EC-116 frontend source cohort
+
+The local EC-116 branch deliberately incorporates EC-114 consumer source
+`3c685dea537aa282fb18c0b78b1d13f9e0577087` into EC-116
+`a2a33f0809dfddf2189dedf516c59f74b0d33887`. Original feature/review refs remain
+unchanged. This is feature-source assembly, not main integration, package
+publication, independent approval or a qualified deployed candidate.
+
+The merge retains shared catalog/card loading feedback, task-creation progress,
+history loading and live-monitor snapshot/append guards from EC-114. It also
+retains EC-116 mutation confirmations, persisted metadata feedback, generation
+fences, actual AG-cell/action tooltip ownership and static view hints, alongside
+the existing EC-112/113/115 source guards.
+
+Two conflicts were resolved by preserving both behaviors: shared catalog UI
+exports `createFeedback` while retaining static control decoration, and catalog
+failure feedback is gated by both current generation and current request. When a
+hidden card refresh aborts pending work, it finishes shared feedback as well as
+invalidating the request so the cloned progress indicator cannot remain pending.
+
+Combined qualification runs actual client scripts through existing DOM, AG API
+and transport ports. Tooltip renderer fixtures now provide a DOM element root
+with attributes, as required by the assembled loading adapter; production loading
+behavior was not removed to satisfy an incomplete fixture. The existing refresh
+test also checks that hidden pending feedback is finished. Original EC-114 tests
+are retained, including history date boundaries, monitor cache/live ordering,
+search races, cancellation and disposal.
+
+The actual AG 36.3 source browser fixture checks the assembled catalog controllers
+and styles against the shared Zoorce tooltip controller with synthetic paged
+transport. It does not execute a deployed Razor application, real backend,
+physical input or assistive technology, and does not prove all catalog variants.
+
+Zoorce source already incorporates EC-114 reusable feedback plus EC-116 changes.
+Published Foundation/Layout 1.4.0 references have not been upgraded here. Shared
+dirty guarding and exact persisted-step acknowledgements still need adoption and
+qualification. Runtime artifact/design-node card loaders and broader view-switch,
+count, paging, search and failure semantics remain separate audit work.
+
+An immutable source/dependency/package/image cohort, renewed independent review,
+host qualification, QA, separate UAT and explicit human acceptance remain gates.
+Do not infer these from local merge tests or historical component reviews.
+No schema, infrastructure, peer credential or host configuration changes belong
+to this assembly. To undo the local merge after it is committed, use a reviewed
+merge revert relative to parent 1; retain original branches, user HTML and evidence.

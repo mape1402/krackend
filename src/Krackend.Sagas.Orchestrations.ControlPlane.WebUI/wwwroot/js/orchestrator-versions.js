@@ -22,7 +22,9 @@
     const cardToolbar = document.createElement('div');
     cardToolbar.className = 'od-catalog-toolbar';
     const records = new Map();
-    let page = 0, hasMore = true, generation = 0, request = null, timer;
+    let page = 0, hasMore = true, generation = 0, request = null, timer, searchPending = false;
+    const feedback = window.KrackendCatalogUI.createFeedback({ region: cardView, status, empty, more, label: 'versions',
+        progressTemplate: grid.querySelector('[data-grid-loading]'), progressHost: cardView.querySelector('.od-catalog-filters') });
     const make = (tag, className, text) => {
         const node = document.createElement(tag);
         if (className) node.className = className;
@@ -150,7 +152,7 @@
     const setLoadedCount = (loaded, total) => {
         gridCount.textContent = total > loaded
             ? `Showing ${loaded.toLocaleString()} loaded of ${total.toLocaleString()}`
-            : total ? `Showing ${loaded.toLocaleString()} of ${total.toLocaleString()}` : 'No matching versions';
+            : total ? `Showing ${loaded.toLocaleString()} of ${total.toLocaleString()}` : 'Showing 0 records';
     };
     const catalogGrid = window.KrackendCatalogGrid.mount(grid, {
         renderCell: (field, item) => field === 'actions' ? actions(item) : null,
@@ -168,26 +170,30 @@
         cards.append(card);
     };
     const load = async reset => {
-        if (reset) { generation++; request?.abort(); request = null; page = 0; hasMore = true; cards.replaceChildren(); }
-        if (request || !hasMore) return;
+        if (reset) { clearTimeout(timer); searchPending = false; generation++; request?.abort(); request = null; page = 0; hasMore = true; cards.replaceChildren(); }
+        if (searchPending || request || !hasMore) return;
         const current = generation, controller = new AbortController(); request = controller;
-        status.hidden = true; more.hidden = true;
+        const query = search.value.trim();
+        feedback.pending(query);
         try {
             const url = new URL(root.dataset.source, location.href);
-            url.searchParams.set('page', String(page + 1)); url.searchParams.set('pageSize', '25'); url.searchParams.set('search', search.value.trim());
+            url.searchParams.set('page', String(page + 1)); url.searchParams.set('pageSize', '25'); url.searchParams.set('search', query);
             const response = await fetch(url, { signal: controller.signal }); if (!response.ok) throw new Error();
-            const result = await response.json(); if (current !== generation) return;
-            result.items.forEach(addCard); page++; hasMore = result.hasMore; empty.hidden = cards.childElementCount !== 0;
+            const result = await response.json(); if (current !== generation || request !== controller || controller.signal.aborted) return;
+            result.items.forEach(addCard); page++; hasMore = result.hasMore; feedback.complete(query, cards.childElementCount);
             more.hidden = !hasMore; if (!cardView.hidden) setLoadedCount(cards.childElementCount, Number(result.totalCount ?? 0));
             if (hasMore && result.items.length) requestAnimationFrame(() => {
                 const rect = sentinel.getBoundingClientRect();
                 if (current === generation && !cardView.hidden && rect.top <= window.innerHeight + 200 && rect.bottom >= -200) load(false);
             });
         } catch (error) {
-            if (error.name !== 'AbortError') { status.textContent = 'Versions could not be loaded. Try again.'; status.hidden = false; more.hidden = false; hasMore = true; }
-        } finally { if (request === controller) request = null; }
+            if (error.name !== 'AbortError' && current === generation && request === controller) { feedback.fail('Versions could not be loaded. Try again.'); more.hidden = false; hasMore = true; }
+        } finally { if (request === controller) { request = null; feedback.finish(); } }
     };
-    search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => load(true), 250); });
+    search.addEventListener('input', () => {
+        clearTimeout(timer); generation++; request?.abort(); request = null; searchPending = true;
+        feedback.pending(search.value); timer = setTimeout(() => load(true), 250);
+    });
     more.addEventListener('click', () => load(false));
     if ('IntersectionObserver' in window) new IntersectionObserver(entries => {
         if (!cardView.hidden && entries.some(x => x.isIntersecting)) load(false);

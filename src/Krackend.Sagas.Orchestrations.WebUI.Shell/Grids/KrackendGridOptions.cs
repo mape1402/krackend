@@ -7,6 +7,10 @@ public sealed class KrackendGridOptions
     public string AriaLabel { get; set; }
     public KrackendGridBinding Binding { get; set; }
     public int PageSize { get; set; } = 25;
+    /// <summary>Gets or sets the message for an empty unfiltered catalog.</summary>
+    public string EmptyText { get; set; } = "No records yet.";
+    /// <summary>Gets or sets the message for a search with no matching records.</summary>
+    public string NoResultsText { get; set; } = "No matching records. Try another search.";
     public IReadOnlyList<KrackendGridColumn> Columns { get; set; } = [];
 }
 

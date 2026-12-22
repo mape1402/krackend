@@ -16,10 +16,10 @@ function grid(renderCell) {
         columns: ['name', 'status', 'actions'].map(field => ({ field, title: field, sortable: true })) };
     const search = { value: '', addEventListener() {} };
     const status = {};
-    const root = { querySelector(selector) { return {
+    const root = Object.assign(new Element(), { querySelector(selector) { return {
         '[data-grid-host]': {}, '[data-grid-search]': search, '[data-grid-state]': status,
         '[data-krackend-grid-config]': { textContent: JSON.stringify(config) }
-    }[selector]; }, addEventListener() {} };
+    }[selector]; }, addEventListener() {} });
     let options;
     const agGrid = { themeQuartz: { withParams: value => value }, createGrid(host, value) { options = value; return { setGridOption() {} }; } };
     const window = { agGrid, addEventListener() {}, KrackendCatalogUI: { status(value) { const badge = new Element(); badge.textContent = value; return badge; } } };
