@@ -23,8 +23,8 @@ the complete cohort can be qualified:
   submit handler. Stage/trigger/group and compensation editors use editorFooter
   callbacks. Both currently close after awaiting their save/roadmap refresh.
 - Async loaders for forward task/stage/trigger, parallel groups and compensation
-  elements can reach openEditor. Read-only branches share these routes, so they
-  must retain inspection without mutation capability.
+  elements now use the read generation fence in designer-editor-load.md.
+  Read-only branches retain inspection without mutation capability.
 - openEditor replaces drawer content; closeEditor hides and clears it. Close
   buttons, backdrop and Escape reach that function. Existing undo callbacks also
   call it before server mutations. A guarded close must be awaited deliberately

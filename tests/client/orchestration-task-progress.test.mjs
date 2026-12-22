@@ -11,6 +11,7 @@ function createPage({ view = 'forward', busyAvailable = true } = {}) {
     class ElementPort {
         constructor(tag = 'div') {
             this.tag = tag; this.children = []; this.dataset = {}; this.style = {}; this.listeners = new Map();
+            this.hidden = false; this.isConnected = true;
             this.classList = { add() {}, remove() {}, toggle() {} };
         }
         addEventListener(name, callback) { this.listeners.set(name, [...this.listeners.get(name) ?? [], callback]); }
@@ -20,6 +21,8 @@ function createPage({ view = 'forward', busyAvailable = true } = {}) {
             for (const callback of this.listeners.get(name) ?? []) { await callback(data); if (stopped) break; }
         }
         append(...children) { this.children.push(...children); }
+        replaceChildren(...children) { this.children = [...children]; }
+        get firstElementChild() { return this.children[0] ?? null; }
         setAttribute() {}
         focus() {}
         remove() { const index = bodyChildren.indexOf(this); if (index >= 0) bodyChildren.splice(index, 1); }
@@ -35,6 +38,9 @@ function createPage({ view = 'forward', busyAvailable = true } = {}) {
     const workspace = new ElementPort();
     workspace.dataset = { canEdit: 'true', orchestrationId: 'orch', versionId: 'version',
         stagePageTemplate: '/stages/__stageId__', saveCompensationTaskUrl: '/recovery-task' };
+    const drawer = new ElementPort(); drawer.hidden = true;
+    const drawerParts = new Map(['body', 'title', 'kind', 'actions', 'status'].map(name => [`[data-element-editor-${name}]`, new ElementPort()]));
+    drawer.querySelector = selector => drawerParts.get(selector) ?? null;
     roadmap = new ElementPort(); roadmap.roadmapController = { nodes: new Map() };
     anchor = new ElementPort(); anchor.dataset = { roadmapScope: 'stage-flow', roadmapStage: 'stage-one' };
     const messages = busyAvailable ? { showBusy(options) { const item = { ...options, closed: false }; progress.push(item); return () => { item.closed = true; }; } } : {};
@@ -42,17 +48,22 @@ function createPage({ view = 'forward', busyAvailable = true } = {}) {
         body: { append: element => bodyChildren.push(element) },
         querySelector(selector) {
             if (selector === '[data-orchestration-designer]') return workspace;
+            if (selector === '[data-element-editor-drawer]') return drawer;
             if (selector === '[data-roadmap-toast]') return bodyChildren.find(item => item.dataset.roadmapToast !== undefined) ?? null;
             return null;
         },
         querySelectorAll: selector => selector === '[data-orchestration-roadmap]' ? [roadmap] : [],
         createElement: tag => new ElementPort(tag), addEventListener() {}
     };
-    const window = { location: { href: 'https://test.invalid/designer', origin: 'https://test.invalid' },
+    const window = { location: { href: 'https://test.invalid/designer', origin: 'https://test.invalid', pathname: '/designer' },
         innerWidth: 1000, innerHeight: 800, OrchestratorMessages: messages,
         addEventListener() {}, setTimeout: () => 1, clearTimeout() {} };
-    vm.runInNewContext(script, { document, window, URL, FormData,
+    const context = vm.createContext({ document, window, URL, FormData,
         fetch(url, options) { return new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })); } });
+    for (const file of ['orchestrator-editor-operation.js', 'orchestrator-editor-load.js']) {
+        vm.runInContext(fs.readFileSync(new URL('../../src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/js/' + file, import.meta.url), 'utf8'), context);
+    }
+    vm.runInContext(script, context);
     return {
         requests, progress, messages,
         async taskButton() {

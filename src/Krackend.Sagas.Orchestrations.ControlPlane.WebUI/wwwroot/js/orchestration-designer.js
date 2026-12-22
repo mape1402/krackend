@@ -291,6 +291,25 @@
             && workspace.dataset.orchestrationId === orchestrationId && workspace.dataset.versionId === versionId,
         report: message => notify(message, 'danger')
     }) : null;
+    const editorReadScope = JSON.stringify([workspace.dataset.stagePageTemplate, workspace.dataset.compensationElementUrl]);
+    const editorReadLocation = window.location.origin + window.location.pathname;
+    const editorLoad = typeof window.OrchestratorEditorLoad === 'function' ? new window.OrchestratorEditorLoad({
+        isHidden: () => editorDrawer?.hidden === true,
+        canOpen: () => !editorOperation?.pending,
+        isCurrent: () => editorDrawer?.isConnected === true && workspace.dataset.orchestrationId === orchestrationId
+            && workspace.dataset.versionId === versionId && window.location.origin + window.location.pathname === editorReadLocation
+            && JSON.stringify([workspace.dataset.stagePageTemplate, workspace.dataset.compensationElementUrl]) === editorReadScope,
+        focus: () => editorBody?.querySelector('input:not([type="hidden"]), select, textarea, button')?.focus({ preventScroll: true }),
+        report: message => notify(message, 'danger')
+    }) : null;
+    const loadEditor = async read => {
+        if (editorLoad) return editorLoad.run(read);
+        if (canEdit) { notify('Reload with matched editor components before editing.', 'danger'); return false; }
+        try {
+            const present = await read(() => true);
+            return typeof present === 'function' && present() === true;
+        } catch { notify('The editor could not be loaded. Reopen it to try again.', 'danger'); return false; }
+    };
     const openEditor = (kind, title, content) => {
         if (!editorDrawer || !editorBody) return false;
         if (editorOperation?.pending || !editorDrawer.hidden) {
@@ -328,6 +347,7 @@
     };
     const closeEditor = () => {
         if (editorOperation?.pending) return false;
+        editorLoad?.invalidate();
         if (editorDrawer) editorDrawer.hidden = true;
         if (editorBackdrop) editorBackdrop.hidden = true;
         editorBody?.replaceChildren();
@@ -787,27 +807,35 @@
     };
 
     const openTaskEditor = async (taskId, stageId, create = false) => {
-        if (!canEdit && create) return;
-        const stageUrl = workspace.dataset.stagePageTemplate.replace('__stageId__', encodeURIComponent(stageId));
-        const saveUrl = handlerUrl(stageUrl, 'CreateTask');
-        let payload = {};
-        let parallelGroups = [];
-        const groupsResponse = await fetch(`${handlerUrl(stageUrl, 'ParallelGroups')}&stageId=${encodeURIComponent(stageId)}`);
-        if (groupsResponse.ok) parallelGroups = await groupsResponse.json();
-        if (!create) {
-            try {
-                const response = await fetch(`${handlerUrl(stageUrl, 'TaskForEdit')}&taskId=${encodeURIComponent(taskId)}`);
-                if (!response.ok) throw new Error('The task configuration could not be loaded.');
-                payload = await response.json();
-            } catch (error) {
-                const failure = el('div', 'od-element-editor-empty');
-                failure.append(el('i', 'bi bi-exclamation-triangle'), el('strong', '', 'Task unavailable'), el('span', '', error.message));
-                openEditor('Task', 'Task unavailable', failure);
-                return;
+        if (!canEdit && create) return false;
+        return loadEditor(async current => {
+            const stageUrl = workspace.dataset.stagePageTemplate.replace('__stageId__', encodeURIComponent(stageId));
+            const saveUrl = handlerUrl(stageUrl, 'CreateTask');
+            let payload = {};
+            let parallelGroups = [];
+            const groupsResponse = await fetch(`${handlerUrl(stageUrl, 'ParallelGroups')}&stageId=${encodeURIComponent(stageId)}`);
+            if (groupsResponse.ok) parallelGroups = await groupsResponse.json();
+            if (!current()) return null;
+            if (!create) {
+                try {
+                    const response = await fetch(`${handlerUrl(stageUrl, 'TaskForEdit')}&taskId=${encodeURIComponent(taskId)}`);
+                    if (!response.ok) throw new Error('The task configuration could not be loaded.');
+                    payload = await response.json();
+                    if (value(payload, 'TaskId', '') !== taskId || value(payload, 'StageId', '') !== stageId) throw new Error();
+                } catch {
+                    return () => {
+                        const failure = el('div', 'od-element-editor-empty');
+                        failure.append(el('i', 'bi bi-exclamation-triangle'), el('strong', '', 'Task unavailable'), el('span', '', 'The task configuration could not be loaded.'));
+                        return openEditor('Task', 'Task unavailable', failure);
+                    };
+                }
             }
-        }
-        openEditor(create ? 'New task' : 'Edit task', create ? 'Create task' : (value(payload, 'Name', '') || value(payload, 'Key', 'Task')), createTaskForm(payload, stageId, saveUrl, parallelGroups));
-        if (!canEdit) editorBody.querySelectorAll('input, select, textarea, button[type="submit"]').forEach(control => control.disabled = true);
+            return () => {
+                const opened = openEditor(create ? 'New task' : 'Edit task', create ? 'Create task' : (value(payload, 'Name', '') || value(payload, 'Key', 'Task')), createTaskForm(payload, stageId, saveUrl, parallelGroups));
+                if (opened && !canEdit) editorBody.querySelectorAll('input, select, textarea, button[type="submit"]').forEach(control => control.disabled = true);
+                return opened;
+            };
+        });
     };
 
     const createForwardStageForm = payload => {
@@ -846,20 +874,27 @@
     };
 
     const openForwardStageEditor = async (stageId = '') => {
-        let payload = { isEnabled: true, conditionExpression: 'true' };
-        if (stageId) {
-            const url = new URL(window.location.href);
-            url.searchParams.set('handler', 'StageForEdit');
-            url.searchParams.set('stageId', stageId);
-            const response = await fetch(url);
-            if (!response.ok) throw new Error('The stage configuration could not be loaded.');
-            payload = await response.json();
-            const stageUrl = workspace.dataset.stagePageTemplate.replace('__stageId__', encodeURIComponent(stageId));
-            const groupsResponse = await fetch(`${handlerUrl(stageUrl, 'ParallelGroups')}&stageId=${encodeURIComponent(stageId)}`);
-            payload.parallelGroups = groupsResponse.ok ? await groupsResponse.json() : [];
-        }
-        openEditor(stageId ? 'Edit stage' : 'New stage', value(payload, 'name', '') || value(payload, 'key', '') || 'Create stage', createForwardStageForm(payload));
-        if (!canEdit) editorBody.querySelectorAll('input, select, textarea, button').forEach(control => control.disabled = true);
+        return loadEditor(async current => {
+            let payload = { isEnabled: true, conditionExpression: 'true' };
+            if (stageId) {
+                const url = new URL(window.location.href);
+                url.searchParams.set('handler', 'StageForEdit');
+                url.searchParams.set('stageId', stageId);
+                const response = await fetch(url);
+                if (!response.ok) throw new Error('The stage configuration could not be loaded.');
+                payload = await response.json();
+                if (value(payload, 'stageId', '') !== stageId) throw new Error();
+                if (!current()) return null;
+                const stageUrl = workspace.dataset.stagePageTemplate.replace('__stageId__', encodeURIComponent(stageId));
+                const groupsResponse = await fetch(`${handlerUrl(stageUrl, 'ParallelGroups')}&stageId=${encodeURIComponent(stageId)}`);
+                payload.parallelGroups = groupsResponse.ok ? await groupsResponse.json() : [];
+            }
+            return () => {
+                const opened = openEditor(stageId ? 'Edit stage' : 'New stage', value(payload, 'name', '') || value(payload, 'key', '') || 'Create stage', createForwardStageForm(payload));
+                if (opened && !canEdit) editorBody.querySelectorAll('input, select, textarea, button').forEach(control => control.disabled = true);
+                return opened;
+            };
+        });
     };
 
     const triggerDefaults = {
@@ -959,17 +994,23 @@
     };
 
     const openForwardTriggerEditor = async (triggerId = '') => {
-        let payload = {};
-        if (triggerId) {
-            const url = new URL(window.location.href);
-            url.searchParams.set('handler', 'TriggerForEdit');
-            url.searchParams.set('triggerId', triggerId);
-            const response = await fetch(url);
-            if (!response.ok) throw new Error('The trigger configuration could not be loaded.');
-            payload = await response.json();
-        }
-        openEditor(triggerId ? 'Edit trigger' : 'New trigger', value(payload, 'Key', '') || 'Create trigger', createTriggerForm(payload));
-        if (!canEdit) editorBody.querySelectorAll('input, select, textarea, button').forEach(control => control.disabled = true);
+        return loadEditor(async () => {
+            let payload = {};
+            if (triggerId) {
+                const url = new URL(window.location.href);
+                url.searchParams.set('handler', 'TriggerForEdit');
+                url.searchParams.set('triggerId', triggerId);
+                const response = await fetch(url);
+                if (!response.ok) throw new Error('The trigger configuration could not be loaded.');
+                payload = await response.json();
+                if (value(payload, 'TriggerId', '') !== triggerId) throw new Error();
+            }
+            return () => {
+                const opened = openEditor(triggerId ? 'Edit trigger' : 'New trigger', value(payload, 'Key', '') || 'Create trigger', createTriggerForm(payload));
+                if (opened && !canEdit) editorBody.querySelectorAll('input, select, textarea, button').forEach(control => control.disabled = true);
+                return opened;
+            };
+        });
     };
 
     const clickLegacyEditor = (selector, idAttribute, id) => {
@@ -1083,26 +1124,33 @@
         return form;
     };
     const openParallelGroupEditor = async (view, stageId, groupId) => {
-        let payload;
-        if (view === 'compensation') {
-            const url = new URL(workspace.dataset.compensationElementUrl, window.location.origin);
-            url.searchParams.set('handler', 'CompensationElement');
-            url.searchParams.set('orchestrationId', orchestrationId);
-            url.searchParams.set('versionId', versionId);
-            url.searchParams.set('elementType', 'parallelGroup');
-            url.searchParams.set('elementId', groupId);
-            url.searchParams.set('stageId', stageId);
-            const response = await fetch(url);
-            if (!response.ok) throw new Error('The parallel group could not be loaded.');
-            payload = await response.json();
-        } else {
-            const stageUrl = workspace.dataset.stagePageTemplate.replace('__stageId__', encodeURIComponent(stageId));
-            const response = await fetch(`${handlerUrl(stageUrl, 'ParallelGroupForEdit')}&groupId=${encodeURIComponent(groupId)}`);
-            if (!response.ok) throw new Error('The parallel group could not be loaded.');
-            payload = await response.json();
-        }
-        openEditor('Parallel group', value(payload, 'name', 'Parallel group'), createParallelGroupForm(payload, view, stageId));
-        if (!canEdit) editorBody.querySelectorAll('input, select, textarea, button').forEach(control => control.disabled = true);
+        return loadEditor(async () => {
+            let payload;
+            if (view === 'compensation') {
+                const url = new URL(workspace.dataset.compensationElementUrl, window.location.origin);
+                url.searchParams.set('handler', 'CompensationElement');
+                url.searchParams.set('orchestrationId', orchestrationId);
+                url.searchParams.set('versionId', versionId);
+                url.searchParams.set('elementType', 'parallelGroup');
+                url.searchParams.set('elementId', groupId);
+                url.searchParams.set('stageId', stageId);
+                const response = await fetch(url);
+                if (!response.ok) throw new Error('The parallel group could not be loaded.');
+                payload = await response.json();
+                if (value(payload, 'stageId', '') !== stageId) throw new Error();
+            } else {
+                const stageUrl = workspace.dataset.stagePageTemplate.replace('__stageId__', encodeURIComponent(stageId));
+                const response = await fetch(`${handlerUrl(stageUrl, 'ParallelGroupForEdit')}&groupId=${encodeURIComponent(groupId)}`);
+                if (!response.ok) throw new Error('The parallel group could not be loaded.');
+                payload = await response.json();
+            }
+            if (value(payload, 'id', '') !== groupId) throw new Error();
+            return () => {
+                const opened = openEditor('Parallel group', value(payload, 'name', 'Parallel group'), createParallelGroupForm(payload, view, stageId));
+                if (opened && !canEdit) editorBody.querySelectorAll('input, select, textarea, button').forEach(control => control.disabled = true);
+                return opened;
+            };
+        });
     };
     const progressiveGate = (title, icon, configured, fields) => {
         const state = { value: Boolean(configured) };
@@ -1396,26 +1444,38 @@
     };
 
     const openCompensationElement = async (kind, elementId = '', stageId = '') => {
-        const url = new URL(workspace.dataset.compensationElementUrl, window.location.origin);
-        url.searchParams.set('handler', 'CompensationElement');
-        url.searchParams.set('orchestrationId', orchestrationId);
-        url.searchParams.set('versionId', versionId);
-        url.searchParams.set('elementType', kind);
-        if (elementId) url.searchParams.set('elementId', elementId);
-        if (stageId) url.searchParams.set('stageId', stageId);
-        try {
-            const response = await fetch(url);
-            if (!response.ok) throw new Error((await response.text()) || 'The compensation element could not be loaded.');
-            const payload = await response.json();
-            const title = value(payload, 'name', '') || value(payload, 'key', '') || (kind === 'stage' ? 'New compensation stage' : 'New compensation task');
-            openEditor(kind === 'stage' ? 'Compensation stage' : 'Compensation task', title,
-                kind === 'stage' ? createCompensationStageForm(payload) : createCompensationTaskForm(payload));
-            if (!canEdit) editorBody.querySelectorAll('input, select, textarea, button').forEach(control => control.disabled = true);
-        } catch (error) {
-            const failure = el('div', 'od-element-editor-empty');
-            failure.append(el('i', 'bi bi-exclamation-triangle'), el('strong', '', 'Configuration unavailable'), el('span', '', error.message));
-            openEditor('Compensation', 'Configuration', failure);
-        }
+        return loadEditor(async () => {
+            const url = new URL(workspace.dataset.compensationElementUrl, window.location.origin);
+            url.searchParams.set('handler', 'CompensationElement');
+            url.searchParams.set('orchestrationId', orchestrationId);
+            url.searchParams.set('versionId', versionId);
+            url.searchParams.set('elementType', kind);
+            if (elementId) url.searchParams.set('elementId', elementId);
+            if (stageId) url.searchParams.set('stageId', stageId);
+            try {
+                const response = await fetch(url);
+                if (!response.ok) throw new Error();
+                const payload = await response.json();
+                if (elementId && value(payload, 'id', '') !== elementId) throw new Error();
+                if (kind === 'task') {
+                    const ownerStageId = value(payload, 'stageId', '');
+                    if (typeof ownerStageId !== 'string' || !ownerStageId.trim() || stageId && ownerStageId !== stageId) throw new Error();
+                }
+                const title = value(payload, 'name', '') || value(payload, 'key', '') || (kind === 'stage' ? 'New compensation stage' : 'New compensation task');
+                return () => {
+                    const opened = openEditor(kind === 'stage' ? 'Compensation stage' : 'Compensation task', title,
+                        kind === 'stage' ? createCompensationStageForm(payload) : createCompensationTaskForm(payload));
+                    if (opened && !canEdit) editorBody.querySelectorAll('input, select, textarea, button').forEach(control => control.disabled = true);
+                    return opened;
+                };
+            } catch {
+                return () => {
+                    const failure = el('div', 'od-element-editor-empty');
+                    failure.append(el('i', 'bi bi-exclamation-triangle'), el('strong', '', 'Configuration unavailable'), el('span', '', 'The compensation element could not be loaded.'));
+                    return openEditor('Compensation', 'Configuration', failure);
+                };
+            }
+        });
     };
 
     const openCompensationEditor = node => {
@@ -2549,6 +2609,7 @@
             return;
         }
         if (event.key !== 'Escape') return;
+        editorLoad?.invalidate();
         if (editorDrawer && !editorDrawer.hidden) { closeEditor(); return; }
         if (settingsDrawer && !settingsDrawer.hidden) closeSettings();
     });

@@ -21,7 +21,7 @@ function editor({ canEdit = true, native = false, helper = true, preflight = { f
     const drawer = new ElementPort(), body = new ElementPort(), backdrop = new ElementPort(), reports = [], requests = [], projections = [], remembered = [];
     drawer.hidden = true;
     const workspace = { dataset: { orchestrationId: 'orch-A', versionId: 'version-A' } };
-    const window = {}, context = vm.createContext({ window, canEdit, workspace, orchestrationId: 'orch-A', versionId: 'version-A',
+    const window = { location: { origin: 'https://test.invalid', pathname: '/designer' } }, context = vm.createContext({ window, canEdit, workspace, orchestrationId: 'orch-A', versionId: 'version-A',
         editorDrawer: drawer, editorBody: body, editorBackdrop: backdrop, editorTitle: new ElementPort(), editorKind: new ElementPort(),
         editorStatus: new ElementPort(), editorActions: new ElementPort(), token: 'fixture-only', actionUrl: '/task',
         document: { querySelectorAll: () => [] }, MutationObserver: class { observe() {} },

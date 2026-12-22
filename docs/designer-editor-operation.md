@@ -38,8 +38,8 @@ failures. It does not implement the complete drawer lifecycle:
 
 - It does not create or acknowledge a FormState baseline, guard an idle dirty
   close, or preserve newer field edits against the existing successful auto-close.
-- Async reads do not yet own read leases across close/reopen. A late read may
-  still open a closed drawer; it cannot replace an already visible editor.
+- Async read generations across close/reopen are now covered separately in
+  designer-editor-load.md; this operation gate still owns only writes.
 - Native task submit still needs literal JSON/returned-ID validation. The existing
   refreshRoadmap catches failures internally, so its fulfilled Promise does not
   establish a refreshed projection. Callback response/field scopes remain to
