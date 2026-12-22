@@ -19,11 +19,13 @@ default. It does not establish semantic DSL validity, provider/schema resolution
 or successful execution of the validator. Inactive raw inputs are not rewritten
 or acknowledged as clean.
 
-The modern callback requires all four receipts against one serialized request.
+The modern callback requires these four receipts plus the bounded messaging
+destination receipt in designer-compensation-task-messaging.md against one
+serialized request.
 All ten validation members must match, including actual identities. Older
 overview/gate/execution-only responses and any mismatched validation member
 retain the draft and possible-write reconciliation requirement without projection,
-close or success. Every negative test supplies the other three valid contracts
+close or success. Every negative test supplies the other required valid contracts
 so they cannot mask the intended failure. The predicate does not reread newer
 controls or acknowledge a whole-form baseline. Existing ownership, context,
 pending, checkpoint, newer-field, strict response and projection fences remain;

@@ -27,6 +27,78 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CompensationTaskDeclaresItsEffectiveMessagingDestination(bool editing)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = editing ? CreateCompensationTask(stage, "old") : null;
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), TaskId = task?.Id.ToString() ?? "",
+            Key = "recovery.key", Topic = " commands.recover ", RoutingScope = " original-scope ", MessagingVersion = "002.03.0004"
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("messagingApplied");
+        Assert.Equal("compensation-task-messaging-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.Equal("commands.recover", applied.GetProperty("topic").GetString());
+        Assert.Equal("original-scope", applied.GetProperty("routingScope").GetString());
+        Assert.Equal("2.3.4", applied.GetProperty("messagingVersion").GetString());
+    }
+
+    [Theory]
+    [InlineData(null, "1.0.0")]
+    [InlineData("invalid", "1.0.0")]
+    [InlineData("-1.2.3", "0.2.3")]
+    public async Task CompensationTaskMessagingReceiptRetainsLegacyVersionAndBlankScopeRules(string? version, string expected)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", RoutingScope = " ", MessagingVersion = version
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("messagingApplied");
+        Assert.Equal(JsonValueKind.Null, applied.GetProperty("routingScope").ValueKind);
+        Assert.Equal(expected, applied.GetProperty("messagingVersion").GetString());
+    }
+
+    [Fact]
+    public async Task CompensationTaskMessagingReceiptRetainsItsCapturedScopeAcrossAwaits()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = " commands.original ", RoutingScope = " original-scope ", MessagingVersion = "2.3.4"
+        };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            request.Topic = "commands.later"; request.RoutingScope = "later-scope"; request.MessagingVersion = "5.0.0";
+            return Task.FromResult(plan);
+        });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            var configuration = Assert.IsType<MessagingTaskConfiguration>(Assert.Single(stage.TaskDefinitions).Configuration);
+            configuration.Topic = "commands.upsert"; configuration.RoutingScope = "upsert-scope"; configuration.Version = new SemanticVersion(9, 0, 0);
+            return Task.CompletedTask;
+        });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("messagingApplied");
+        Assert.Equal("commands.original", applied.GetProperty("topic").GetString());
+        Assert.Equal("original-scope", applied.GetProperty("routingScope").GetString());
+        Assert.Equal("2.3.4", applied.GetProperty("messagingVersion").GetString());
+    }
+
+    [Theory]
     [InlineData(false, false, false)]
     [InlineData(true, false, true)]
     [InlineData(false, true, false)]

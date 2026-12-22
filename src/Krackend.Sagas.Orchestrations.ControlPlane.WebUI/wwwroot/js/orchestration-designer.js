@@ -1544,6 +1544,9 @@
             if (taskKind.value !== 'Messaging') throw new Error('Select a supported compensation task kind.');
             if (!['FireAndForget', 'FireAndWaitCallback'].includes(dispatch.value)) throw new Error('Select a supported dispatch type.');
             if (!['Stop', 'Continue'].includes(onError.value)) throw new Error('Select a supported compensation error policy.');
+            if (version.value !== '' && (!/^\d+\.\d+\.\d+$/.test(version.value)
+                || version.value.split('.').some(part => !Number.isSafeInteger(Number(part)) || Number(part) > 2147483647)))
+                throw new Error('Capture a messaging version with three whole-number parts between 0 and 2147483647.');
             if (!key.value.trim()) throw new Error('Capture the task key.');
             if (taskKind.value === 'Messaging' && !topic.value.trim()) throw new Error('Capture the messaging destination.');
             if (taskKind.value === 'Http' && (!httpBase.value.trim() || !httpPath.value.trim())) throw new Error('Capture the HTTP base URL variable and relative path.');
@@ -1603,7 +1606,13 @@
                     && result.validationApplied.requestValidationErrorCode === (sent.hasRequestValidation ? sent.requestValidationErrorCode.trim() || 'TriggerValidationFailed' : '')
                     && result.validationApplied.hasResponseValidation === sent.hasResponseValidation
                     && result.validationApplied.responseValidationDsl === (sent.hasResponseValidation ? sent.responseValidationDsl : '')
-                    && result.validationApplied.responseValidationErrorCode === (sent.hasResponseValidation ? sent.responseValidationErrorCode.trim() || 'TriggerValidationFailed' : '');
+                    && result.validationApplied.responseValidationErrorCode === (sent.hasResponseValidation ? sent.responseValidationErrorCode.trim() || 'TriggerValidationFailed' : '')
+                    && result.messagingApplied?.contract === 'compensation-task-messaging-v1'
+                    && result.messagingApplied.id === result.id && result.messagingApplied.stageId === applied.stageId
+                    && result.messagingApplied.versionId === applied.versionId
+                    && result.messagingApplied.topic === sent.topic.trim()
+                    && result.messagingApplied.routingScope === (sent.routingScope.trim() || null)
+                    && result.messagingApplied.messagingVersion === (sent.messagingVersion === '' ? '1.0.0' : sent.messagingVersion.split('.').map(Number).join('.'));
             });
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);

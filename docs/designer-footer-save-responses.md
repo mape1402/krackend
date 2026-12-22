@@ -5,6 +5,11 @@ documented in designer-compensation-task-validation.md, alongside the unchanged
 overview, gate and execution receipts. Its scope does not establish semantic
 validation execution or whole-form clean acknowledgement.
 
+Their bounded messaging destination receipt is documented in
+designer-compensation-task-messaging.md. It additionally confirms built topic,
+nullable routing scope and semantic version, without qualifying schema/provider
+resolution or actual message dispatch. All five task receipts are required.
+
 The five footer factories (six forward/compensation paths) now use a dedicated
 postEditorJson response gate. It sends one serialized JSON body to a same-origin
 endpoint with the existing anti-forgery header and rejects redirects. HTTP ok and
@@ -55,8 +60,8 @@ timeout and the other configuration/relationship scopes remain unqualified.
 
 Compensation-task dispatch/error choices additionally require
 designer-compensation-task-execution.md. These three bounded task receipts and
-the payload validation receipt above are required; none represents complete
-configuration or runtime delivery proof.
+the payload validation and messaging receipts above are required; none represents
+complete configuration or runtime delivery proof.
 
 The compensation-task handler's complete input snapshot across repository awaits
 is documented in designer-compensation-task-request.md. It adds no new response
