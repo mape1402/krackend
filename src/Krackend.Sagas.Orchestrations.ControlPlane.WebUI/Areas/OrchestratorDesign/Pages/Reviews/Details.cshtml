@@ -8,6 +8,7 @@
     var isDeployment = Model.Review?.Operation == OrchestrationVersionReviewOperation.Deploy;
     var reviewTarget = Model.Orchestration?.Name ?? "Orchestration";
     ViewData["Title"] = $"Review · {reviewTarget}";
+    ViewData["OrchestratorOwnsPageHeading"] = true;
     var approvalTone = Model.Review?.ApprovalStatus.ToString() switch { "Approved" => "success", "Rejected" => "danger", _ => "warning" };
     var applicationTone = Model.Review?.ApplicationStatus.ToString() switch { "Applied" => "success", "Aborted" => "danger", _ => "warning" };
     var applyLabel = Model.Review?.Operation switch
