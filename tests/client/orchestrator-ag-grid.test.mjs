@@ -7,7 +7,7 @@ const script = fs.readFileSync(new URL('../../src/Krackend.Sagas.Orchestrations.
 
 function createGrid(configuration = {}, available = true) {
     const pending = [], callbacks = [], timers = new Map(), handlers = new Map(), attributes = new Map();
-    let timerId = 0, datasource, destroyed = false;
+    let timerId = 0, datasource, destroyed = false, resets = 0;
     const status = { textContent: '' }, progress = { hidden: false };
     const search = { value: '', addEventListener(name, callback) { handlers.set(name, callback); } };
     const config = { binding: { source: '/catalog' }, columns: [], ...configuration };
@@ -29,7 +29,7 @@ function createGrid(configuration = {}, available = true) {
         setTimeout(callback) { const id = ++timerId; timers.set(id, callback); return id; },
         clearTimeout: id => timers.delete(id)
     });
-    const controller = window.KrackendCatalogGrid.mount(root);
+    const controller = window.KrackendCatalogGrid.mount(root, { onReset() { resets++; } });
     return {
         status, progress, attributes, pending, callbacks,
         load(startRow = 0) {
@@ -42,7 +42,8 @@ function createGrid(configuration = {}, available = true) {
         debounce() { const jobs = [...timers.values()]; timers.clear(); jobs.forEach(job => job()); },
         refresh: () => controller.refresh(),
         hide: () => handlers.get('pagehide')({ persisted: false }),
-        get destroyed() { return destroyed; }
+        get destroyed() { return destroyed; },
+        get resets() { return resets; }
     };
 }
 
@@ -61,6 +62,7 @@ test('first block has visible progress until the real empty result arrives', asy
 test('search feedback starts before debounce and distinguishes an unmatched query', async () => {
     const grid = createGrid();
     grid.search('absent');
+    assert.equal(grid.resets, 1, 'Count invalidation is synchronous with search invalidation');
     assert.equal(grid.pending.length, 0);
     assert.equal(grid.status.textContent, 'Searching…');
     grid.debounce();
@@ -121,6 +123,7 @@ test('grid-specific empty messages preserve the no-data versus no-match distinct
 test('refresh cancels a queued debounce instead of issuing another refresh later', async () => {
     const grid = createGrid();
     grid.search('query'); grid.refresh();
+    assert.equal(grid.resets, 2);
     const load = grid.load(); grid.resolve(0, [{ id: 'one' }]); await load;
     grid.debounce();
     assert.equal(grid.attributes.get('aria-busy'), 'false');

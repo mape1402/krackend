@@ -118,6 +118,7 @@
             requests.forEach((_, request) => request.abort());
             loaded.clear();
             settledMessage = '';
+            options.onReset?.();
             feedback(true, loadingMessage());
         };
         const refresh = () => {

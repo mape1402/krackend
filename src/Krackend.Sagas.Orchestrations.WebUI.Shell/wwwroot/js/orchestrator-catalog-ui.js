@@ -107,7 +107,18 @@
             finish
         });
     };
-    window.KrackendCatalogUI = { badge, status, cardIcon, createFeedback };
+    /** Owns one count element while retaining independent grid and card snapshots. */
+    const createLoadedCount = ({ element, format }) => {
+        const snapshots = new Map();
+        let selected = 'grid';
+        const render = () => { element.textContent = snapshots.get(selected) ?? ''; };
+        return Object.freeze({
+            select(view) { selected = view; render(); },
+            update(view, loaded, total) { snapshots.set(view, format(loaded, total)); if (view === selected) render(); },
+            reset(view) { snapshots.delete(view); if (view === selected) render(); }
+        });
+    };
+    window.KrackendCatalogUI = { badge, status, cardIcon, createFeedback, createLoadedCount };
     const start = () => {
         const roots = document.querySelectorAll('[data-catalog], [data-version-catalog], [data-runtime-catalog], [data-artifact-catalog], [data-design-node-catalog]');
         let frame = 0;

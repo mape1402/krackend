@@ -13,10 +13,10 @@ const variants = {
 };
 const sourceFor = variant => fs.readFileSync(new URL(`../../src/Krackend.Sagas.Orchestrations.${variant.area}.WebUI/wwwroot/js/orchestrator-${variant.script}.js`, import.meta.url), 'utf8');
 
-function createPage(kind) {
+function createPage(kind, initialView = 'cards') {
     const variant = variants[kind];
-    const pending = [], timers = new Map(), elements = new Map(), attributes = new Map();
-    let nextTimer = 0;
+    const pending = [], timers = new Map(), elements = new Map(), attributes = new Map(), created = [];
+    let nextTimer = 0, gridOptions;
     class ElementPort {
         constructor() {
             this.children = []; this.listeners = new Map(); this.dataset = {}; this.hidden = false; this.value = ''; this.textContent = '';
@@ -57,28 +57,37 @@ function createPage(kind) {
     root.querySelector = get; root.querySelectorAll = () => [];
     const gridView = get(`[data-${prefix}-grid]`);
     const cardView = get(variant.cardsView ?? `[data-${prefix}-cards-view]`);
-    cardView.hidden = false; gridView.hidden = true;
+    cardView.hidden = initialView !== 'cards'; gridView.hidden = !cardView.hidden;
     const document = { readyState: 'loading', addEventListener() {},
         querySelector: selector => selector === variant.root ? root : null,
         getElementById: id => get(`#${id}`),
-        querySelectorAll: () => [], createElement: () => new ElementPort() };
+        querySelectorAll: () => [], createElement: () => { const element = new ElementPort(); created.push(element); return element; } };
     get('#artifactHistoryModal').querySelector = get;
-    const window = { KrackendCatalogGrid: { mount: () => ({ api: { getColumnState: () => [] } }) } };
+    const window = { KrackendCatalogGrid: { mount: (_, options) => {
+        gridOptions = options;
+        return { api: { getColumnState: () => [], getColumnDef: () => null } };
+    } } };
     const context = vm.createContext({ document, window, URL, AbortController, location: { href: 'https://test.invalid/' },
-        localStorage: { getItem: () => 'cards', setItem() {} },
+        localStorage: { getItem: () => initialView, setItem() {} },
         fetch(url, options) { return new Promise((resolve, reject) => pending.push({ url, options, resolve, reject })); },
         setTimeout(callback) { const id = ++nextTimer; timers.set(id, callback); return id; }, clearTimeout: id => timers.delete(id),
         requestAnimationFrame() {} });
     vm.runInContext(shared, context);
     // Select the real card-view event handler without creating unrelated dialogs.
-    const control = get(`[data-${prefix}-view="cards"]`); control.dataset[`${prefix}View`] = 'cards';
-    root.querySelectorAll = selector => selector === `[data-${prefix}-view]` ? [control] : [];
+    const controls = ['grid', 'cards'].map(view => {
+        const control = get(`[data-${prefix}-view="${view}"]`); control.dataset[`${prefix}View`] = view; return control;
+    });
+    root.querySelectorAll = selector => selector === `[data-${prefix}-view]` ? controls : [];
     vm.runInContext(sourceFor(variant), context);
     const status = get(`[data-${prefix}-status]`), empty = get(`[data-${prefix}-empty]`);
     return {
         pending, status, empty, cardView, attributes, cards: get(`[data-${prefix}-cards]`),
         resolve(index, items = [], paging = {}) { pending[index].resolve({ ok: true, json: async () => ({ items, totalCount: items.length, hasMore: false, ...paging }) }); },
         more() { get(`[data-${prefix}-more]`).fire('click'); },
+        view(value) { get(`[data-${prefix}-view="${value}"]`).fire('click'); },
+        gridLoaded(loaded, total) { gridOptions.onLoaded({ totalCount: total }, loaded); },
+        resetGrid() { gridOptions.onReset(); },
+        counter: () => created.find(element => /loaded-count/.test(element.className || '')),
         search(value) { const input = get(`[data-${prefix}-search]`); input.value = value; input.fire('input'); },
         debounce() { const jobs = [...timers.values()]; timers.clear(); jobs.forEach(job => job()); }
     };
@@ -87,6 +96,22 @@ function createPage(kind) {
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 for (const [kind, { label }] of Object.entries(variants)) {
+    test(`${kind} switching back restores the latest grid count instead of the card count`, async () => {
+        const page = createPage(kind, 'grid'), counter = page.counter();
+        page.gridLoaded(25, 80);
+        assert.match(counter.textContent, /25.*80/);
+        page.view('cards');
+        assert.equal(counter.textContent, '', 'Unknown pending card count must not reuse a grid snapshot');
+        page.resolve(0); await settle();
+        assert.equal(counter.textContent, 'Showing 0 records');
+        page.gridLoaded(50, 80);
+        assert.equal(counter.textContent, 'Showing 0 records', 'Hidden grid updates cannot replace the visible card count');
+        page.view('grid');
+        assert.equal(page.counter(), counter);
+        assert.match(counter.textContent, /50.*80/);
+        page.resetGrid();
+        assert.equal(counter.textContent, '', 'Invalidated counts are unknown until a current result arrives');
+    });
     test(`${kind} cards show shared progress and one unfiltered empty status`, async () => {
         const page = createPage(kind);
         assert.equal(page.status.textContent, `Loading ${label}…`);
@@ -104,6 +129,7 @@ for (const [kind, { label }] of Object.entries(variants)) {
         const page = createPage(kind);
         page.resolve(0); await settle();
         page.search('absent');
+        assert.equal(page.counter().textContent, '', 'A pending new search must not show the previous count');
         assert.equal(page.pending.length, 1);
         assert.equal(page.status.textContent, 'Searching…');
         assert.equal(page.status.progress.hidden, false);

@@ -56,6 +56,7 @@ body { margin:20px; font:14px sans-serif; }
     const tip = () => document.querySelector('[data-z-tooltip-floating]');
     await until(()=>cell()?.dataset.zTooltipText===longName);
     const count = root.querySelector('.od-catalog-loaded-count');
+    await until(()=>/25.*30/.test(count.textContent));
     await run('actual AG cell receives native focus and reveals complete clipped text', async () => {
       grid.krackendGrid.api.setFocusedCell(0,'displayName');
       await until(()=>document.activeElement===cell() && tip() && !tip().hidden);
@@ -77,7 +78,12 @@ body { margin:20px; font:14px sans-serif; }
     });
     await run('switching to cards keeps the same single count owner and labels real card actions', async () => {
       root.querySelector('[data-catalog-view="cards"]').click();
+      check(count.textContent==='','Pending cards reused the grid count');
       await until(()=>root.querySelector('[data-catalog-card-items] button[aria-label]'));
+      const cards=root.querySelector('[data-catalog-card-items]');
+      if (cards.childElementCount<30) root.querySelector('[data-catalog-more]').click();
+      await until(()=>cards.childElementCount===30);
+      check(count.textContent==='Showing 30 of 30','Card count did not match its loaded rows');
       check(root.querySelectorAll('.od-catalog-loaded-count').length===1,'Count was duplicated');
       check(root.querySelector('.od-catalog-loaded-count')===count,'Count owner was replaced');
       const button=root.querySelector('[data-catalog-card-items] button[aria-label]');
@@ -88,8 +94,9 @@ body { margin:20px; font:14px sans-serif; }
     await run('switching back to grid preserves one counter and a working cell tooltip', async () => {
       root.querySelector('[data-catalog-view="grid"]').click();
       await until(()=>cell()?.dataset.zTooltipText===longName);
+      await until(()=>/25.*30/.test(count.textContent)).catch(error=>{throw new Error(`Count restore: ${count.textContent}; ${error.message}`);});
       grid.krackendGrid.api.setFocusedCell(0,'displayName');
-      await until(()=>tip() && !tip().hidden && tip().textContent===longName);
+      await until(()=>tip() && !tip().hidden && tip().textContent===longName).catch(error=>{throw new Error(`Grid refocus: ${JSON.stringify({count:count.textContent,active:document.activeElement?.tagName,cell:cell()?.getBoundingClientRect().toJSON(),scrollY})}; ${error.message}`);});
       check(root.querySelectorAll('.od-catalog-loaded-count').length===1 && root.querySelector('.od-catalog-loaded-count')===count,'Counter ownership changed');
     });
     await run('refreshing actual rows replaces the focused-cell copy and native fallback', async () => {

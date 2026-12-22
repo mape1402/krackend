@@ -50,11 +50,10 @@
         if (target) target.append(toolbarEnd);
         if (viewControls) toolbarEnd.append(viewControls);
     };
-    const setLoadedCount = (loaded, total) => {
-        gridCount.textContent = total > loaded
+    const counts = window.KrackendCatalogUI.createLoadedCount({ element: gridCount, format: (loaded, total) => total > loaded
             ? `Showing ${loaded.toLocaleString()} loaded of ${total.toLocaleString()}`
-            : total ? `Showing ${loaded.toLocaleString()} of ${total.toLocaleString()}` : 'Showing 0 records';
-    };
+            : total ? `Showing ${loaded.toLocaleString()} of ${total.toLocaleString()}` : 'Showing 0 records'
+    });
 
     const button = (icon, label) => {
         const element = document.createElement('button');
@@ -311,7 +310,8 @@
             }
             return null;
         },
-        onLoaded: (result, loaded) => { if (!gridView.hidden) setLoadedCount(loaded, Number(result.totalCount ?? 0)); }
+        onLoaded: (result, loaded) => counts.update('grid', loaded, Number(result.totalCount ?? 0)),
+        onReset: () => counts.reset('grid')
     });
 
     const appendCard = item => {
@@ -361,6 +361,7 @@
             request = null;
             page = 0;
             cards.replaceChildren();
+            counts.reset('cards');
         }
         if (searchPending || request || (!reset && !hasMore)) return;
         const currentGeneration = generation;
@@ -385,7 +386,7 @@
             hasMore = result.hasMore;
             feedback.complete(query, cards.childElementCount);
             more.hidden = !hasMore;
-            if (!cardView.hidden) setLoadedCount(cards.childElementCount, Number(result.totalCount ?? 0));
+            counts.update('cards', cards.childElementCount, Number(result.totalCount ?? 0));
             if (hasMore && result.items.length) requestAnimationFrame(() => {
                 const rect = sentinel.getBoundingClientRect();
                 if (currentGeneration === generation && !cardView.hidden && rect.top <= window.innerHeight + 200 && rect.bottom >= -200) load(false);
@@ -409,6 +410,7 @@
         request?.abort();
         request = null;
         searchPending = true;
+        counts.reset('cards');
         feedback.pending(search.value);
         searchTimer = setTimeout(() => load(true), 200);
     });
@@ -422,6 +424,7 @@
         request = null;
         page = 0;
         cards.replaceChildren();
+        counts.reset('cards');
         feedback.finish();
     };
     root.addEventListener('krackend:catalog:refresh', refreshCatalog);
@@ -437,6 +440,7 @@
         gridView.hidden = showCards;
         cardView.hidden = !showCards;
         placeToolbarEnd(showCards);
+        counts.select(showCards ? 'cards' : 'grid');
         root.querySelectorAll('[data-catalog-view]').forEach(item =>
             item.setAttribute('aria-pressed', String(item === control)));
         try { localStorage.setItem(preferenceKey, control.dataset.catalogView); } catch { /* Preference is optional. */ }

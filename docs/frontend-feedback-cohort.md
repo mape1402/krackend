@@ -43,6 +43,20 @@ artifact group/version modes and design nodes; this is not native browser proof
 for those Runtime screens. Broader view-switch/count/paging behavior and remaining
 destructive/editor paths still require audit.
 
+The shared loaded-count helper retains separate grid and card snapshots behind
+one existing count element. All four catalog controllers update their own view's
+snapshot even while hidden; selecting a view restores its latest count. Search,
+refresh and reset clear the affected snapshot immediately, leaving an unknown
+pending count blank until a current result arrives. Empty-result explanations
+remain owned by the feedback status. This fixes a card count remaining visible
+after returning to an already loaded grid without another response.
+
+Full-script regression cases cover Control Plane catalogs and versions, Runtime
+artifact groups and versions, and design nodes, including hidden updates and
+invalidation. The native AG fixture uses 25 loaded grid rows versus 30 loaded
+cards and checks restoration on return. It still uses synthetic transport/input
+and does not qualify all real backend, sort/cache, host or assistive behavior.
+
 An immutable source/dependency/package/image cohort, renewed independent review,
 host qualification, QA, separate UAT and explicit human acceptance remain gates.
 Do not infer these from local merge tests or historical component reviews.

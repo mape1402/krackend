@@ -145,6 +145,7 @@ for (const hidden of [true, false]) {
             catalogGrid: { refresh() { calls.push('grid'); } }, cardView: { hidden, removeAttribute(name) { calls.push(name); } },
             load(reset) { calls.push(reset); }, clearTimeout() { calls.push('clear-timer'); }, searchTimer: 1,
             feedback: { finish() { calls.push('finish-feedback'); } },
+            counts: { reset(view) { calls.push(`reset-${view}-count`); } },
             generation: 2, request: { abort() { calls.push('abort'); } }, page: 3, cards: { replaceChildren() { calls.push('clear-cards'); } }
         });
         vm.runInContext('const refreshCatalog = () => {' + refresh[1] + '\n}; refreshCatalog();', context);
@@ -157,6 +158,7 @@ for (const hidden of [true, false]) {
             assert.ok(calls.includes('abort'));
             assert.ok(calls.includes('clear-cards'));
             assert.ok(calls.includes('finish-feedback'), 'Aborting hidden card work clears its shared progress state');
+            assert.ok(calls.includes('reset-cards-count'));
         } else assert.ok(calls.includes(true));
     });
 }
