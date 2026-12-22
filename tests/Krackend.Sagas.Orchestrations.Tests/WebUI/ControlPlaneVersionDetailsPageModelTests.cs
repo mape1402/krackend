@@ -26,6 +26,81 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    /// <summary>Confirms the built ordered code selection with the server's existing normalization.</summary>
+    [Theory]
+    [InlineData(null, new string[0])]
+    [InlineData("", new string[0])]
+    [InlineData(" , \t,\r\n", new string[0])]
+    [InlineData(" transient,PERMANENT,TRANSIENT,, permanent,final ", new[] { "transient", "PERMANENT", "final" })]
+    [InlineData("\u0085 recover\u00a0, recover,\u2003next\u3000", new[] { "recover", "next" })]
+    [InlineData("\uFEFFrecover, recover", new[] { "\uFEFFrecover", "recover" })]
+    [InlineData("å,Å,ß,SS,ss", new[] { "å", "ß", "SS" })]
+    public async Task CompensationTaskDeclaresItsBuiltOrderedRetryCodes(string? selection, string[] expected)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasRetryPolicy = true, RetryableErrorCodes = selection!
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("retryCodesApplied");
+        Assert.Equal("compensation-task-retry-codes-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.True(applied.GetProperty("hasRetryPolicy").GetBoolean());
+        Assert.Equal(expected, applied.GetProperty("codes").EnumerateArray().Select(code => code.GetString()));
+        Assert.Equal(expected, Assert.Single(stage.TaskDefinitions).RetryPolicy!.RetryableErrorCodes);
+    }
+
+    /// <summary>Distinguishes a removed policy from an enabled empty code selection.</summary>
+    [Fact]
+    public async Task CompensationTaskDisabledRetryCodesHaveNoEffectiveSelection()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = CreateCompensationTask(stage, "old");
+        task.RetryPolicy = new RetryPolicy { StrategyType = RetryStrategyType.Fixed, RetryableErrorCodes = new List<string> { "old" } };
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), TaskId = task.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasRetryPolicy = false, RetryableErrorCodes = "inactive,selection"
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("retryCodesApplied");
+        Assert.False(applied.GetProperty("hasRetryPolicy").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, applied.GetProperty("codes").ValueKind);
+        Assert.Null(task.RetryPolicy);
+    }
+
+    /// <summary>Preserves the captured list when caller and repository inputs change across awaits.</summary>
+    [Fact]
+    public async Task CompensationTaskRetryCodesReceiptCopiesTheBuiltListBeforeUpsert()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasRetryPolicy = true, RetryableErrorCodes = "first,FIRST, second"
+        };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        { request.RetryableErrorCodes = "changed"; request.HasRetryPolicy = false; return Task.FromResult(plan); });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            var codes = Assert.Single(stage.TaskDefinitions).RetryPolicy!.RetryableErrorCodes;
+            codes.Clear(); codes.Add("repository-mutation");
+            return Task.CompletedTask;
+        });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("retryCodesApplied");
+        Assert.True(applied.GetProperty("hasRetryPolicy").GetBoolean());
+        Assert.Equal(new[] { "first", "second" }, applied.GetProperty("codes").EnumerateArray().Select(code => code.GetString()));
+    }
+
     [Theory]
     [InlineData(-3d, 0L)]
     [InlineData(0.00000001d, 0L)]
