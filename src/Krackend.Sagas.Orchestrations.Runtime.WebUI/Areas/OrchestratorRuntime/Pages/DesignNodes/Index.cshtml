@@ -205,6 +205,7 @@
     <script src="~/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-node-wizard-requests.js" asp-append-version="true"></script>
     <script src="~/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-node-wizard-persistence.js" asp-append-version="true"></script>
     <script src="~/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-copy-feedback.js" asp-append-version="true"></script>
+    <script src="~/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-generated-output.js" asp-append-version="true"></script>
     <script>
         (() => {
             const setupModalElement = document.getElementById('designNodeSetupModal');
@@ -604,15 +605,15 @@
                 throw new Error('Import the Design credentials before continuing.');
             };
 
-            const generateRuntimeCredentials = async () => {
-                const payload = await postWizardForm(
-                    document.getElementById('setupGenerateCredentialsForm'),
-                    'Generating credentials',
-                    'Runtime is generating credentials for Design.');
-                updateCurrentNode(payload.node);
-                setText('generatedCredentialsNodeName', currentNode?.dataset.name || 'Design node');
-                setValue('generatedCredentialsJsonOutput', payload.credentialsJson);
-                generatedCredentialsModal?.open?.();
+            const generatedCredentialOutput = typeof window.OrchestratorGeneratedOutput === 'function' ? new window.OrchestratorGeneratedOutput({
+                form: document.getElementById('setupGenerateCredentialsForm'), identityField: 'designNodeId', requests: wizardRequests,
+                setupDialog: setupModal, dialog: generatedCredentialsModal, output: document.getElementById('generatedCredentialsJsonOutput'),
+                name: document.getElementById('generatedCredentialsNodeName'), readNode: () => currentNode,
+                prepare: () => wizardPersistence.prepare(), updateNode: updateCurrentNode, baseUrl: location.href
+            }) : null;
+            const generateRuntimeCredentials = () => {
+                if (!generatedCredentialOutput) throw new Error('Generated output is unavailable. Reload before generating credentials.');
+                return generatedCredentialOutput.generate('Generating credentials', 'Runtime is generating credentials for Design.');
             };
 
             const openDesignCredentialsModal = () => {

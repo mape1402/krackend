@@ -80,6 +80,7 @@
 <script src="/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-node-wizard-requests.js" asp-append-version="true"></script>
 <script src="/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-node-wizard-persistence.js" asp-append-version="true"></script>
 <script src="/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-copy-feedback.js" asp-append-version="true"></script>
+<script src="/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-generated-output.js" asp-append-version="true"></script>
 <script>
 (() => {
     const basicModalElement = document.getElementById('runtimeNodeModal');
@@ -591,15 +592,15 @@
         throw new Error('Generate the Design credentials before continuing.');
     };
 
-    const generateDesignCredentials = async () => {
-        const payload = await postWizardForm(
-            document.getElementById('setupGenerateCredentialsForm'),
-            'Generating credentials',
-            'Design is generating credentials for Runtime.');
-        updateCurrentNode(payload.node);
-        setText('generatedCredentialsNodeName', currentNode?.dataset.name || 'Runtime node');
-        setValue('generatedCredentialsJsonOutput', payload.credentialsJson);
-        generatedCredentialsModal?.open?.();
+    const generatedCredentialOutput = typeof window.OrchestratorGeneratedOutput === 'function' ? new window.OrchestratorGeneratedOutput({
+        form: document.getElementById('setupGenerateCredentialsForm'), identityField: 'runtimeNodeId', requests: wizardRequests,
+        setupDialog: setupModal, dialog: generatedCredentialsModal, output: document.getElementById('generatedCredentialsJsonOutput'),
+        name: document.getElementById('generatedCredentialsNodeName'), readNode: () => currentNode,
+        prepare: () => wizardPersistence.prepare(), updateNode: updateCurrentNode, baseUrl: location.href
+    }) : null;
+    const generateDesignCredentials = () => {
+        if (!generatedCredentialOutput) throw new Error('Generated output is unavailable. Reload before generating credentials.');
+        return generatedCredentialOutput.generate('Generating credentials', 'Design is generating credentials for Runtime.');
     };
 
     const handleVerifyNext = async () => {
