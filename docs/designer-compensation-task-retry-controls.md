@@ -1,5 +1,9 @@
 # Compensation task retry control receipt
 
+The current callback additionally requires the separate built fixed-delay receipt
+in designer-compensation-task-retry-delay.md. The scalar control contract below
+is unchanged; retryable-code selection remains outside both receipts.
+
 SaveCompensationTask adds retryApplied with contract
 compensation-task-retry-controls-v1. Its eight members bind actual task/stage/
 plan-version identities to policy presence, effective maximum retries, strategy
@@ -24,7 +28,7 @@ StringComparer.OrdinalIgnoreCase parsing; raw-input echoes cannot substitute for
 built-field confirmation. No retry attempt, schedule, delay, error matching or
 runtime behavior is executed or verified by this receipt.
 
-The modern callback requires all six bounded receipts and every retry-control
+The modern callback requires those six bounded receipts plus fixed delay and every retry-control
 member against its single serialized body. Older five-receipt or mismatched
 responses retain draft/possible-write reconciliation without projection, close
 or success. Every negative test supplies the other five valid contracts. Existing

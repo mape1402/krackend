@@ -12,6 +12,10 @@ The separate policy-presence/count/strategy/stop receipt is documented in
 designer-compensation-task-retry-controls.md. Delay/error-code fields are not
 qualified by that bounded receipt or by the existing complete input snapshot.
 
+The separate built fixed-delay tick receipt is documented in
+designer-compensation-task-retry-delay.md. The complete input snapshot itself
+remains unchanged and does not acknowledge retryable-code selection.
+
 SaveCompensationTask now copies its complete input object after existing
 required-field/Messaging validation and before the first plan lookup await. All
 57 scalar properties retain their exact submitted values; the Relations list is

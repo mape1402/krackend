@@ -27,6 +27,75 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
     [Theory]
+    [InlineData(-3d, 0L)]
+    [InlineData(0.00000001d, 0L)]
+    [InlineData(0.00000015d, 1L)]
+    [InlineData(0.1d, 1000000L)]
+    [InlineData(1.23456789d, 12345678L)]
+    [InlineData(100000000000.00002d, 1000000000000000128L)]
+    [InlineData(922337203685.4775d, long.MaxValue)]
+    public async Task CompensationTaskDeclaresItsActualFixedRetryDelayTicks(double seconds, long expectedTicks)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), Key = "recovery.key", Topic = "commands.recover",
+            HasRetryPolicy = true, RetryDelaySeconds = seconds
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("retryDelayApplied");
+        Assert.Equal("compensation-task-retry-delay-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.True(applied.GetProperty("hasRetryPolicy").GetBoolean());
+        Assert.Equal(expectedTicks.ToString(System.Globalization.CultureInfo.InvariantCulture), applied.GetProperty("delayTicks").GetString());
+        Assert.Equal(expectedTicks, Assert.IsType<FixedRetryStrategy>(Assert.Single(stage.TaskDefinitions).RetryPolicy!.Strategy).Delay.Value.Ticks);
+    }
+
+    [Fact]
+    public async Task CompensationTaskDisabledRetryDelayHasNoEffectiveTicks()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = CreateCompensationTask(stage, "old");
+        task.RetryPolicy = new RetryPolicy { StrategyType = RetryStrategyType.Fixed, Strategy = new FixedRetryStrategy { Delay = Duration.FromSeconds(5) } };
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), TaskId = task.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasRetryPolicy = false, RetryDelaySeconds = double.MaxValue
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("retryDelayApplied");
+        Assert.False(applied.GetProperty("hasRetryPolicy").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, applied.GetProperty("delayTicks").ValueKind);
+        Assert.Null(task.RetryPolicy);
+    }
+
+    [Fact]
+    public async Task CompensationTaskRetryDelayReceiptRetainsItsCapturedScopeAcrossAwaits()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasRetryPolicy = true, RetryDelaySeconds = 3.125
+        };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        { request.RetryDelaySeconds = 99; request.HasRetryPolicy = false; return Task.FromResult(plan); });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            Assert.IsType<FixedRetryStrategy>(Assert.Single(stage.TaskDefinitions).RetryPolicy!.Strategy).Delay = Duration.FromSeconds(77);
+            return Task.CompletedTask;
+        });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        Assert.Equal("31250000", document.RootElement.GetProperty("retryDelayApplied").GetProperty("delayTicks").GetString());
+    }
+
+    [Theory]
     [InlineData(false, false, false)]
     [InlineData(false, true, true)]
     [InlineData(true, false, true)]

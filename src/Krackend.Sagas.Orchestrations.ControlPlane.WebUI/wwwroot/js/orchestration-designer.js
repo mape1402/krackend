@@ -1545,6 +1545,10 @@
             if (!['FireAndForget', 'FireAndWaitCallback'].includes(dispatch.value)) throw new Error('Select a supported dispatch type.');
             if (!['Stop', 'Continue'].includes(onError.value)) throw new Error('Select a supported compensation error policy.');
             if (retry.state.value && retryStrategy.value !== 'Fixed') throw new Error('Select the supported fixed retry strategy.');
+            const retryDelaySeconds = Number(retryDelay.value || 0);
+            const retryDelayTicks = Math.max(0, retryDelaySeconds) * 10000000;
+            if (retry.state.value && (!Number.isFinite(retryDelaySeconds) || retryDelayTicks > 9223372036854775808))
+                throw new Error('Capture a finite fixed retry delay within the supported duration range.');
             if (version.value !== '' && (!/^\d+\.\d+\.\d+$/.test(version.value)
                 || version.value.split('.').some(part => !Number.isSafeInteger(Number(part)) || Number(part) > 2147483647)))
                 throw new Error('Capture a messaging version with three whole-number parts between 0 and 2147483647.');
@@ -1574,7 +1578,7 @@
                 hasResponseValidation: responseValidation.state.value, responseValidationDsl: responseDsl.value,
                 responseValidationErrorCode: responseError.value,
                 hasRetryPolicy: retry.state.value, retryMaxRetries: Number(retries.value || 0),
-                retryStrategyType: retryStrategy.value, retryDelaySeconds: Number(retryDelay.value || 0), retryableErrorCodes: retryCodes.value(), retryStopOnNonRetryableError: retryStop.checked,
+                retryStrategyType: retryStrategy.value, retryDelaySeconds, retryableErrorCodes: retryCodes.value(), retryStopOnNonRetryableError: retryStop.checked,
                 hasTimeoutPolicy: timeout.state.value, timeoutSeconds: Number(timeoutSeconds.value || 30),
                 timeoutBehavior: timeoutBehavior.value, timeoutFailErrorCode: timeoutError.value,
                 timeoutWaitSeconds: Number(timeoutWait.value || 15), timeoutAction: timeoutAction.value,
@@ -1582,6 +1586,7 @@
                 relations: [...selectedRelations], activationPolicy: activation.value
             }, permit, taskId, (result, sent) => {
                 const applied = result.applied;
+                const delayTicks = Math.max(0, sent.retryDelaySeconds) * 10000000;
                 return applied?.contract === 'compensation-task-overview-v1'
                     && applied.id === result.id && applied.stageId === sent.stageId && applied.versionId === sent.versionId
                     && applied.key === sent.key.trim() && applied.name === (sent.name.trim() || sent.key.trim())
@@ -1620,7 +1625,13 @@
                     && result.retryApplied.hasRetryPolicy === sent.hasRetryPolicy
                     && result.retryApplied.maxRetries === (sent.hasRetryPolicy ? Math.max(0, sent.retryMaxRetries) : null)
                     && result.retryApplied.strategyType === (sent.hasRetryPolicy ? 'Fixed' : '')
-                    && result.retryApplied.stopOnNonRetryableError === (sent.hasRetryPolicy ? sent.retryStopOnNonRetryableError : null);
+                    && result.retryApplied.stopOnNonRetryableError === (sent.hasRetryPolicy ? sent.retryStopOnNonRetryableError : null)
+                    && result.retryDelayApplied?.contract === 'compensation-task-retry-delay-v1'
+                    && result.retryDelayApplied.id === result.id && result.retryDelayApplied.stageId === applied.stageId
+                    && result.retryDelayApplied.versionId === applied.versionId
+                    && result.retryDelayApplied.hasRetryPolicy === sent.hasRetryPolicy
+                    && result.retryDelayApplied.delayTicks === (sent.hasRetryPolicy
+                        ? delayTicks === 9223372036854775808 ? '9223372036854775807' : Math.trunc(delayTicks).toFixed(0) : null);
             });
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);

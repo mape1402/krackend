@@ -14,6 +14,10 @@ The additional bounded retry controls are documented in
 designer-compensation-task-retry-controls.md. All six task receipts are required;
 retry delay/error-code selection and runtime retry execution remain separate.
 
+The fixed-delay tick receipt is documented in
+designer-compensation-task-retry-delay.md. All seven task receipts are required;
+error-code selection and actual retry scheduling/execution remain separate.
+
 The five footer factories (six forward/compensation paths) now use a dedicated
 postEditorJson response gate. It sends one serialized JSON body to a same-origin
 endpoint with the existing anti-forgery header and rejects redirects. HTTP ok and
