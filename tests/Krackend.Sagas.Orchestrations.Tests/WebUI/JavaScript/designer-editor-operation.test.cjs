@@ -97,6 +97,21 @@ function editor({ canEdit = true, native = false, helper = true, stateAvailable 
         other() { const other = new ElementPort('other'); context.open('Task', 'B', other); return other; } };
 }
 
+for (const change of ['location', 'template']) {
+    for (const phase of ['before', 'after']) {
+        test(`shared footer ${change} changed ${phase} transport cannot complete an old save`, async () => {
+            const ui = editor();
+            const mutate = () => { if (change === 'location') ui.context.window.location.href += '#changed'; else ui.workspace.dataset.stagePageTemplate = '/other/__stageId__'; };
+            if (phase === 'before') mutate();
+            const saving = ui.submit();
+            if (phase === 'after') { mutate(); ui.respond(); }
+            await saving;
+            assert.equal(ui.requests.length, phase === 'after' ? 1 : 0); assert.equal(ui.projections.length, 0);
+            assert.equal(ui.gate.requiresReload, phase === 'after'); assert.equal(ui.drawer.hidden, false);
+        });
+    }
+}
+
 for (const payload of [{ success: false, id: 'task-A' }, { success: 'true', id: 'task-A' }, { success: true },
     { success: true, id: ' ' }, { success: true, id: 42 }, { success: true, id: 'other-task' }, null]) {
     test(`task save rejects unconfirmed response ${JSON.stringify(payload)} without refresh or close`, async () => {
@@ -411,7 +426,8 @@ for (const [factory, terminator, view] of [
             workspace: { dataset: { saveStageUrl: '/stage', saveTriggerUrl: '/trigger', saveCompensationStageUrl: '/compensation-stage',
                 saveCompensationTaskUrl: '/compensation-task', saveCompensationGroupUrl: '/compensation-group', stagePageTemplate: '/stage/__stageId__' } },
             handlerUrl: (url, handler) => `${url}?handler=${handler}`, syncSchemaBindings() {}, refreshRoadmap: async () => {},
-            postJson: async (_, __, permit) => { gate.beforeWrite(permit); writes++; } });
+            postJson: async (_, __, permit) => { gate.beforeWrite(permit); writes++; },
+            postEditorJson: async (_, __, permit) => { gate.beforeWrite(permit); writes++; } });
         vm.runInContext(fs.readFileSync(path.join(root, 'src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/js/orchestrator-editor-operation.js'), 'utf8'), context);
         gate = new window.OrchestratorEditorOperation({ canWrite: () => true, isCurrent: current => current === owner,
             createCheckpoint: () => () => true, report() {} });

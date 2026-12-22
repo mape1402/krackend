@@ -96,6 +96,23 @@
         if (!response.ok) throw new Error(await responseError(response));
         return response;
     };
+    /** Confirms declared editor JSON responses without acknowledging persisted form fields. */
+    const postEditorJson = async (url, body, permit, expectedId) => {
+        const target = new URL(url, window.location.origin);
+        if (target.origin !== window.location.origin || !token || (expectedId !== undefined && typeof expectedId !== 'string')) throw new Error();
+        const serialized = JSON.stringify(body);
+        editorOperation.beforeWrite(permit);
+        const response = await fetch(target.href, {
+            method: 'POST', redirect: 'error',
+            headers: { 'Content-Type': 'application/json', RequestVerificationToken: token },
+            body: serialized
+        });
+        if (response.ok !== true || response.redirected === true) throw new Error();
+        const result = await response.json();
+        if (result?.success !== true || expectedId !== undefined &&
+            (typeof result.id !== 'string' || !result.id.trim() || expectedId && result.id !== expectedId)) throw new Error();
+        return result;
+    };
     const postForm = async (url, fields, json = false) => {
         editorOperation?.beforeWrite();
         const body = new FormData();
@@ -919,7 +936,7 @@
                 versionId, stageId, key: key.value, name: name.value, description: description.value,
                 isEnabled: enabled.checked, hasExecutionCondition: condition.state.value, conditionExpression: conditionDsl.value
             };
-            await postJson(workspace.dataset.saveStageUrl, after, permit);
+            await postEditorJson(workspace.dataset.saveStageUrl, after, permit, stageId);
             return stageId ? {
                 label: 'stage edit',
                 undo: async () => { await postJson(workspace.dataset.saveStageUrl, before); await refreshRoadmap('forward'); },
@@ -1037,7 +1054,7 @@
             model.EventSchemaContractVersion = contractVersion.value;
             const url = new URL(workspace.dataset.saveTriggerUrl, window.location.origin);
             url.searchParams.set('orchestrationId', orchestrationId); url.searchParams.set('versionId', versionId);
-            await postJson(url, model, permit);
+            await postEditorJson(url, model, permit, model.TriggerId);
             const savedModel = { ...model };
             return model.TriggerId ? {
                 label: 'trigger edit',
@@ -1127,6 +1144,11 @@
         return control;
     };
     const editorFooter = (saveLabel, onSave, view = 'forward') => {
+        const scope = { origin: window.location.origin, location: window.location.href,
+            endpoints: ['stagePageTemplate', 'saveStageUrl', 'saveTriggerUrl', 'saveCompensationStageUrl', 'saveCompensationTaskUrl', 'saveCompensationGroupUrl']
+                .map(name => [name, workspace.dataset[name]]) };
+        const current = () => window.location.origin === scope.origin && window.location.href === scope.location
+            && scope.endpoints.every(([name, url]) => workspace.dataset[name] === url);
         const footer = el('footer', 'od-element-editor-footer');
         const status = el('span', 'od-item-meta', 'Changes are saved to this draft.');
         const buttons = el('div');
@@ -1136,7 +1158,12 @@
             if (!editorOperation) { status.textContent = 'Reload with matched editor components before saving.'; return; }
             const owner = footer.parentElement;
             save.disabled = true; status.textContent = 'Saving…';
-            const saved = await editorOperation.run({ owner, operation: permit => onSave(permit),
+            const saved = await editorOperation.run({ owner, operation: async permit => {
+                if (!current()) throw new Error();
+                const result = await onSave(permit);
+                if (!current()) throw new Error();
+                return result;
+            },
                 project: () => refreshRoadmap(view), report: message => { status.textContent = message; } });
             save.disabled = editorOperation.pending || editorOperation.requiresReload;
             if (saved && editorBody.firstElementChild === owner && !editorDrawer.hidden) {
@@ -1170,10 +1197,10 @@
                 insertBeforeForwardTaskId: value(payload, 'insertBeforeForwardTaskId', ''),
                 maxParallelAgents: maxAgents.value ? Number(maxAgents.value) : null
             };
-            if (view === 'compensation') await postJson(workspace.dataset.saveCompensationGroupUrl, next, permit);
+            if (view === 'compensation') await postEditorJson(workspace.dataset.saveCompensationGroupUrl, next, permit, groupId);
             else {
                 const stageUrl = workspace.dataset.stagePageTemplate.replace('__stageId__', encodeURIComponent(stageId));
-                await postJson(handlerUrl(stageUrl, 'UpdateParallelGroup'), next, permit);
+                await postEditorJson(handlerUrl(stageUrl, 'UpdateParallelGroup'), next, permit);
             }
             return null;
         }, view));
@@ -1262,7 +1289,7 @@
                 insertBeforeForwardStageId: value(payload, 'insertBeforeForwardStageId', ''),
                 hasExecutionCondition: condition.state.value, conditionExpression: conditionDsl.value
             };
-            await postJson(workspace.dataset.saveCompensationStageUrl, after, permit);
+            await postEditorJson(workspace.dataset.saveCompensationStageUrl, after, permit, stageId);
             return stageId ? {
                 label: 'recovery stage edit',
                 undo: async () => { await postJson(workspace.dataset.saveCompensationStageUrl, before); await refreshRoadmap('compensation'); },
@@ -1468,7 +1495,7 @@
             if (taskKind.value === 'Http' && (!httpBase.value.trim() || !httpPath.value.trim())) throw new Error('Capture the HTTP base URL variable and relative path.');
             if (taskKind.value === 'Plugin' && !pluginId.value.trim()) throw new Error('Capture the plugin id.');
             syncSchemaBindings();
-            await postJson(workspace.dataset.saveCompensationTaskUrl, {
+            await postEditorJson(workspace.dataset.saveCompensationTaskUrl, {
                 orchestrationId, versionId, stageId, taskId, key: key.value, name: name.value,
                 notes: notes.value, taskKind: taskKind.value, dispatchType: dispatch.value,
                 topic: topic.value, routingScope: routingScope.value, messagingVersion: version.value,
@@ -1495,7 +1522,7 @@
                 timeoutWaitSeconds: Number(timeoutWait.value || 15), timeoutAction: timeoutAction.value,
                 timeoutReconcileRetryStrategyType: reconcileStrategy.value, timeoutReconcileRetries: Number(reconcileRetries.value || 0), timeoutReconcileDelaySeconds: Number(reconcileDelay.value || 0), timeoutReconcileRetryableErrorCodes: reconcileCodes.value(),
                 relations: [...selectedRelations], activationPolicy: activation.value
-            }, permit);
+            }, permit, taskId);
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);
         return form;

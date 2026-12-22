@@ -1,0 +1,51 @@
+# Modern editor footer JSON responses
+
+The five footer factories (six forward/compensation paths) now use a dedicated
+postEditorJson response gate. It sends one serialized JSON body to a same-origin
+endpoint with the existing anti-forgery header and rejects redirects. HTTP ok and
+parsed literal success:true are required. Responses that declare identity must
+also return a nonblank string id; an edit must match its exact opening record ID.
+No response or exception text is copied into owned-save feedback.
+
+| Path | Existing response contract |
+| --- | --- |
+| Forward stage and trigger | success:true plus nonblank id, exact id for edits |
+| Forward parallel group update | success:true; this endpoint does not return id |
+| Compensation stage, task and group | success:true plus nonblank id, exact id for edits |
+
+The Boolean-only forward group response retains its established wire contract.
+Its target remains the declared group in the captured request and current editor;
+no returned identity or new server guarantee is invented. Compensation handlers
+already await repository Upsert before returning success; this client change
+does not qualify repository persistence or turn that contract into a transaction.
+
+Each footer captures page origin/location and its endpoint configuration when
+constructed. Changes before its callback deny transport; changes while the save
+is awaited prevent the old result from starting projection. Existing attached
+owner/orchestration/version checks, first-transport FormState checkpoint, pending
+gate and literal-true projection remain in force. A possible write followed by
+false/missing/malformed/wrong-ID/redirected responses retains the draft and
+reload/reconciliation state, without close, success toast, history acknowledgement,
+retry or compensating write. Preflight failures before transport retain deliberate
+save eligibility. Other JSON callers and existing history undo/redo methods keep
+their prior contracts; this helper is not a page-wide persistence policy.
+
+Actual callback/helper/owned-gate ports exercise all six paths and their existing
+response shapes. They cover negative JSON/HTTP/redirect/parse/identity results,
+successful edit/create, same-origin denial, serialized requests and footer context
+changes before/after transport. Controlled ports do not establish real HTTP,
+provider, browser/assistive or host QA/UAT behavior.
+
+This is a response prerequisite, not a complete persisted-field acknowledgement.
+Configuration, optional gates, normalized fields, relationship/group/compensation
+scopes and server applied-field outcomes still require a deliberate contract
+before clean captured persistence. Session baselines and idle dirty-close remain.
+Existing server authentication, actors, CSRF, draft policies, service outcomes and
+mutation ordering are unchanged. No freshness, idempotency, transactionality or
+absence-of-effects guarantee is added.
+
+Match host/helper/state/server/Shell/Roadmaps assets for complete independent
+qualification before adoption. Rollback preserves drafts, saved definitions,
+audit, evidence and possible effects; restoring HTTP-only callbacks cannot undo
+completed writes. Published packages/hosts and human acceptance/release gates
+are unchanged by this source checkpoint.

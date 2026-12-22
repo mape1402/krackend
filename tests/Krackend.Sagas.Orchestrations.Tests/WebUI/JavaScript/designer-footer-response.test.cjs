@@ -1,0 +1,87 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const root = path.resolve(__dirname, '../../../..');
+const source = fs.readFileSync(path.join(root, 'src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/wwwroot/js/orchestration-designer.js'), 'utf8');
+const cases = [
+    ['createForwardStageForm', '}));', 'forward', 'stage-A'],
+    ['createTriggerForm', '}));', 'forward', 'trigger-A'],
+    ['createParallelGroupForm', '}, view));', 'forward', undefined],
+    ['createParallelGroupForm', '}, view));', 'compensation', 'group-A'],
+    ['createCompensationStageForm', "}, 'compensation'));", 'compensation', 'stage-A'],
+    ['createCompensationTaskForm', "}, 'compensation'));", 'compensation', 'task-A']
+];
+
+function callback([factory, terminator, view, id], response = {}, creating = false) {
+    const start = source.indexOf('async permit =>', source.indexOf(`const ${factory} =`));
+    const end = source.indexOf('\n        ' + terminator, start);
+    assert.ok(start >= 0 && end > start);
+    const code = source.slice(start, end) + '\n}';
+    const values = {}, requests = [], reports = [];
+    for (const match of code.matchAll(/\b(\w+)\.(?:value|checked|state)\b/g)) values[match[1]] = { value: '1', checked: false, state: { value: false } };
+    for (const match of code.matchAll(/\b(\w+)\.value\(\)/g)) values[match[1]].value = () => 'CODE';
+    const owner = {}, window = { location: { origin: 'https://test.invalid' } };
+    const context = vm.createContext({ ...values, window, URL, Number,
+        stageId: creating && factory.includes('Stage') ? '' : 'stage-A', taskId: creating ? '' : 'task-A', groupId: creating ? '' : 'group-A',
+        orchestrationId: 'orch-A', versionId: 'version-A', parallelGroupId: '', view, payload: {}, token: 'fixture-only',
+        model: { TriggerId: creating ? '' : 'trigger-A' }, originalModel: {}, selectedRelations: new Set(['stage-B']),
+        value: (payload, key, fallback) => payload[key] ?? fallback,
+        workspace: { dataset: { saveStageUrl: '/stage', saveTriggerUrl: '/trigger', saveCompensationStageUrl: '/compensation-stage',
+            saveCompensationTaskUrl: '/compensation-task', saveCompensationGroupUrl: '/compensation-group', stagePageTemplate: '/stage/__stageId__' } },
+        handlerUrl: (url, handler) => `${url}?handler=${handler}`, syncSchemaBindings() {}, refreshRoadmap: async () => true,
+        responseError: async () => 'private server response',
+        fetch: async (url, options) => { requests.push({ url, options }); return { ok: true, redirected: false,
+            json: async () => ({ success: true, id: creating ? 'created-A' : id }), ...response }; } });
+    vm.runInContext(fs.readFileSync(path.join(root, 'src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/js/orchestrator-editor-operation.js'), 'utf8'), context);
+    const gate = new window.OrchestratorEditorOperation({ canWrite: () => true, isCurrent: current => current === owner,
+        createCheckpoint: () => () => true, report: message => reports.push(message) });
+    context.editorOperation = gate;
+    vm.runInContext(source.slice(source.indexOf('const postJson ='), source.indexOf('const readClipboard ='))
+        + '\nthis.saveCallback = ' + code + ';', context);
+    return { requests, reports, gate, context,
+        run: () => gate.run({ owner, operation: context.saveCallback, project: async () => true }) };
+}
+
+for (const entry of cases) {
+    const label = `${entry[0]}/${entry[2]}`;
+    for (const payload of [{ success: false }, { success: 'true' }, null]) {
+        test(`${label} rejects unconfirmed JSON ${JSON.stringify(payload)}`, async () => {
+            const ui = callback(entry, { json: async () => payload });
+            assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true); assert.equal(ui.requests.length, 1);
+        });
+    }
+    for (const outcome of ['http', 'redirect', 'parse']) {
+        test(`${label} rejects ${outcome} failure without exposing response data`, async () => {
+            const response = outcome === 'http' ? { ok: false } : outcome === 'redirect' ? { redirected: true }
+                : { json: async () => { throw new Error('private parse body'); } };
+            const ui = callback(entry, response);
+            assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
+            assert.equal(JSON.stringify(ui.reports).includes('private'), false);
+        });
+    }
+    if (entry[3] !== undefined) {
+        for (const id of ['', ' ', 'other-record', 12, undefined]) {
+            test(`${label} rejects wrong returned identity ${String(id)}`, async () => {
+                const ui = callback(entry, { json: async () => ({ success: true, id }) });
+                assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
+            });
+        }
+    }
+    test(`${label} confirms its declared success contract with one serialized body`, async () => {
+        const ui = callback(entry); assert.ok(await ui.run()); assert.equal(ui.requests.length, 1);
+        assert.equal(ui.requests[0].options.redirect, 'error'); assert.equal(typeof ui.requests[0].options.body, 'string');
+        assert.equal(ui.gate.requiresReload, false);
+    });
+    if (entry[3] !== undefined) {
+        test(`${label} creation accepts a confirmed nonblank returned identity`, async () => {
+            const ui = callback(entry, {}, true); assert.ok(await ui.run()); assert.equal(ui.requests.length, 1);
+        });
+    }
+    test(`${label} denies a foreign endpoint before transport`, async () => {
+        const ui = callback(entry);
+        for (const key of Object.keys(ui.context.workspace.dataset)) ui.context.workspace.dataset[key] = 'https://other.invalid/__stageId__';
+        assert.equal(await ui.run(), null); assert.equal(ui.requests.length, 0); assert.equal(ui.gate.requiresReload, false);
+    });
+}

@@ -29,8 +29,9 @@ This qualifies the response/request identity prerequisite. It does not acknowled
 the complete task field scope as persisted or mark a shared baseline clean. The
 server's existing success/id response does not describe every applied field;
 configuration, optional gates, relationship/group and compensation scopes still
-need a deliberate captured-persistence contract. Other footer response paths,
-session baselines and idle dirty-close remain to qualify. Legacy native navigation
+need a deliberate captured-persistence contract. Footer response prerequisites are
+in designer-footer-save-responses.md; session baselines and idle dirty-close
+remain to qualify. Legacy native navigation
 is unchanged; its redirect is not a persistence acknowledgement.
 
 Actual-script FormData, response and pending-operation ports cover create/edit,

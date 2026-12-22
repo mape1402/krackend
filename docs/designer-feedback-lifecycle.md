@@ -33,6 +33,8 @@ the complete cohort can be qualified:
   persisted-field acknowledgement. The task submit's identity-bound JSON response
   is qualified in designer-task-save-response.md. Confirmed roadmap projection results now
   use designer-projection-outcomes.md; they do not validate persisted-field scope.
+  Footer response prerequisites are in designer-footer-save-responses.md and also
+  do not acknowledge complete persisted-field scope.
 - Forward SaveStage/SaveTrigger and task JSON outcome propagation is now
   qualified separately in designer-save-outcomes.md. Task CreateTask retains
   distinct JSON/native navigation behavior. Consumers still need exact response
