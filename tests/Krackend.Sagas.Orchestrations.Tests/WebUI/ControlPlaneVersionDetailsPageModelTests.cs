@@ -26,6 +26,72 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    /// <summary>Confirms built timeout ticks after the existing minimum and duration conversion.</summary>
+    [Theory]
+    [InlineData(-3d, 10000000L)]
+    [InlineData(0d, 10000000L)]
+    [InlineData(1.23456789d, 12345678L)]
+    [InlineData(100000000000.00002d, 1000000000000000128L)]
+    [InlineData(922337203685.4775d, long.MaxValue)]
+    public async Task CompensationTaskDeclaresItsBuiltTimeoutTicks(double seconds, long expectedTicks)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasTimeoutPolicy = true, TimeoutSeconds = seconds
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("timeoutApplied");
+        Assert.Equal("compensation-task-timeout-duration-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.True(applied.GetProperty("hasTimeoutPolicy").GetBoolean());
+        Assert.Equal(expectedTicks.ToString(System.Globalization.CultureInfo.InvariantCulture), applied.GetProperty("timeoutTicks").GetString());
+        Assert.Equal(expectedTicks, Assert.Single(stage.TaskDefinitions).TimeoutPolicy!.Timeout.Value.Ticks);
+    }
+
+    /// <summary>Leaves inactive timeout controls unacknowledged when removing an existing policy.</summary>
+    [Fact]
+    public async Task CompensationTaskDisabledTimeoutHasNoEffectiveTicks()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = CreateCompensationTask(stage, "old"); task.TimeoutPolicy = new TimeoutPolicy { Timeout = Duration.FromSeconds(5) };
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), TaskId = task.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasTimeoutPolicy = false, TimeoutSeconds = double.MaxValue
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("timeoutApplied");
+        Assert.False(applied.GetProperty("hasTimeoutPolicy").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, applied.GetProperty("timeoutTicks").ValueKind);
+        Assert.Null(task.TimeoutPolicy);
+    }
+
+    /// <summary>Retains the original timeout selection and built snapshot across repository awaits.</summary>
+    [Fact]
+    public async Task CompensationTaskTimeoutReceiptRetainsItsCapturedScopeAcrossAwaits()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasTimeoutPolicy = true, TimeoutSeconds = 3.125
+        };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        { request.TimeoutSeconds = 99; request.HasTimeoutPolicy = false; return Task.FromResult(plan); });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        { Assert.Single(stage.TaskDefinitions).TimeoutPolicy!.Timeout = Duration.FromSeconds(77); return Task.CompletedTask; });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        Assert.Equal("31250000", document.RootElement.GetProperty("timeoutApplied").GetProperty("timeoutTicks").GetString());
+    }
+
     /// <summary>Confirms the built ordered code selection with the server's existing normalization.</summary>
     [Theory]
     [InlineData(null, new string[0])]

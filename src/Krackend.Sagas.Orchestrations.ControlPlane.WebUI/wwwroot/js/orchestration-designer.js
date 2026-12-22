@@ -1549,6 +1549,10 @@
             const retryDelayTicks = Math.max(0, retryDelaySeconds) * 10000000;
             if (retry.state.value && (!Number.isFinite(retryDelaySeconds) || retryDelayTicks > 9223372036854775808))
                 throw new Error('Capture a finite fixed retry delay within the supported duration range.');
+            const requestedTimeoutSeconds = Number(timeoutSeconds.value || 30);
+            const requestedTimeoutTicks = Math.max(1, requestedTimeoutSeconds) * 10000000;
+            if (timeout.state.value && (!Number.isFinite(requestedTimeoutSeconds) || requestedTimeoutTicks > 9223372036854775808))
+                throw new Error('Capture a finite timeout within the supported duration range.');
             if (version.value !== '' && (!/^\d+\.\d+\.\d+$/.test(version.value)
                 || version.value.split('.').some(part => !Number.isSafeInteger(Number(part)) || Number(part) > 2147483647)))
                 throw new Error('Capture a messaging version with three whole-number parts between 0 and 2147483647.');
@@ -1579,7 +1583,7 @@
                 responseValidationErrorCode: responseError.value,
                 hasRetryPolicy: retry.state.value, retryMaxRetries: Number(retries.value || 0),
                 retryStrategyType: retryStrategy.value, retryDelaySeconds, retryableErrorCodes: retryCodes.value(), retryStopOnNonRetryableError: retryStop.checked,
-                hasTimeoutPolicy: timeout.state.value, timeoutSeconds: Number(timeoutSeconds.value || 30),
+                hasTimeoutPolicy: timeout.state.value, timeoutSeconds: requestedTimeoutSeconds,
                 timeoutBehavior: timeoutBehavior.value, timeoutFailErrorCode: timeoutError.value,
                 timeoutWaitSeconds: Number(timeoutWait.value || 15), timeoutAction: timeoutAction.value,
                 timeoutReconcileRetryStrategyType: reconcileStrategy.value, timeoutReconcileRetries: Number(reconcileRetries.value || 0), timeoutReconcileDelaySeconds: Number(reconcileDelay.value || 0), timeoutReconcileRetryableErrorCodes: reconcileCodes.value(),
@@ -1587,6 +1591,7 @@
             }, permit, taskId, (result, sent) => {
                 const applied = result.applied;
                 const delayTicks = Math.max(0, sent.retryDelaySeconds) * 10000000;
+                const timeoutTicks = Math.max(1, sent.timeoutSeconds) * 10000000;
                 return applied?.contract === 'compensation-task-overview-v1'
                     && applied.id === result.id && applied.stageId === sent.stageId && applied.versionId === sent.versionId
                     && applied.key === sent.key.trim() && applied.name === (sent.name.trim() || sent.key.trim())
@@ -1631,7 +1636,13 @@
                     && result.retryDelayApplied.versionId === applied.versionId
                     && result.retryDelayApplied.hasRetryPolicy === sent.hasRetryPolicy
                     && result.retryDelayApplied.delayTicks === (sent.hasRetryPolicy
-                        ? delayTicks === 9223372036854775808 ? '9223372036854775807' : Math.trunc(delayTicks).toFixed(0) : null);
+                        ? delayTicks === 9223372036854775808 ? '9223372036854775807' : Math.trunc(delayTicks).toFixed(0) : null)
+                    && result.timeoutApplied?.contract === 'compensation-task-timeout-duration-v1'
+                    && result.timeoutApplied.id === result.id && result.timeoutApplied.stageId === applied.stageId
+                    && result.timeoutApplied.versionId === applied.versionId
+                    && result.timeoutApplied.hasTimeoutPolicy === sent.hasTimeoutPolicy
+                    && result.timeoutApplied.timeoutTicks === (sent.hasTimeoutPolicy
+                        ? timeoutTicks === 9223372036854775808 ? '9223372036854775807' : Math.trunc(timeoutTicks).toFixed(0) : null);
             });
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);

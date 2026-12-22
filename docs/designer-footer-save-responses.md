@@ -1,5 +1,10 @@
 # Modern editor footer JSON responses
 
+Compensation tasks additionally require the bounded timeout-presence/tick receipt
+in designer-compensation-task-timeout-duration.md. All eight current client
+receipts are required. Timeout behavior/action/reconcile configuration and the
+independent server-only retry-code receipt remain separate scopes.
+
 Compensation tasks also require the request/response payload validation receipt
 documented in designer-compensation-task-validation.md, alongside the unchanged
 overview, gate and execution receipts. Its scope does not establish semantic

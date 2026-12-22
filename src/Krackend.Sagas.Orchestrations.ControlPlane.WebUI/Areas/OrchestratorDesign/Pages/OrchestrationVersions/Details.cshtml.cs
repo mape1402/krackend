@@ -1964,6 +1964,12 @@ public sealed class DetailsModel : PageModel
             hasRetryPolicy = task.RetryPolicy is not null,
             codes = task.RetryPolicy?.RetryableErrorCodes.ToArray()
         };
+        var timeoutApplied = new
+        {
+            contract = "compensation-task-timeout-duration-v1", applied.id, applied.stageId, applied.versionId,
+            hasTimeoutPolicy = task.TimeoutPolicy is not null,
+            timeoutTicks = task.TimeoutPolicy?.Timeout.Value.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        };
         var validationApplied = new
         {
             contract = "compensation-task-validation-v1", applied.id, applied.stageId, applied.versionId,
@@ -1975,7 +1981,7 @@ public sealed class DetailsModel : PageModel
             responseValidationErrorCode = messagingConfiguration.ResponseValidation?.ErrorCode ?? string.Empty
         };
         await _compensationPlanRepository.Upsert(plan, cancellationToken);
-        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied, validationApplied, messagingApplied, retryApplied, retryDelayApplied, retryCodesApplied });
+        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied, validationApplied, messagingApplied, retryApplied, retryDelayApplied, retryCodesApplied, timeoutApplied });
     }
 
     /// <summary>Creates a parallel lane in one compensation stage.</summary>
