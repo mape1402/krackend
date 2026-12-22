@@ -119,4 +119,10 @@ for (const side of ['CP', 'Runtime']) {
         const ui = editor(side); ui.text.value = '{"fixture":"retain"}'; const posting = ui.submit(); ui.select(); ui.respond(); await posting;
         assert.equal(ui.updated(), 0); assert.equal(ui.text.value, '{"fixture":"retain"}'); assert.equal(ui.requests.requiresReload, true);
     });
+
+    test(`${side} a close notification cannot erase a still-visible import draft`, () => {
+        const ui = editor(side); ui.text.value = '{"fixture":"retain"}';
+        ui.dialog.dispatchEvent({ type: 'zoorce:dialog:close' });
+        assert.equal(ui.text.value, '{"fixture":"retain"}'); assert.equal(ui.reloads(), 0);
+    });
 }

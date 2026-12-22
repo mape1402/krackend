@@ -166,7 +166,7 @@
             scopes: () => [document.getElementById('credentialsJsonInput')] }]
     });
     credentialsModalElement?.addEventListener('zoorce:dialog:close', event => {
-        if (event.target !== credentialsModalElement || wizardRequests.pending) return;
+        if (event.target !== credentialsModalElement || !credentialsModalElement.hidden || wizardRequests.pending) return;
         credentialOpenRevision++;
         setValue('credentialsJsonInput', '');
         document.getElementById('credentialImportStatus').textContent = '';
