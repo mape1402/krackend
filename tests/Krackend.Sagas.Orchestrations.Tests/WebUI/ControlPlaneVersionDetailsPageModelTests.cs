@@ -31,6 +31,79 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
+    public async Task CompensationTaskDeclaresItsEffectiveConditionAndTransformation(bool conditioned, bool transformed)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), Key = "recovery.key", Topic = "commands.recover",
+            HasExecutionCondition = conditioned, ConditionExpression = " payload.ok ", HasTransformation = transformed, TransformationDsl = " map original "
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("gateApplied");
+        Assert.Equal("compensation-task-gates-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.Equal(conditioned, applied.GetProperty("hasExecutionCondition").GetBoolean());
+        Assert.Equal(conditioned ? " payload.ok " : "", applied.GetProperty("conditionExpression").GetString());
+        Assert.Equal(transformed, applied.GetProperty("hasTransformation").GetBoolean());
+        Assert.Equal(transformed ? " map original " : "", applied.GetProperty("transformationDsl").GetString());
+    }
+
+    [Fact]
+    public async Task CompensationTaskGateReceiptRetainsExistingBlankDslSemantics()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), Key = "recovery.key", Topic = "commands.recover",
+            HasExecutionCondition = true, ConditionExpression = " ", HasTransformation = true, TransformationDsl = " "
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("gateApplied");
+        Assert.Equal("true", applied.GetProperty("conditionExpression").GetString());
+        Assert.True(applied.GetProperty("hasTransformation").GetBoolean());
+        Assert.Equal("", applied.GetProperty("transformationDsl").GetString());
+        Assert.Null(Assert.Single(stage.TaskDefinitions).Transformation);
+    }
+
+    [Fact]
+    public async Task CompensationTaskGateReceiptRetainsItsScopeAcrossRequestAndModelMutation()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), Key = "recovery.key", Topic = "commands.recover",
+            HasExecutionCondition = true, ConditionExpression = " payload.ok ", HasTransformation = true, TransformationDsl = " map original "
+        };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            request.HasExecutionCondition = false; request.ConditionExpression = "false";
+            request.HasTransformation = false; request.TransformationDsl = "map later"; return Task.FromResult(plan);
+        });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            var task = Assert.Single(stage.TaskDefinitions); task.HasExecutionCondition = false; task.ExecutionCondition = null;
+            task.HasTransformation = false; task.Transformation = null; return Task.CompletedTask;
+        });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("gateApplied");
+        Assert.True(applied.GetProperty("hasExecutionCondition").GetBoolean());
+        Assert.Equal(" payload.ok ", applied.GetProperty("conditionExpression").GetString());
+        Assert.True(applied.GetProperty("hasTransformation").GetBoolean());
+        Assert.Equal(" map original ", applied.GetProperty("transformationDsl").GetString());
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
     public async Task CompensationTaskDeclaresItsAppliedOverview(bool editing, bool enabled)
     {
         var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);

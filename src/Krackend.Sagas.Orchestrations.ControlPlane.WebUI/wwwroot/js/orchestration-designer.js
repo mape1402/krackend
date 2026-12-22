@@ -1580,7 +1580,15 @@
                     && applied.id === result.id && applied.stageId === sent.stageId && applied.versionId === sent.versionId
                     && applied.key === sent.key.trim() && applied.name === (sent.name.trim() || sent.key.trim())
                     && applied.notes === sent.notes.trim() && applied.taskKind === sent.taskKind
-                    && applied.isEnabled === sent.isEnabled;
+                    && applied.isEnabled === sent.isEnabled
+                    && result.gateApplied?.contract === 'compensation-task-gates-v1'
+                    && result.gateApplied.id === result.id && result.gateApplied.stageId === applied.stageId
+                    && result.gateApplied.versionId === applied.versionId
+                    && result.gateApplied.hasExecutionCondition === sent.hasExecutionCondition
+                    && result.gateApplied.conditionExpression === (sent.hasExecutionCondition
+                        ? sent.conditionExpression.trim() ? sent.conditionExpression : 'true' : '')
+                    && result.gateApplied.hasTransformation === sent.hasTransformation
+                    && result.gateApplied.transformationDsl === (sent.hasTransformation && sent.transformationDsl.trim() ? sent.transformationDsl : '');
             });
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);

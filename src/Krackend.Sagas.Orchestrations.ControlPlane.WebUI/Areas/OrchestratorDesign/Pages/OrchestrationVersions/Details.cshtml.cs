@@ -1802,6 +1802,7 @@ public sealed class DetailsModel : PageModel
             Name = string.IsNullOrWhiteSpace(request.Name) ? request.Key.Trim() : request.Name.Trim(),
             Notes = request.Notes?.Trim() ?? string.Empty, request.IsEnabled
         };
+        var gates = new { request.HasExecutionCondition, request.ConditionExpression, request.HasTransformation, request.TransformationDsl };
         var plan = await GetEditableCompensationPlanAsync(request.OrchestrationId, request.VersionId, cancellationToken);
         var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == ParseId(overview.StageId));
         if (stage is null) return NotFound();
@@ -1860,10 +1861,10 @@ public sealed class DetailsModel : PageModel
         task.ExecutionMode = selectedGroup.HasValue ? TaskExecutionMode.Parallel : TaskExecutionMode.Sequential;
         task.OnErrorPolicy = ParseEnum(request.OnErrorPolicy, OnErrorPolicy.Stop);
         task.IsEnabled = overview.IsEnabled;
-        task.HasExecutionCondition = request.HasExecutionCondition;
-        task.ExecutionCondition = request.HasExecutionCondition ? BuildExecutionCondition(request.ConditionExpression) : null;
-        task.HasTransformation = request.HasTransformation;
-        task.Transformation = request.HasTransformation ? BuildTransformation(request.TransformationDsl) : null;
+        task.HasExecutionCondition = gates.HasExecutionCondition;
+        task.ExecutionCondition = gates.HasExecutionCondition ? BuildExecutionCondition(gates.ConditionExpression) : null;
+        task.HasTransformation = gates.HasTransformation;
+        task.Transformation = gates.HasTransformation ? BuildTransformation(gates.TransformationDsl) : null;
         task.RetryPolicy = request.HasRetryPolicy
             ? BuildRetryPolicy("Fixed", request.RetryMaxRetries, request.RetryDelaySeconds,
                 request.RetryableErrorCodes, request.RetryStopOnNonRetryableError)
@@ -1896,8 +1897,15 @@ public sealed class DetailsModel : PageModel
             versionId = plan.OrchestrationVersionId.ToString(), key = task.Key, name = task.Name, notes = task.Notes,
             taskKind = task.Kind.ToString(), isEnabled = task.IsEnabled
         };
+        var gateApplied = new
+        {
+            contract = "compensation-task-gates-v1", applied.id, applied.stageId, applied.versionId,
+            hasExecutionCondition = task.HasExecutionCondition, conditionExpression = ConditionExpression(task.ExecutionCondition),
+            hasTransformation = task.HasTransformation,
+            transformationDsl = task.Transformation?.Configuration is DslTransformationConfiguration transformation ? transformation.Dsl ?? string.Empty : string.Empty
+        };
         await _compensationPlanRepository.Upsert(plan, cancellationToken);
-        return new JsonResult(new { success = true, id = applied.id, applied });
+        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied });
     }
 
     /// <summary>Creates a parallel lane in one compensation stage.</summary>

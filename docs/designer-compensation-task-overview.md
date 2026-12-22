@@ -8,6 +8,11 @@ blank name uses the trimmed key. It qualifies overview fields only, not task
 configuration, dispatch, error/retry/timeout policies, gates, schema/provider
 resolution, parallel membership, relation activation or insertion placement.
 
+The current modern callback also requires the separate effective condition and
+transformation receipt documented in designer-compensation-task-gates.md. The
+overview contract itself is unchanged; remaining configuration and policy scopes
+are still separate.
+
 After existing required-field/kind validation and before plan lookup is awaited,
 the handler captures the requested stage/task IDs and editable overview values.
 These captured values drive lookup and overview mutation. The receipt is then

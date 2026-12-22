@@ -35,7 +35,12 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
         fetch: async (url, options) => { requests.push({ url, options }); return { ok: true, redirected: false,
             json: async () => {
                 const sent = JSON.parse(options.body), savedId = creating ? 'created-A' : id;
-                return { success: true, id: savedId, eventApplied: factory === 'createTriggerForm' ? {
+                return { success: true, id: savedId, gateApplied: factory === 'createCompensationTaskForm' ? {
+                    contract: 'compensation-task-gates-v1', id: savedId, stageId: sent.stageId, versionId: sent.versionId,
+                    hasExecutionCondition: sent.hasExecutionCondition,
+                    conditionExpression: sent.hasExecutionCondition ? sent.conditionExpression.trim() ? sent.conditionExpression : 'true' : '',
+                    hasTransformation: sent.hasTransformation, transformationDsl: sent.hasTransformation && sent.transformationDsl.trim() ? sent.transformationDsl : ''
+                } : undefined, eventApplied: factory === 'createTriggerForm' ? {
                     contract: 'forward-trigger-event-v1', id: savedId, versionId: new URL(url).searchParams.get('versionId'),
                     topic: sent.EventTopic.trim(), eventVersion: sent.EventVersion === '' ? '1.0.0' : sent.EventVersion.split('.').map(Number).join('.'),
                     hasValidation: sent.HasEventValidation, validationDsl: sent.HasEventValidation ? sent.EventValidationDsl : '',
@@ -74,17 +79,50 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
         run: () => gate.run({ owner, operation: context.saveCallback, project: async () => true }) };
 }
 
+function compensationTaskGateReceipt() {
+    return { contract: 'compensation-task-gates-v1', id: 'task-A', stageId: 'stage-A', versionId: 'version-A',
+        hasExecutionCondition: false, conditionExpression: '', hasTransformation: false, transformationDsl: '' };
+}
+
+function compensationTaskOverviewReceipt() {
+    return { contract: 'compensation-task-overview-v1', id: 'task-A', stageId: 'stage-A', versionId: 'version-A',
+        key: '1', name: '1', notes: '1', taskKind: 'Messaging', isEnabled: false };
+}
+
+for (const field of ['contract', 'id', 'stageId', 'versionId', 'hasExecutionCondition', 'conditionExpression', 'hasTransformation', 'transformationDsl']) {
+    test(`compensation task rejects a different condition/transformation field ${field}`, async () => {
+        const gateApplied = compensationTaskGateReceipt();
+        gateApplied[field] = typeof gateApplied[field] === 'boolean' ? true : 'different';
+        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', applied: compensationTaskOverviewReceipt(), gateApplied }) });
+        assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
+    });
+}
+
+test('compensation task rejects an older overview-only response without gate fields', async () => {
+    const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', applied: compensationTaskOverviewReceipt() }) });
+    assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
+});
+
+for (const [enabled, blank] of [[false, false], [true, false], [true, true]]) {
+    test(`compensation task qualifies effective gates enabled=${enabled} blank=${blank}`, async () => {
+        const ui = callback(cases[5]); ui.context.condition.state.value = enabled; ui.context.transformation.state.value = enabled;
+        ui.context.conditionDsl.value = blank ? ' ' : ' payload.ok '; ui.context.transformationDsl.value = blank ? ' ' : ' map original ';
+        assert.ok(await ui.run()); assert.equal(ui.requests.length, 1);
+        assert.equal(JSON.parse(ui.requests[0].options.body).conditionExpression, blank ? ' ' : ' payload.ok ');
+    });
+}
+
 for (const field of ['contract', 'id', 'stageId', 'versionId', 'key', 'name', 'notes', 'taskKind', 'isEnabled']) {
     test(`compensation task rejects a different overview field ${field}`, async () => {
         const applied = { contract: 'compensation-task-overview-v1', id: 'task-A', stageId: 'stage-A', versionId: 'version-A', key: '1', name: '1', notes: '1', taskKind: 'Messaging', isEnabled: false };
         applied[field] = field === 'isEnabled' ? true : 'different';
-        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', applied }) });
+        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', applied, gateApplied: compensationTaskGateReceipt() }) });
         assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
     });
 }
 
 test('compensation task rejects an older success and id without overview fields', async () => {
-    const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A' }) });
+    const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', gateApplied: compensationTaskGateReceipt() }) });
     assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
 });
 
