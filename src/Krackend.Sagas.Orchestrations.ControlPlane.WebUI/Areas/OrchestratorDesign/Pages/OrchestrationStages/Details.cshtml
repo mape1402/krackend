@@ -268,6 +268,7 @@
 
 @section Scripts {
 <script src="~/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-confirmed-change.js" asp-append-version="true"></script>
+<script src="~/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-native-form-dialog.js" asp-append-version="true"></script>
 <script src="~/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestrator-roadmap-clipboard.js" asp-append-version="true"></script>
 <script src="/_content/ButterMorph.Web.Razor/buttermorph/buttermorph-host.js?v=2.1.5"></script>
 <script src="/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestrator-buttermorph-contrast.js" asp-append-version="true"></script>
@@ -997,6 +998,12 @@ function setStageModalReadOnly(modalElement, readOnly, submitButton) {
     const form = modalElement?.querySelector('form');
     const taskIdInput = document.getElementById('taskModalTaskId');
     const taskIdRawInput = document.getElementById('taskModalTaskIdRaw');
+    const reportTaskEditor = message => window.OrchestratorMessages?.notify?.({ title: 'Task editor', message, type: 'danger' });
+    const taskEditor = canEdit && typeof window.OrchestratorNativeFormDialog === 'function' ? new window.OrchestratorNativeFormDialog({
+        dialog: modalElement, form, handler: 'CreateTask', baseUrl: location.href,
+        confirmDiscard: typeof window.OrchestratorMessages?.confirm === 'function' ? options => window.OrchestratorMessages.confirm(options) : null,
+        report: reportTaskEditor, schedule: (callback, delay) => window.setTimeout(callback, delay)
+    }) : null;
     if (form && !canEdit) {
         form.addEventListener('submit', event => event.preventDefault());
     }
@@ -1184,16 +1191,21 @@ function setStageModalReadOnly(modalElement, readOnly, submitButton) {
         modalElement?.open?.();
     }
 
-    function openNewTask() {
+    function initializeTask(payload, editing) {
+        modalTitle.textContent = editing ? (canEdit ? 'Edit task' : 'Task configuration') : 'Create task';
+        submitButton.textContent = editing ? 'Save' : 'Create';
+        applyPayload(payload);
+        setStageModalReadOnly(modalElement, !canEdit, submitButton);
+        document.getElementById('task-general-tab')?.click();
+    }
+
+    function openNewTask(opener) {
         if (!canEdit || !modalTitle || !submitButton || !taskIdInput || !taskIdRawInput) return;
-        modalTitle.textContent = 'Create task';
-        submitButton.textContent = 'Create';
-        applyPayload({});
-        setStageModalReadOnly(modalElement, false, submitButton);
-        openModal();
+        if (!taskEditor) { reportTaskEditor('The editor requires matched components. Reload before editing.'); return; }
+        taskEditor.open(() => initializeTask({}, false), opener);
     }
     document.getElementById('task-actions-dial')?.addEventListener('zoorce:speed-dial:select', event => {
-        if (event.detail.value === 'add-task') openNewTask();
+        if (event.detail.value === 'add-task') openNewTask(event.target);
     });
 
     document.querySelectorAll('.js-open-task-modal').forEach(button => {
@@ -1209,31 +1221,52 @@ function setStageModalReadOnly(modalElement, readOnly, submitButton) {
                     return;
                 }
 
-                const response = await fetch(`${window.location.pathname}?handler=TaskForEdit&taskId=${encodeURIComponent(taskId)}`);
-                if (!response.ok) {
-                    return;
+                const load = async () => {
+                    const response = await fetch(`${window.location.pathname}?handler=TaskForEdit&taskId=${encodeURIComponent(taskId)}`);
+                    if (!response.ok) throw new Error();
+                    return await response.json();
+                };
+                if (canEdit) {
+                    if (!taskEditor?.loadAndOpen) { reportTaskEditor('The editor requires matched components. Reload before editing.'); return; }
+                    const context = ['orchestrationId', 'versionId', 'NewTask.StageId'].map(name => {
+                        const element = form?.querySelector(`[name="${name}"]`);
+                        return { element, value: element?.value };
+                    });
+                    await taskEditor.loadAndOpen({
+                        load: async () => {
+                            const payload = await load();
+                            if (payload?.TaskId !== taskId || payload?.StageId !== context[2].value) throw new Error();
+                            return payload;
+                        },
+                        current: () => button.isConnected && button.getAttribute('data-task-id') === taskId
+                            && button.getAttribute('data-task-mode') === 'edit'
+                            && context.every(({ element, value }) => element?.isConnected && form.contains(element)
+                                && typeof value === 'string' && value.length > 0 && element.value === value),
+                        initialize: payload => initializeTask(payload, true), opener: button
+                    });
+                } else {
+                    // Read-only inspection retains its existing component requirements and cannot submit the form.
+                    try {
+                        const payload = await load();
+                        initializeTask(payload, true);
+                        openModal();
+                    } catch { reportTaskEditor('The task could not be loaded. Reopen it to try again.'); }
                 }
-
-                const payload = await response.json();
-                modalTitle.textContent = canEdit ? 'Edit task' : 'Task configuration';
-                submitButton.textContent = 'Save';
-                applyPayload(payload);
-                setStageModalReadOnly(modalElement, !canEdit, submitButton);
-                openModal();
                 return;
             }
 
-            openNewTask();
+            openNewTask(button);
         });
     });
 
     if (serverEditPayload && modalTitle && submitButton) {
-        modalTitle.textContent = canEdit ? 'Edit task' : 'Task configuration';
-        submitButton.textContent = 'Save';
-        applyPayload(serverEditPayload);
-        setStageModalReadOnly(modalElement, !canEdit, submitButton);
-
-        openModal();
+        if (canEdit) {
+            if (taskEditor) taskEditor.open(() => initializeTask(serverEditPayload, true));
+            else reportTaskEditor('The editor requires matched components. Reload before editing.');
+        } else {
+            initializeTask(serverEditPayload, true);
+            openModal();
+        }
     }
 })();
 

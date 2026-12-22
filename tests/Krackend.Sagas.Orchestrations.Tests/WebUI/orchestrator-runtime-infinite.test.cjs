@@ -15,12 +15,13 @@ test('infinite instance grid loads bounded rows without selection checkboxes', a
     const root = { dataset: { source: '/instances', countsSource: '/counts', activitySource: '/activity', detailTemplate: '/detail/__instance_id__' },
         querySelector(selector) { if (selector === '#instancesGrid') return grid; if (!fields.has(selector)) fields.set(selector, field()); return fields.get(selector); },
         querySelectorAll() { return []; } };
-    const document = { documentElement: {}, querySelector: () => root, createElement: () => field() };
+    const document = { readyState: 'loading', addEventListener() {}, documentElement: {}, querySelector: () => root, createElement: () => field() };
     const agGrid = { themeQuartz: { withParams: () => ({}) }, createGrid(element, config) { options = config; return api; } };
     const window = { agGrid, addEventListener() {}, KrackendInstanceInspector: { create: () => ({ open() {}, close() {}, update() {} }) } };
     class MutationObserver { observe() {} disconnect() {} }
     const source = fs.readFileSync(path.join(__dirname, '../../../src/Krackend.Sagas.Orchestrations.Runtime.WebUI/wwwroot/js/orchestrator-runtime-ag-grid.js'), 'utf8');
-    vm.runInNewContext(source, { window, document, agGrid, MutationObserver, URL, AbortController, Date, setTimeout, clearTimeout,
+    const shared = fs.readFileSync(path.join(__dirname, '../../../src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/js/orchestrator-catalog-ui.js'), 'utf8');
+    vm.runInNewContext(shared + '\n' + source, { window, document, agGrid, MutationObserver, URL, AbortController, Date, setTimeout, clearTimeout,
         navigator: {}, location: { href: 'https://localhost/runtime/instances' }, getComputedStyle: () => ({ getPropertyValue: () => '' }),
         fetch: async url => { requests.push(String(url)); return { ok: true, json: async () => String(url).includes('/instances')
             ? { items: [{ id: 'a', sagaId: 'a' }, { id: 'b', sagaId: 'b' }], totalCount: 2 } : {} }; } });

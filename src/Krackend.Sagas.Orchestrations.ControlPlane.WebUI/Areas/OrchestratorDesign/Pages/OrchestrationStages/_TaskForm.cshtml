@@ -1,10 +1,10 @@
 @model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.OrchestrationStages.DetailsModel
 <form id="taskForm" method="post" asp-page-handler="CreateTask" class="od-task-modal-form" data-orchestrator-validate="true" data-orchestrator-busy="true" data-busy-title="Saving task" data-busy-message="Design is validating and storing the task definition.">
-                    <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
-                    <input type="hidden" name="versionId" value="@Model.VersionId" />
-                    <input type="hidden" name="NewTask.StageId" value="@Model.StageId" />
-                    <input asp-for="NewTask.TaskId" type="hidden" id="taskModalTaskId" />
-                    <input type="hidden" name="taskId" id="taskModalTaskIdRaw" />
+                    <input type="hidden" data-z-form-state-track-hidden name="orchestrationId" value="@Model.OrchestrationId" />
+                    <input type="hidden" data-z-form-state-track-hidden name="versionId" value="@Model.VersionId" />
+                    <input type="hidden" data-z-form-state-track-hidden name="NewTask.StageId" value="@Model.StageId" />
+                    <input asp-for="NewTask.TaskId" type="hidden" data-z-form-state-track-hidden id="taskModalTaskId" />
+                    <input type="hidden" data-z-form-state-track-hidden name="taskId" id="taskModalTaskIdRaw" />
                     <ul class="z-tabs mb-3" id="taskCreateTabs" role="tablist" data-z-tabs>
                         <li class="nav-item" role="presentation">
                             <button class="z-tab" id="task-general-tab" type="button" role="tab" aria-controls="task-general-pane" aria-selected="true">General</button>
@@ -72,7 +72,7 @@
                                         <label asp-for="NewTask.HttpSchemaContractVersion" class="z-form-label">Contract version</label>
                                         <input asp-for="NewTask.HttpSchemaContractVersion" class="z-form-input" data-orchestrator-version="true" />
                                     </div>
-                                    <input asp-for="NewTask.HttpSchemaRegistryProviderId" type="hidden" />
+                                    <input asp-for="NewTask.HttpSchemaRegistryProviderId" type="hidden" data-z-form-state-track-hidden />
                                 </div>
                             </div>
                             <div class="task-config-block mb-2" data-kind="Messaging">
@@ -105,7 +105,7 @@
                                         <label asp-for="NewTask.MessagingSchemaContractVersion" class="z-form-label">Command version</label>
                                         <input asp-for="NewTask.MessagingSchemaContractVersion" class="z-form-input" data-orchestrator-version="true" />
                                     </div>
-                                    <input asp-for="NewTask.MessagingSchemaRegistryProviderId" type="hidden" />
+                                    <input asp-for="NewTask.MessagingSchemaRegistryProviderId" type="hidden" data-z-form-state-track-hidden />
                                 </div>
                             </div>
                             <div class="task-config-block mb-2" data-kind="Plugin">
@@ -122,8 +122,8 @@
                             <hr />
                             <h6 class="mb-2">Execution settings</h6>
                             <div class="row g-2 mb-3">
-                                <input asp-for="NewTask.ExecutionMode" type="hidden" />
-                                <input asp-for="NewTask.ParallelGroupId" type="hidden" />
+                                <input asp-for="NewTask.ExecutionMode" type="hidden" data-z-form-state-track-hidden />
+                                <input asp-for="NewTask.ParallelGroupId" type="hidden" data-z-form-state-track-hidden />
                                 <div class="col-md-3">
                                     <label asp-for="NewTask.DispatchType" class="z-form-label">Dispatch type</label>
                                     <select asp-for="NewTask.DispatchType" class="z-form-input z-form-select" asp-items="Model.DispatchTypes" id="taskDispatchTypeSelector"></select>
@@ -146,15 +146,15 @@
                                 <input asp-for="NewTask.HasExecutionCondition" class="form-check-input" id="hasExecutionCondition" />
                                 <label asp-for="NewTask.HasExecutionCondition" class="form-check-label">Enable execution condition</label>
                             </div>
-                            <input asp-for="NewTask.ConditionEngine" type="hidden" id="conditionEngineSelector" />
-                            <input asp-for="NewTask.ConditionDslExpression" type="hidden" />
+                            <input asp-for="NewTask.ConditionEngine" type="hidden" data-z-form-state-track-hidden id="conditionEngineSelector" />
+                            <input asp-for="NewTask.ConditionDslExpression" type="hidden" data-z-form-state-track-hidden />
                             <hr />
                             <div class="form-check form-switch mb-2">
                                 <input asp-for="NewTask.HasTransformation" class="form-check-input" id="hasTransformation" />
                                 <label asp-for="NewTask.HasTransformation" class="form-check-label">Enable transformation</label>
                             </div>
-                            <input asp-for="NewTask.TransformationEngine" type="hidden" id="transformationEngineSelector" />
-                            <input asp-for="NewTask.TransformationDsl" type="hidden" />
+                            <input asp-for="NewTask.TransformationEngine" type="hidden" data-z-form-state-track-hidden id="transformationEngineSelector" />
+                            <input asp-for="NewTask.TransformationDsl" type="hidden" data-z-form-state-track-hidden />
                             <hr />
                             <div class="form-check form-switch mb-2">
                                 <input asp-for="NewTask.HasRetryPolicy" class="form-check-input" id="hasRetryPolicy" />
@@ -177,7 +177,7 @@
                                     </div>
                                     <div class="col-md-12">
                                         <label asp-for="NewTask.RetryableErrorCodes" class="z-form-label">Retry errors</label>
-                                        <input asp-for="NewTask.RetryableErrorCodes" type="hidden" id="retryErrorCodesHidden" />
+                                        <input asp-for="NewTask.RetryableErrorCodes" type="hidden" data-z-form-state-track-hidden id="retryErrorCodesHidden" />
                                         <div class="od-chip-editor" data-chip-editor-for="retryErrorCodesHidden">
                                             <div class="od-chip-list"></div>
                                             <input type="text" class="od-chip-input" placeholder="Error code + Enter" />
@@ -237,7 +237,7 @@
                                     </div>
                                     <div class="col-md-12">
                                         <label asp-for="NewTask.TimeoutReconcileRetryableErrorCodes" class="z-form-label">Reconcile retry errors</label>
-                                        <input asp-for="NewTask.TimeoutReconcileRetryableErrorCodes" type="hidden" id="timeoutReconcileRetryableErrorCodesHidden" />
+                                        <input asp-for="NewTask.TimeoutReconcileRetryableErrorCodes" type="hidden" data-z-form-state-track-hidden id="timeoutReconcileRetryableErrorCodesHidden" />
                                         <div class="od-chip-editor" data-chip-editor-for="timeoutReconcileRetryableErrorCodesHidden">
                                             <div class="od-chip-list"></div>
                                             <input type="text" class="od-chip-input" placeholder="Error code + Enter" />
@@ -312,7 +312,7 @@
                                             <label asp-for="NewTask.CompensationHttpSchemaContractVersion" class="z-form-label">Contract version</label>
                                             <input asp-for="NewTask.CompensationHttpSchemaContractVersion" class="z-form-input" data-orchestrator-version="true" />
                                         </div>
-                                        <input asp-for="NewTask.CompensationHttpSchemaRegistryProviderId" type="hidden" />
+                                        <input asp-for="NewTask.CompensationHttpSchemaRegistryProviderId" type="hidden" data-z-form-state-track-hidden />
                                     </div>
                                 </div>
                                 <div class="col-12 comp-task-config-block mb-2" data-comp-kind="Messaging">
@@ -345,7 +345,7 @@
                                             <label asp-for="NewTask.CompensationMessagingSchemaContractVersion" class="z-form-label">Command version</label>
                                             <input asp-for="NewTask.CompensationMessagingSchemaContractVersion" class="z-form-input" data-orchestrator-version="true" />
                                         </div>
-                                        <input asp-for="NewTask.CompensationMessagingSchemaRegistryProviderId" type="hidden" />
+                                        <input asp-for="NewTask.CompensationMessagingSchemaRegistryProviderId" type="hidden" data-z-form-state-track-hidden />
                                     </div>
                                 </div>
                                 <div class="col-12 comp-task-config-block mb-2" data-comp-kind="Plugin">
@@ -368,8 +368,8 @@
                                     </div>
                                 </div>
                                 <div id="compensationExecutionConditionSection" class="row g-2">
-                                    <input asp-for="NewTask.CompensationConditionEngine" type="hidden" />
-                                    <input asp-for="NewTask.CompensationConditionDslExpression" type="hidden" />
+                                    <input asp-for="NewTask.CompensationConditionEngine" type="hidden" data-z-form-state-track-hidden />
+                                    <input asp-for="NewTask.CompensationConditionDslExpression" type="hidden" data-z-form-state-track-hidden />
                                     <div class="col-12">
                                         <button type="button" class="z-button z-button-secondary" id="openCompensationConditionDesignerButton">Open ButterMorph condition</button>
                                     </div>
@@ -383,8 +383,8 @@
                                     </div>
                                 </div>
                                 <div id="compensationTransformationSection" class="row g-2">
-                                    <input asp-for="NewTask.CompensationTransformationEngine" type="hidden" />
-                                    <input asp-for="NewTask.CompensationTransformationDsl" type="hidden" />
+                                    <input asp-for="NewTask.CompensationTransformationEngine" type="hidden" data-z-form-state-track-hidden />
+                                    <input asp-for="NewTask.CompensationTransformationDsl" type="hidden" data-z-form-state-track-hidden />
                                     <div class="col-12">
                                         <button type="button" class="z-button z-button-secondary" id="openCompensationTransformationDesignerButton">Open ButterMorph transformation</button>
                                     </div>
@@ -412,7 +412,7 @@
                                     </div>
                                     <div class="col-md-12">
                                         <label asp-for="NewTask.CompensationRetryableErrorCodes" class="z-form-label">Retry errors</label>
-                                        <input asp-for="NewTask.CompensationRetryableErrorCodes" type="hidden" id="compensationRetryErrorCodesHidden" />
+                                        <input asp-for="NewTask.CompensationRetryableErrorCodes" type="hidden" data-z-form-state-track-hidden id="compensationRetryErrorCodesHidden" />
                                         <div class="od-chip-editor" data-chip-editor-for="compensationRetryErrorCodesHidden">
                                             <div class="od-chip-list"></div>
                                             <input type="text" class="od-chip-input" placeholder="Error code + Enter" />
@@ -466,7 +466,7 @@
                                     </div>
                                     <div class="col-md-12 compensation-timeout-behavior-block" data-comp-timeout="Reconcile">
                                         <label asp-for="NewTask.CompensationTimeoutReconcileRetryableErrorCodes" class="z-form-label">Reconcile retry errors</label>
-                                        <input asp-for="NewTask.CompensationTimeoutReconcileRetryableErrorCodes" type="hidden" id="compensationTimeoutReconcileRetryableErrorCodesHidden" />
+                                        <input asp-for="NewTask.CompensationTimeoutReconcileRetryableErrorCodes" type="hidden" data-z-form-state-track-hidden id="compensationTimeoutReconcileRetryableErrorCodesHidden" />
                                         <div class="od-chip-editor" data-chip-editor-for="compensationTimeoutReconcileRetryableErrorCodesHidden">
                                             <div class="od-chip-list"></div>
                                             <input type="text" class="od-chip-input" placeholder="Error code + Enter" />

@@ -14,17 +14,18 @@ function history() {
         '[data-history-search]': field(''), '[data-history-error]': field(''), '[data-history-message]': field(''),
         '[data-history-count]': field(''), '[data-history-clear]': field(''), '#historyGrid': field('')
     };
-    const root = { dataset: { source: '/instances?handler=List', defaultFrom: '2026-10-01', detailTemplate: '/detail/__instance_id__' },
+    const root = { setAttribute() {}, dataset: { source: '/instances?handler=List', defaultFrom: '2026-10-01', detailTemplate: '/detail/__instance_id__' },
         querySelector: selector => controls[selector] };
     const calls = [];
     let gridOptions, refreshes = 0;
     const api = { setGridOption(name) { if (name === 'datasource') refreshes++; }, destroy() {} };
     const agGrid = { themeQuartz: { withParams: () => ({}) }, createGrid(element, options) { gridOptions = options; return api; } };
-    const document = { querySelector: () => root, documentElement: {}, createElement: () => ({ setAttribute() {} }) };
+    const document = { readyState: 'loading', addEventListener() {}, querySelector: () => root, documentElement: {}, createElement: () => ({ setAttribute() {} }) };
     const window = { agGrid, KrackendInstanceInspector: { create: () => ({ open() {}, close() {} }) }, addEventListener(type, callback) { handlers[type] = callback; } };
     const source = fs.readFileSync(path.join(__dirname, '../../../src/Krackend.Sagas.Orchestrations.Runtime.WebUI/wwwroot/js/orchestrator-runtime-history-ag-grid.js'), 'utf8');
     class MutationObserver { observe() {} disconnect() {} }
-    vm.runInNewContext(source, { window, document, agGrid, MutationObserver, URL, AbortController, Date, setTimeout, clearTimeout,
+    const shared = fs.readFileSync(path.join(__dirname, '../../../src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/js/orchestrator-catalog-ui.js'), 'utf8');
+    vm.runInNewContext(shared + '\n' + source, { window, document, agGrid, MutationObserver, URL, AbortController, Date, setTimeout, clearTimeout,
         navigator: {}, getComputedStyle: () => ({ getPropertyValue: () => '' }), location: { href: 'https://localhost/runtime/history' },
         fetch: async url => { calls.push(url); return { ok: true, json: async () => ({ items: [], totalCount: 0 }) }; } });
     return { controls, calls, get refreshes() { return refreshes; }, get options() { return gridOptions; },

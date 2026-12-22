@@ -11,7 +11,7 @@ test('live instances appear newest first without replacing the infinite datasour
     const root = { dataset: { source: '/instances', countsSource: '/counts', activitySource: '/activity' },
         querySelector(selector) { if (selector === '#instancesGrid') return { querySelector: () => null };
             if (!fields.has(selector)) fields.set(selector, field()); return fields.get(selector); }, querySelectorAll: () => [] };
-    const document = { documentElement: {}, querySelector: () => root, createElement: field };
+    const document = { readyState: 'loading', addEventListener() {}, documentElement: {}, querySelector: () => root, createElement: field };
     let options, resets = 0, total = 0, catchupRows = null;
     const api = { forEachNode(fn) { loaded.forEach(fn); }, getRowNode(id) { return [...loaded.values()].find(node => node.data?.id === id); },
         getDisplayedRowAtIndex(index) { if (!loaded.has(index)) loaded.set(index, { setData(row) { this.data = row; } }); return loaded.get(index); },
@@ -21,7 +21,8 @@ test('live instances appear newest first without replacing the infinite datasour
         KrackendInstanceInspector: { create: () => ({ open() {}, close() {}, update() {}, isCurrent: () => false }) } };
     class MutationObserver { observe() {} disconnect() {} }
     const source = fs.readFileSync(path.join(__dirname, '../../../src/Krackend.Sagas.Orchestrations.Runtime.WebUI/wwwroot/js/orchestrator-runtime-ag-grid.js'), 'utf8');
-    vm.runInNewContext(source, { window, document, agGrid, MutationObserver, URL, AbortController, Date, setTimeout, clearTimeout,
+    const shared = fs.readFileSync(path.join(__dirname, '../../../src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/js/orchestrator-catalog-ui.js'), 'utf8');
+    vm.runInNewContext(shared + '\n' + source, { window, document, agGrid, MutationObserver, URL, AbortController, Date, setTimeout, clearTimeout,
         navigator: {}, location: { href: 'https://localhost/' }, getComputedStyle: () => ({ getPropertyValue: () => '' }),
         fetch: async url => { requests.push(String(url)); return { ok: true, json: async () => String(url).includes('/instances')
             ? catchupRows ? { items: catchupRows, totalCount: catchupRows.length, hasMore: false }
