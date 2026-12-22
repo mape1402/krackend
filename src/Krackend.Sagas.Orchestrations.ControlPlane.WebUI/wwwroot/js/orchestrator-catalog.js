@@ -27,7 +27,9 @@
     const cardToolbar = document.createElement('div');
     cardToolbar.className = 'od-catalog-toolbar';
     const records = new Map();
-    let page = 0, hasMore = false, request = null, searchTimer = 0, generation = 0;
+    let page = 0, hasMore = false, request = null, searchTimer = 0, generation = 0, searchPending = false;
+    const feedback = window.KrackendCatalogUI.createFeedback({ region: cardView, status, empty, more, label,
+        progressTemplate: grid.querySelector('[data-grid-loading]'), progressHost: cardView.querySelector('.od-catalog-filters') });
 
     // The grid and card variants deliberately share one stable toolbar contract:
     // search on the left, loaded count and the selected view on the right.  This
@@ -51,7 +53,7 @@
     const setLoadedCount = (loaded, total) => {
         gridCount.textContent = total > loaded
             ? `Showing ${loaded.toLocaleString()} loaded of ${total.toLocaleString()}`
-            : total ? `Showing ${loaded.toLocaleString()} of ${total.toLocaleString()}` : 'No matching records';
+            : total ? `Showing ${loaded.toLocaleString()} of ${total.toLocaleString()}` : 'Showing 0 records';
     };
 
     const button = (icon, label) => {
@@ -331,34 +333,36 @@
     };
     const load = async reset => {
         if (reset) {
+            clearTimeout(searchTimer);
+            searchPending = false;
             generation++;
             request?.abort();
             request = null;
             page = 0;
             cards.replaceChildren();
         }
-        if (request || (!reset && !hasMore)) return;
+        if (searchPending || request || (!reset && !hasMore)) return;
         const currentGeneration = generation;
         const controller = new AbortController();
         request = controller;
-        status.hidden = true;
-        cardView.setAttribute('aria-busy', 'true');
+        const query = search.value.trim();
+        feedback.pending(query);
         try {
             const url = new URL(root.dataset.source, location.href);
             url.searchParams.set('page', String(page + 1));
             url.searchParams.set('pageSize', '25');
-            url.searchParams.set('search', search.value.trim());
+            url.searchParams.set('search', query);
             const [sortField, direction] = sort.value.split(':');
             url.searchParams.set('sort', sortField);
             url.searchParams.set('descending', String(direction === 'desc'));
             const response = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
             if (!response.ok) throw new Error(`Unable to load ${label}.`);
             const result = await response.json();
-            if (generation !== currentGeneration) return;
+            if (generation !== currentGeneration || request !== controller || controller.signal.aborted) return;
             result.items.forEach(appendCard);
             page++;
             hasMore = result.hasMore;
-            empty.hidden = cards.childElementCount !== 0;
+            feedback.complete(query, cards.childElementCount);
             more.hidden = !hasMore;
             if (!cardView.hidden) setLoadedCount(cards.childElementCount, Number(result.totalCount ?? 0));
             if (hasMore && result.items.length) requestAnimationFrame(() => {
@@ -366,21 +370,25 @@
                 if (currentGeneration === generation && !cardView.hidden && rect.top <= window.innerHeight + 200 && rect.bottom >= -200) load(false);
             });
         } catch (error) {
-            if (error.name !== 'AbortError') {
-                status.textContent = `Unable to load ${label}. Please try again.`;
-                status.hidden = false;
+            if (error.name !== 'AbortError' && generation === currentGeneration && request === controller) {
+                feedback.fail(`Unable to load ${label}. Please try again.`);
                 more.hidden = false;
                 hasMore = true;
             }
         } finally {
             if (request === controller) {
                 request = null;
-                cardView.removeAttribute('aria-busy');
+                feedback.finish();
             }
         }
     };
     search.addEventListener('input', () => {
         clearTimeout(searchTimer);
+        generation++;
+        request?.abort();
+        request = null;
+        searchPending = true;
+        feedback.pending(search.value);
         searchTimer = setTimeout(() => load(true), 200);
     });
     sort.addEventListener('change', () => load(true));
