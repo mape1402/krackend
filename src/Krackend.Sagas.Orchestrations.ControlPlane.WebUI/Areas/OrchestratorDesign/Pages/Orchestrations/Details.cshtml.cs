@@ -190,7 +190,7 @@ public sealed class DetailsModel : PageModel
         if (request.MaxInstanceDurationSeconds is < 0 || request.IdleDurationSeconds is <= 0)
             return BadRequest("Maximum lifetime must be non-negative and idle duration must be positive.");
 
-        await _versionService.Update(new UpdateOrchestrationVersionCommand(
+        var saved = await _versionService.Update(new UpdateOrchestrationVersionCommand(
             current.Id,
             request.VersionLabel?.Trim() ?? string.Empty,
             request.Description?.Trim() ?? string.Empty,
@@ -202,7 +202,8 @@ public sealed class DetailsModel : PageModel
             MaxInstanceDurationSeconds = request.MaxInstanceDurationSeconds,
             IdleDurationSeconds = request.IdleDurationSeconds
         }, cancellationToken);
-        return new JsonResult(new { success = true });
+        if (!saved) return new ConflictObjectResult("The draft properties were not saved. Reload before trying again.");
+        return new JsonResult(new { success = true, versionId = current.Id });
     }
 
     /// <summary>

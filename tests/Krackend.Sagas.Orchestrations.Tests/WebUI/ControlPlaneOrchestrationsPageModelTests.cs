@@ -336,6 +336,8 @@ public sealed class ControlPlaneOrchestrationsPageModelTests
 
         Assert.True(System.Text.Json.JsonSerializer.SerializeToDocument(
             Assert.IsType<JsonResult>(success).Value).RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("version-1", System.Text.Json.JsonSerializer.SerializeToDocument(
+            Assert.IsType<JsonResult>(success).Value).RootElement.GetProperty("versionId").GetString());
         Assert.NotNull(captured);
         Assert.Equal("Holiday release", captured!.VersionLabel);
         Assert.Equal("Release description", captured.Description);
@@ -367,6 +369,24 @@ public sealed class ControlPlaneOrchestrationsPageModelTests
                 Status = OrchestrationVersionStatus.Deployed
             });
         Assert.IsType<BadRequestObjectResult>(await page.OnPostSaveVersionPropertiesAsync(request, CancellationToken.None));
+    }
+
+    /// <summary>Rejects a draft save when the service did not persist the requested update.</summary>
+    [Fact]
+    public async Task DetailsVersionPropertiesDoesNotAcknowledgeAnUnpersistedUpdate()
+    {
+        var fixture = new Fixture();
+        fixture.VersionService.Update(
+                Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>())
+            .Returns(false);
+
+        var result = await fixture.CreateDetailsPage().OnPostSaveVersionPropertiesAsync(
+            new OrchestrationDetailsPageModel.SaveVersionPropertiesRequest
+            {
+                OrchestrationId = "orch-1", VersionId = "version-1", VersionLabel = "Unsaved label"
+            }, CancellationToken.None);
+
+        Assert.IsType<ConflictObjectResult>(result);
     }
 
     [Fact]

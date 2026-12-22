@@ -36,10 +36,15 @@
     const propertiesBackdrop = document.querySelector('[data-version-catalog-properties-backdrop]');
     const propertiesBody = propertiesDrawer?.querySelector('[data-version-properties-body]');
     const propertiesTitle = propertiesDrawer?.querySelector('[data-version-properties-title]');
+    const propertiesRequests = propertiesDrawer && window.OrchestratorVersionPropertiesRequests
+        ? new window.OrchestratorVersionPropertiesRequests({ fetch: (...args) => fetch(...args),
+            createAbortController: () => new AbortController(), orchestrationId: root.dataset.orchestrationId }) : null;
     const closeProperties = () => {
+        if (propertiesRequests && !propertiesRequests.close()) return false;
         if (propertiesDrawer) propertiesDrawer.hidden = true;
         if (propertiesBackdrop) propertiesBackdrop.hidden = true;
         propertiesBody?.replaceChildren();
+        return true;
     };
     document.querySelectorAll('[data-close-version-catalog-properties]').forEach(button => button.addEventListener('click', closeProperties));
     propertiesBackdrop?.addEventListener('click', closeProperties);
@@ -48,13 +53,19 @@
     };
     const openProperties = async item => {
         if (!propertiesDrawer || !propertiesBody) return;
+        if (!propertiesRequests) throw new Error('The version editor is unavailable. Reload before continuing.');
+        if (!propertiesDrawer.hidden || propertiesRequests.pending) {
+            propertiesDrawer.querySelector('input:not([disabled]), button')?.focus({ preventScroll: true });
+            return;
+        }
         const propertiesUrl = new URL(root.dataset.versionPropertiesUrl, window.location.origin);
         propertiesUrl.searchParams.set('handler', 'VersionProperties');
         propertiesUrl.searchParams.set('orchestrationId', root.dataset.orchestrationId);
         propertiesUrl.searchParams.set('versionId', item.id);
-        const response = await fetch(propertiesUrl, { credentials: 'same-origin', cache: 'no-store' });
-        if (!response.ok) throw new Error((await response.text()) || 'The version properties could not be loaded.');
-        item = await response.json();
+        const hideBusy = window.OrchestratorMessages?.showBusy?.({ title: 'Version properties', message: 'Loading version properties…' }) || (() => {});
+        try { item = await propertiesRequests.load(item.id, propertiesUrl); }
+        finally { hideBusy(); }
+        if (!item) return;
         const editable = item.status === 'Draft';
         propertiesTitle.textContent = item.version || 'Draft';
         const form = make('div', 'od-element-editor-form');
@@ -84,17 +95,27 @@
             const cancel = make('button', 'z-button z-button-ghost', 'Cancel'); cancel.type = 'button'; cancel.addEventListener('click', closeProperties);
             const save = make('button', 'z-button z-button-primary', 'Save properties'); save.type = 'button';
             save.addEventListener('click', async () => {
+                if (!propertiesRequests.ready) return;
                 save.disabled = true; statusText.textContent = 'Saving…';
+                const readValues = () => ({ orchestrationId: root.dataset.orchestrationId, versionId: item.id,
+                    versionLabel: label.value, description: description.value, notes: notes.value,
+                    maxInstanceDurationSeconds: maximum.value === '' ? null : Number(maximum.value),
+                    idleDurationSeconds: idle.value === '' ? null : Number(idle.value) });
+                const submitted = readValues();
                 try {
                     const token = document.querySelector('#version-catalog-token input[name="__RequestVerificationToken"]')?.value;
-                    const response = await fetch(root.dataset.propertiesUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { RequestVerificationToken: token } : {}) }, body: JSON.stringify({ orchestrationId: root.dataset.orchestrationId, versionId: item.id, versionLabel: label.value, description: description.value, notes: notes.value, maxInstanceDurationSeconds: maximum.value === '' ? null : Number(maximum.value), idleDurationSeconds: idle.value === '' ? null : Number(idle.value) }) });
-                    if (!response.ok) throw new Error((await response.text()) || 'The properties could not be saved.');
-                    closeProperties(); window.location.reload();
-                } catch (error) { statusText.textContent = error.message || 'The properties could not be saved.'; save.disabled = false; }
+                    await propertiesRequests.save(item.id, root.dataset.propertiesUrl, submitted, token ? { RequestVerificationToken: token } : {});
+                    if (JSON.stringify(readValues()) !== JSON.stringify(submitted)) {
+                        statusText.textContent = 'Submitted values were saved. Newer edits are still unsaved.';
+                        save.disabled = false;
+                        return;
+                    }
+                    if (closeProperties()) window.location.reload();
+                } catch (error) { statusText.textContent = error.message || 'The properties could not be saved.'; save.disabled = !propertiesRequests.ready; }
             });
             buttons.append(cancel, save); footer.append(statusText, buttons); form.append(footer);
         }
-        propertiesBody.append(form); propertiesDrawer.hidden = false; propertiesBackdrop.hidden = false;
+        propertiesBody.replaceChildren(form); propertiesDrawer.hidden = false; propertiesBackdrop.hidden = false;
         propertiesDrawer.querySelector('input:not([disabled]), button')?.focus({ preventScroll: true });
     };
     const actionLabels = { RequestDeployment: 'Send to deployment review', RequestDeprecation: 'Request deprecation',
