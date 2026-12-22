@@ -36,11 +36,15 @@ body { margin:20px; font:14px sans-serif; }
     const query = new URLSearchParams(location.search), krackend=query.get('krackendRoot'), zoorce=query.get('zoorceRoot');
     const longName = ('A complete deliberately long catalog name ' + 'with preserved full text '.repeat(9)).trim();
     const items = Array.from({length:30},(_,i)=>({ id:`domain-${i}`, displayName:i ? `Domain ${i}` : longName, key:`domain${i}`, status:'Active', isActive:true, description:'Fixture description' }));
+    const requests = [];
     window.fetch = async url => {
       const request = new URL(url);
       if (request.origin !== 'https://fixture.invalid') throw new Error('Unexpected application transport');
       const start = (Number(request.searchParams.get('page') || 1)-1)*25;
-      return { ok:true, json:async()=>({ items:items.slice(start,start+25), totalCount:items.length, hasMore:start+25<items.length }) };
+      const field=request.searchParams.get('sort'), descending=request.searchParams.get('descending')==='true';
+      requests.push({field,descending,start});
+      const ordered=field ? [...items].sort((a,b)=>String(a[field]??'').localeCompare(String(b[field]??''))*(descending?-1:1)) : items;
+      return { ok:true, json:async()=>({ items:ordered.slice(start,start+25), totalCount:items.length, hasMore:start+25<items.length }) };
     };
     css(new URL('src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/vendor/bootstrap/bootstrap.min.css',krackend));
     css(new URL('src/Zoorce.Web.UI/wwwroot/css/zoorce.css',zoorce));
@@ -100,12 +104,19 @@ body { margin:20px; font:14px sans-serif; }
       check(root.querySelectorAll('.od-catalog-loaded-count').length===1 && root.querySelector('.od-catalog-loaded-count')===count,'Counter ownership changed');
     });
     await run('refreshing actual rows replaces the focused-cell copy and native fallback', async () => {
-      items[0].displayName='Replacement row copy'; grid.krackendGrid.refresh();
-      await until(()=>cell()?.dataset.zTooltipText==='Replacement row copy');
+      items[0].displayName='A replacement row copy'; grid.krackendGrid.refresh();
+      await until(()=>cell()?.dataset.zTooltipText==='A replacement row copy');
       cell().blur(); grid.krackendGrid.api.setFocusedCell(0,'displayName');
-      await until(()=>tip() && !tip().hidden && tip().textContent==='Replacement row copy');
+      await until(()=>tip() && !tip().hidden && tip().textContent==='A replacement row copy');
       window.ZoorceTooltips.hide();
-      check(cell().getAttribute('title')==='Replacement row copy','Recycled native title stayed stale');
+      check(cell().getAttribute('title')==='A replacement row copy','Recycled native title stayed stale');
+    });
+    await run('actual AG sort resets loaded counts for its new ordered cache', async () => {
+      const expected=[...items].sort((a,b)=>b.displayName.localeCompare(a.displayName))[0].displayName;
+      grid.krackendGrid.api.applyColumnState({state:[{colId:'displayName',sort:'desc'}],defaultState:{sort:null}});
+      await until(()=>cell()?.dataset.zTooltipText===expected);
+      check(requests.some(request=>request.field==='displayName' && request.descending && request.start===0),'AG did not request the descending first block');
+      check(count.textContent==='Showing 25 loaded of 30',`Sort counted rows from its previous order: ${count.textContent}`);
     });
     grid.krackendGrid.api.destroy(); window.ZoorceTooltips.dispose();
   } catch(error) { failed.push({ name:'fixture startup', message:error.message }); }

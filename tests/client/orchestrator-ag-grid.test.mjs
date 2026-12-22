@@ -6,8 +6,8 @@ import vm from 'node:vm';
 const script = fs.readFileSync(new URL('../../src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/js/orchestrator-ag-grid.js', import.meta.url), 'utf8');
 
 function createGrid(configuration = {}, available = true) {
-    const pending = [], callbacks = [], timers = new Map(), handlers = new Map(), attributes = new Map();
-    let timerId = 0, datasource, destroyed = false, resets = 0;
+    const pending = [], callbacks = [], timers = new Map(), handlers = new Map(), attributes = new Map(), counts = [];
+    let timerId = 0, datasource, gridOptions, destroyed = false, resets = 0, datasourceResets = 0;
     const status = { textContent: '' }, progress = { hidden: false };
     const search = { value: '', addEventListener(name, callback) { handlers.set(name, callback); } };
     const config = { binding: { source: '/catalog' }, columns: [], ...configuration };
@@ -16,8 +16,9 @@ function createGrid(configuration = {}, available = true) {
     const root = { querySelector: selector => nodes[selector] ?? null, addEventListener() {},
         setAttribute: (key, value) => attributes.set(key, value) };
     const agGrid = { themeQuartz: { withParams: () => ({}) }, createGrid(host, options) {
+        gridOptions = options;
         datasource = options.datasource;
-        return { setGridOption(name, value) { if (name === 'datasource') datasource = value; }, destroy() { destroyed = true; } };
+        return { setGridOption(name, value) { if (name === 'datasource') { datasource = value; datasourceResets++; } }, destroy() { destroyed = true; } };
     } };
     const window = { agGrid: available ? agGrid : null, addEventListener(name, callback) { handlers.set(name, callback); } };
     vm.runInNewContext(script, {
@@ -29,21 +30,23 @@ function createGrid(configuration = {}, available = true) {
         setTimeout(callback) { const id = ++timerId; timers.set(id, callback); return id; },
         clearTimeout: id => timers.delete(id)
     });
-    const controller = window.KrackendCatalogGrid.mount(root, { onReset() { resets++; } });
+    const controller = window.KrackendCatalogGrid.mount(root, { onReset() { resets++; }, onLoaded(_, count) { counts.push(count); } });
     return {
-        status, progress, attributes, pending, callbacks,
-        load(startRow = 0) {
+        status, progress, attributes, pending, callbacks, counts,
+        load(startRow = 0, sortModel = []) {
             const record = { rows: null, failed: 0 };
             callbacks.push(record);
-            return datasource.getRows({ startRow, successCallback(rows) { record.rows = rows; }, failCallback() { record.failed++; } });
+            return datasource.getRows({ startRow, sortModel, successCallback(rows) { record.rows = rows; }, failCallback() { record.failed++; } });
         },
         resolve(index, items = [], totalCount = items.length) { pending[index].resolve({ ok: true, json: async () => ({ items, totalCount }) }); },
         search(value) { search.value = value; handlers.get('input')(); },
+        sort() { gridOptions.onSortChanged?.(); },
         debounce() { const jobs = [...timers.values()]; timers.clear(); jobs.forEach(job => job()); },
         refresh: () => controller.refresh(),
         hide: () => handlers.get('pagehide')({ persisted: false }),
         get destroyed() { return destroyed; },
-        get resets() { return resets; }
+        get resets() { return resets; },
+        get datasourceResets() { return datasourceResets; }
     };
 }
 
@@ -143,4 +146,33 @@ test('missing grid engine clears loading and reports the actual initialization e
     assert.equal(grid.status.textContent, 'The grid could not load.');
     assert.equal(grid.progress.hidden, true);
     assert.equal(grid.attributes.get('aria-busy'), 'false');
+});
+
+test('a new sort counts only its own ordered rows', async () => {
+    const grid = createGrid();
+    const first = grid.load(); grid.resolve(0, [{ id: 'a' }, { id: 'b' }], 10); await first;
+    grid.sort();
+    const sorted = grid.load(0, [{ colId: 'name', sort: 'desc' }]);
+    assert.equal(grid.pending[1].url.searchParams.get('descending'), 'true');
+    grid.resolve(1, [{ id: 'y' }, { id: 'z' }], 10); await sorted;
+    assert.equal(grid.counts.at(-1), 2);
+});
+
+test('sort invalidation aborts and fences the previous ordered block', async () => {
+    const grid = createGrid();
+    const old = grid.load(); grid.sort();
+    assert.equal(grid.pending[0].options.signal.aborted, true);
+    const current = grid.load(0, [{ colId: 'name', sort: 'desc' }]);
+    grid.resolve(0, [{ id: 'old' }]); await old;
+    assert.equal(grid.callbacks[0].rows, null);
+    assert.equal(grid.progress.hidden, false);
+    grid.resolve(1, [{ id: 'current' }]); await current;
+    assert.equal(grid.counts.at(-1), 1);
+});
+
+test('sorting consumes a queued search without replacing the vendor datasource', () => {
+    const grid = createGrid();
+    grid.search('latest'); grid.sort(); grid.debounce();
+    assert.equal(grid.resets, 2);
+    assert.equal(grid.datasourceResets, 0);
 });

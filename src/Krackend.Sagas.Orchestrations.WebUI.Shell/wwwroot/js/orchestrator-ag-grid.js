@@ -100,10 +100,24 @@
                 }
             }
         } };
+        const invalidate = () => {
+            revision++;
+            requests.forEach((_, request) => request.abort());
+            loaded.clear();
+            settledMessage = '';
+            options.onReset?.();
+            feedback(true, loadingMessage());
+        };
         const api = agGrid.createGrid(host, { theme: theme(), rowModelType: 'infinite', datasource: source,
             cacheBlockSize: size, maxBlocksInCache: 20, maxConcurrentDatasourceRequests: 1,
             blockLoadDebounceMillis: 100, rowHeight: 45, headerHeight: 34,
             columnDefs: columns, suppressMultiSort: true,
+            onSortChanged: () => {
+                if (disposed) return;
+                clearTimeout(timer);
+                debouncing = false;
+                invalidate();
+            },
             onCellClicked: event => options.onCellClicked?.(event),
             onCellKeyDown: event => options.onCellKeyDown?.(event) });
         root.addEventListener('show.bs.dropdown', event => {
@@ -113,14 +127,6 @@
             const available = host.getBoundingClientRect().bottom - event.target.getBoundingClientRect().bottom;
             dropdown.classList.toggle('dropup', available < menu.children.length * 40 + 20);
         });
-        const invalidate = () => {
-            revision++;
-            requests.forEach((_, request) => request.abort());
-            loaded.clear();
-            settledMessage = '';
-            options.onReset?.();
-            feedback(true, loadingMessage());
-        };
         const refresh = () => {
             if (disposed) return;
             clearTimeout(timer);

@@ -57,6 +57,18 @@ invalidation. The native AG fixture uses 25 loaded grid rows versus 30 loaded
 cards and checks restoration on return. It still uses synthetic transport/input
 and does not qualify all real backend, sort/cache, host or assistive behavior.
 
+The pinned AG 36.3 infinite model owns fetching a new ordered cache when sorting
+changes. The adapter now invalidates its own count/request generation on that
+event, aborts prior requests and clears a pending search timer. It leaves the
+vendor's normal datasource reload in control. This prevents previous-order IDs
+from inflating the new loaded count and late ordered responses from changing
+current feedback. No explicit cache purge or second datasource reset is added.
+The native fixture sorts actual synthetic transport results, verifies the new
+first row and descending request, and checks 25 loaded rows out of 30 after sort.
+
+References: [AG 36.3 infinite sorting](https://www.ag-grid.com/archive/36.3.0/javascript-data-grid/infinite-scrolling/#sorting--filtering)
+and [sortChanged event](https://www.ag-grid.com/archive/36.3.0/javascript-data-grid/grid-events/#reference-sortChanged).
+
 An immutable source/dependency/package/image cohort, renewed independent review,
 host qualification, QA, separate UAT and explicit human acceptance remain gates.
 Do not infer these from local merge tests or historical component reviews.
