@@ -20,6 +20,8 @@ internal sealed class TeamEntityConfiguration : IEntityTypeConfiguration<TeamEnt
         builder.Property(x => x.Key).HasMaxLength(128).IsRequired();
         builder.Property(x => x.DisplayName).HasMaxLength(256).IsRequired();
         builder.Property(x => x.Description).HasMaxLength(2048).IsRequired(false);
+        builder.Property(x => x.StatusChangedBy).HasMaxLength(128).IsRequired(false);
+        builder.Property(x => x.StatusChangedOnUtc).HasConversion(new UtcAuditTimestampConverter()).IsRequired(false);
         builder.HasIndex(x => x.Key).IsUnique();
         builder.HasIndex(x => x.DisplayName);
     }

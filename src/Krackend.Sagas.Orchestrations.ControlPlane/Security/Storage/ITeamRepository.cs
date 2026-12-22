@@ -23,6 +23,10 @@ public interface ITeamRepository
     /// <param name="cancellationToken">Cancellation token.</param>
     Task SetIsActive(Id teamId, bool isActive, CancellationToken cancellationToken = default);
 
+    /// <summary>Atomically changes status and its attribution; unsupported providers must fail before mutation.</summary>
+    Task SetIsActive(Id teamId, bool isActive, Auditing.StatusChangeAudit audit, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This team storage provider does not support audited status changes.");
+
     /// <summary>
     /// Gets one team by identifier.
     /// </summary>

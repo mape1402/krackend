@@ -22,6 +22,8 @@ internal static class SecurityEntityMapper
             DisplayName = source.DisplayName,
             Description = source.Description,
             IsActive = source.IsActive,
+            StatusChangedBy = source.StatusChangedBy,
+            StatusChangedOnUtc = source.StatusChangedOnUtc,
             CreatedOnUtc = source.CreatedOnUtc,
             UpdatedOnUtc = source.UpdatedOnUtc,
         };
@@ -41,6 +43,8 @@ internal static class SecurityEntityMapper
             DisplayName = source.DisplayName,
             Description = source.Description,
             IsActive = source.IsActive,
+            StatusChangedBy = source.StatusChangedBy,
+            StatusChangedOnUtc = source.StatusChangedOnUtc,
             CreatedOnUtc = source.CreatedOnUtc,
             UpdatedOnUtc = source.UpdatedOnUtc,
         };

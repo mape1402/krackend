@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Krackend.Sagas.Orchestrations.ControlPlane.Auditing;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Security.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Security.Storage;
@@ -34,20 +35,53 @@ public sealed class TeamRepository : ITeamRepository
         else
         {
             var current = await _dbContext.Teams.FirstAsync(x => x.Id == team.Id, cancellationToken);
-            var next = team.ToEntity();
-            _dbContext.Entry(current).CurrentValues.SetValues(next);
+            // Ordinary edits must not restore a stale active flag or erase status attribution.
+            current.Key = team.Key;
+            current.DisplayName = team.DisplayName;
+            current.Description = team.Description;
+            current.UpdatedOnUtc = team.UpdatedOnUtc;
         }
 
         await _dbContext.SaveChangesAsync(cancellationToken);
     }
 
     /// <inheritdoc />
-    public async Task SetIsActive(Id teamId, bool isActive, CancellationToken cancellationToken = default)
+    public Task SetIsActive(Id teamId, bool isActive, CancellationToken cancellationToken = default)
+        => SetActiveState(teamId, isActive, null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task SetIsActive(Id teamId, bool isActive, StatusChangeAudit audit, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(audit);
+        if (!_dbContext.Database.IsRelational())
+            throw new NotSupportedException("This provider does not support atomic audited team status changes.");
+        return SetActiveState(teamId, isActive, audit, cancellationToken);
+    }
+
+    private async Task SetActiveState(Id teamId, bool isActive, StatusChangeAudit audit, CancellationToken cancellationToken)
+    {
+        if (_dbContext.Database.IsRelational())
+        {
+            var actor = audit?.Actor;
+            DateTime? occurredOnUtc = audit?.OccurredOnUtc ?? DateTime.UtcNow;
+            var updatedOnUtc = DateTime.UtcNow;
+            var affected = await _dbContext.Teams.Where(row => row.Id == teamId && row.IsActive != isActive)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.IsActive, isActive)
+                    .SetProperty(row => row.StatusChangedBy, actor)
+                    .SetProperty(row => row.StatusChangedOnUtc, occurredOnUtc)
+                    .SetProperty(row => row.UpdatedOnUtc, (DateTime?)updatedOnUtc), cancellationToken);
+            if (affected == 0 && !await _dbContext.Teams.AnyAsync(row => row.Id == teamId, cancellationToken))
+                throw new KeyNotFoundException($"Team '{teamId}' was not found.");
+            return;
+        }
+
         var current = await _dbContext.Teams.FirstOrDefaultAsync(x => x.Id == teamId, cancellationToken)
             ?? throw new KeyNotFoundException($"Team '{teamId}' was not found.");
 
+        if (current.IsActive == isActive) return;
         current.IsActive = isActive;
+        current.StatusChangedBy = audit?.Actor;
+        current.StatusChangedOnUtc = audit?.OccurredOnUtc ?? DateTime.UtcNow;
         current.UpdatedOnUtc = DateTime.UtcNow;
         await _dbContext.SaveChangesAsync(cancellationToken);
     }
