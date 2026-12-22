@@ -13,6 +13,32 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class MetadataDescriptorButterMorphSchemaDesignerHostTests
 {
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task SaveCannotReportSuccessWithoutAPersistedDescriptorIdentifier(string? savedId)
+    {
+        var service = Substitute.For<IMetadataDescriptorApplicationService>();
+        service.Upsert(Arg.Any<UpsertMetadataDescriptorCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(savedId!));
+        var host = new MetadataDescriptorButterMorphSchemaDesignerHost(new EmptyMetadataDescriptorRepository(), service,
+            new PayloadSchemaDefinitionHydrator(), new PayloadSchemaBuilder());
+        using var fieldSchema = JsonDocument.Parse("""{"type":"string"}""");
+        var result = await host.Save(new ButterMorphPayloadSchemaDesignerSaveRequest
+        {
+            ContextKey = "metadata:new",
+            Definition = new PayloadSchemaDefinition
+            {
+                Key = "audit_metadata", Name = "Audit", Version = "1.0.0", Type = "object",
+                Properties = new Dictionary<string, JsonElement> { ["trace_id"] = fieldSchema.RootElement.Clone() }
+            }
+        });
+        Assert.False(result.Succeeded);
+        Assert.Equal("The metadata schema could not be saved.", result.Message);
+        await service.Received(1).Upsert(Arg.Any<UpsertMetadataDescriptorCommand>(), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public void ConstructorRejectsNullDependencies()
     {
