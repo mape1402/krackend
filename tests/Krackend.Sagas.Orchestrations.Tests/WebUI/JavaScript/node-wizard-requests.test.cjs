@@ -124,3 +124,33 @@ test('a missing form has no transport or feedback effects', async () => {
     assert.equal(page.calls.length, 0);
     assert.equal(page.hidden(), 0);
 });
+
+test('persistence capture receives the single actual posted body and confirms only its matching response', async () => {
+    const page = client(); let captured, confirmations = 0;
+    const pending = page.requests.post(page.form, '', '', body => {
+        captured = body; return payload => { confirmations++; return payload.node.id === 'node-A'; };
+    });
+    assert.equal(page.requests.pending, true); assert.equal(captured, page.calls[0].options.body);
+    assert.equal(confirmations, 0); page.succeed(); await pending;
+    assert.equal(confirmations, 1); assert.equal(page.requests.pending, false);
+});
+
+test('a rejected persistence validator cannot turn successful HTTP into a confirmed wizard operation', async () => {
+    const page = client(); const pending = page.requests.post(page.form, '', '', () => () => false);
+    page.succeed(); await assert.rejects(pending, /persisted node fields were not confirmed/);
+    assert.equal(page.calls.length, 1); assert.equal(page.requests.pending, false);
+});
+
+test('a capture rejection prevents transport and releases the pending guard', async () => {
+    const page = client();
+    await assert.rejects(page.requests.post(page.form, '', '', () => { throw new Error('Invalid scope.'); }), /Invalid scope/);
+    assert.equal(page.calls.length, 0); assert.equal(page.requests.pending, false);
+});
+
+test('changing the form destination during capture cannot redirect its posted fields', async () => {
+    const page = client();
+    const pending = page.requests.post(page.form, '', '', () => {
+        page.form.action = 'https://other.invalid/wizard'; return () => true;
+    });
+    assert.equal(page.calls[0].url, '/wizard'); page.succeed(); await pending;
+});

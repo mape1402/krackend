@@ -78,6 +78,7 @@
 @section Scripts {
 <script src="/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestrator-catalog.js" asp-append-version="true"></script>
 <script src="/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-node-wizard-requests.js" asp-append-version="true"></script>
+<script src="/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-node-wizard-persistence.js" asp-append-version="true"></script>
 <script>
 (() => {
     const basicModalElement = document.getElementById('runtimeNodeModal');
@@ -116,7 +117,7 @@
     setupModalElement?.addEventListener('zoorce:dialog:close', event => {
         if (event.target !== setupModalElement) return;
         wizardRequests.invalidate();
-        if (currentNode && !currentNode.isConnected) {
+        if (wizardPersistence.requiresReload || currentNode && !currentNode.isConnected) {
             window.location.reload();
         }
     });
@@ -136,7 +137,26 @@
         fetch: (url, options) => fetch(url, options), createFormData: form => new FormData(form),
         readNodeId: () => currentNode?.dataset.id, showBusy
     });
-    const postWizardForm = (form, busyTitle, busyMessage) => wizardRequests.post(form, busyTitle, busyMessage);
+    const editableFormFields = id => [...document.getElementById(id).querySelectorAll('input[name],select[name],textarea[name]')]
+        .filter(field => field.type !== 'hidden');
+    const wizardPersistence = new window.OrchestratorNodeWizardPersistence({
+        dialog: setupModal, requests: wizardRequests, readNodeId: () => currentNode?.dataset.id,
+        confirmDiscard: options => window.OrchestratorMessages?.confirm?.(options) ?? false, baseUrl: location.href,
+        contracts: ['setupBasicForm', 'setupPolicyForm'].map(id => ({
+            form: document.getElementById(id), handler: 'WizardUpsert', identityField: 'Input.RuntimeNodeId',
+            fields: { name: 'Input.Name', code: 'Input.Code', environmentId: 'Input.EnvironmentId',
+                distributionMode: 'Input.DistributionMode', endpointBaseUri: 'Input.EndpointBaseUri', description: 'Input.Description' },
+            scopes: body => {
+                const fields = editableFormFields(id);
+                if (id === 'setupBasicForm') {
+                    const policy = editableFormFields('setupPolicyForm');
+                    if (policy.find(field => field.checked)?.value === body.get('Input.DistributionMode')) fields.push(...policy);
+                }
+                return fields;
+            }
+        }))
+    });
+    const postWizardForm = (form, busyTitle, busyMessage) => wizardPersistence.post(form, busyTitle, busyMessage);
 
     const showWizardError = error => error?.name === 'StaleWizardResponseError' ? Promise.resolve() : notify({
         title: 'Review the configuration',
@@ -402,6 +422,7 @@
     const populateSetupModal = node => {
         if (!setupModal) return;
         if (!setupModal.hidden) { setupModal.open?.(); return; }
+        try { wizardPersistence.prepare(); } catch (error) { void showWizardError(error); return; }
         wizardRequests.invalidate();
         currentNode = node || null;
         fillSetupFields(node);
@@ -482,6 +503,7 @@
     };
 
     const completeSetup = async () => {
+        if (setupModal.hasUnsavedChanges()) throw new Error('Save the remaining node edits before finishing the setup.');
         await enablePendingNodeIfReady();
         await setupModal?.close?.();
     };
