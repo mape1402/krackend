@@ -8,14 +8,19 @@
     if (!form || !dialog || !input || !message || !submit) return;
     let inspectUrl;
     try {
-        if (!form.dataset.inspectUrl || typeof window.OrchestratorImportInspection !== 'function') throw new Error();
+        const capabilities = dialog.dialogCapabilities;
+        if (!form.dataset.inspectUrl || typeof window.OrchestratorImportInspection !== 'function'
+            || capabilities?.dirtyGuard !== true
+            || capabilities?.synchronousCloseGuard !== true || capabilities?.fileSelectionIdentity !== true
+            || typeof dialog.hasUnsavedChanges !== 'function' || typeof window.OrchestratorMessages?.confirm !== 'function') throw new Error();
         inspectUrl = new URL(form.dataset.inspectUrl, window.location.href);
         if (inspectUrl.origin !== window.location.origin) throw new Error();
     } catch {
-        submit.disabled = true; message.textContent = 'Package inspection is unavailable. Reload before importing.';
+        input.disabled = true; submit.disabled = true; message.textContent = 'Package import is unavailable. Reload before importing.';
         form.addEventListener('submit', event => event.preventDefault());
         return;
     }
+    dialog.dataset.zDialogGuardUnsaved = 'true';
     const inspection = new window.OrchestratorImportInspection({ input, message, submit,
         createAbortController: () => new AbortController(),
         inspect: async (file, signal) => {
@@ -26,13 +31,37 @@
             if (!response.ok) throw new Error();
             return response.json();
         } });
-    input.addEventListener('change', () => void inspection.inspectSelection());
-    form.addEventListener('submit', event => inspection.guardSubmit(event));
+    let submitting = false;
+    const submittedMessage = () => { message.textContent = 'Import submission is in progress. Review the version list before importing again.'; };
+    dialog.confirmDiscard = options => window.OrchestratorMessages.confirm(options);
+    dialog.canClose = () => !submitting;
+    dialog.addEventListener('zoorce:dialog:before-close', event => {
+        if (event.target === dialog && submitting) event.preventDefault();
+    });
+    input.addEventListener('change', () => {
+        if (submitting) submittedMessage();
+        else void inspection.inspectSelection();
+    });
+    form.addEventListener('submit', event => {
+        if (event.defaultPrevented) return;
+        if (submitting) { event.preventDefault(); submittedMessage(); return; }
+        if (!inspection.guardSubmit(event)) return;
+        submitting = true;
+        // Delegated validators may still cancel this same native submit event.
+        window.setTimeout(() => {
+            if (event.defaultPrevented) submitting = false;
+            else submittedMessage();
+        }, 0);
+    });
     dialog.addEventListener('zoorce:dialog:open', event => {
-        if (event.target === dialog && !dialog.hidden) void inspection.activate();
+        if (event.target !== dialog || dialog.hidden) return;
+        if (submitting) submittedMessage();
+        else void inspection.activate();
     });
     dialog.addEventListener('zoorce:dialog:close', event => {
-        if (event.target === dialog && dialog.hidden) inspection.deactivate();
+        if (event.target === dialog && dialog.hidden && !submitting) {
+            inspection.deactivate(); input.value = '';
+        }
     });
     if (!dialog.hidden) void inspection.activate();
 })();

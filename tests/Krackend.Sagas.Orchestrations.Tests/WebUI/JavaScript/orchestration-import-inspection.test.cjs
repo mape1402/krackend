@@ -3,30 +3,65 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const crypto = require('node:crypto');
 const root = path.resolve(__dirname, '../../../..');
 const assets = path.join(root, 'src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/wwwroot/js');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const file = name => ({ name, size: 100, type: 'application/json', lastModified: 1 });
 
-function page({ component = true, inspectUrl = '/inspect' } = {}) {
-    const calls = [];
-    const element = () => ({ hidden: false, disabled: false, dataset: {}, textContent: '', listeners: new Map(),
+function page({ component = true, inspectUrl = '/inspect', foundation = false, fileIdentity = true, guard = true, dialogAPI = true } = {}) {
+    const calls = [], prompts = [], submitFinalizers = [];
+    const document = { activeElement: null, addEventListener() {},
+        querySelectorAll: selector => selector === '[data-z-component-dialog]' ? [dialog] : [] };
+    class ElementPort { focus() { document.activeElement = this; } }
+    class LifecycleEvent {
+        constructor(type, options = {}) { this.type = type; this.defaultPrevented = false; Object.assign(this, options); }
+        preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
+    }
+    const element = () => Object.assign(new ElementPort(), { hidden: false, disabled: false, dataset: {}, textContent: '', listeners: new Map(),
         classList: { toggle(name, value) { this[name] = value; } },
-        addEventListener(name, callback) { this.listeners.set(name, callback); },
+        contains(field) { for (let value = field; value; value = value.parentElement) if (value === this) return true; return false; },
+        querySelectorAll() { return []; },
+        addEventListener(name, callback) { if (!this.listeners.has(name)) this.listeners.set(name, []); this.listeners.get(name).push(callback); },
+        dispatchEvent(event) { event.target = this; for (const callback of this.listeners.get(event.type) || []) callback(event); return !event.defaultPrevented; },
         fire(name, values = {}) { const event = { target: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...values };
-            this.listeners.get(name)?.(event); return event; } });
+            for (const callback of this.listeners.get(name) || []) callback(event); return event; } });
     const form = element(), dialog = element(), input = element(), message = element(), submit = element();
+    const panel = element(); panel.parentElement = dialog; form.parentElement = panel; input.parentElement = form;
+    input.type = 'file'; input.name = 'importPackage';
+    Object.defineProperty(input, 'value', { get() { return ''; }, set(value) { if (value === '') this.files = []; } });
     dialog.hidden = true; input.files = []; form.dataset.inspectUrl = inspectUrl;
+    dialog.dataset.zDialogGuardUnsaved = String(guard);
+    dialog.querySelector = () => panel;
+    dialog.querySelectorAll = selector => selector === '[data-z-dialog-close]' ? [] : [input];
     const nodes = { importDraftForm: form, importDraftModal: dialog, importPackage: input, importPackageInspection: message, importDraftSubmit: submit };
     class FormDataPort { constructor() { this.entries = []; } append(name, value) { this.entries.push([name, value]); } }
-    const window = { location: { href: 'https://test.invalid/details', origin: 'https://test.invalid' } };
-    const context = vm.createContext({ window, URL, AbortController, FormData: FormDataPort,
-        document: { getElementById: id => nodes[id], querySelector: () => ({ value: 'fixture-only' }) },
+    const window = { location: { href: 'https://test.invalid/details', origin: 'https://test.invalid' },
+        setTimeout: callback => submitFinalizers.push(callback),
+        OrchestratorMessages: { confirm: options => new Promise(resolve => prompts.push({ options, resolve })) } };
+    document.getElementById = id => nodes[id]; document.querySelector = () => ({ value: 'fixture-only' });
+    const context = vm.createContext({ window, document, URL, AbortController, FormData: FormDataPort,
+        HTMLElement: ElementPort, CustomEvent: LifecycleEvent, getComputedStyle: () => ({ visibility: 'visible' }),
         fetch(url, options) { return new Promise((resolve, reject) => calls.push({ url, options, resolve, reject })); } });
+    if (foundation) {
+        const fixture = path.join(root, 'tests/fixtures/foundation-file-import');
+        const manifest = JSON.parse(fs.readFileSync(path.join(fixture, 'source-manifest.json'), 'utf8').replace(/^\uFEFF/, ''));
+        for (const [name, hash] of Object.entries(manifest.files)) {
+            const source = fs.readFileSync(path.join(fixture, name), 'utf8').replace(/\r\n/g, '\n');
+            assert.equal(crypto.createHash('sha256').update(source).digest('hex'), hash);
+            vm.runInContext(source, context);
+        }
+    } else {
+        dialog.dialogCapabilities = { dirtyGuard: true, synchronousCloseGuard: true, fileSelectionIdentity: true };
+        dialog.hasUnsavedChanges = () => false;
+    }
+    if (!fileIdentity) dialog.dialogCapabilities = { ...dialog.dialogCapabilities, fileSelectionIdentity: false };
+    if (!dialogAPI) dialog.hasUnsavedChanges = undefined;
     if (component) vm.runInContext(fs.readFileSync(path.join(assets, 'orchestrator-import-inspection.js'), 'utf8'), context);
     vm.runInContext(fs.readFileSync(path.join(assets, 'orchestrator-import-draft.js'), 'utf8'), context);
-    return { calls, form, dialog, input, message, submit,
-        open() { dialog.hidden = false; dialog.fire('zoorce:dialog:open'); },
+    return { calls, prompts, form, dialog, input, message, submit,
+        finalizeSubmit() { for (const callback of submitFinalizers.splice(0)) callback(); },
+        open() { if (foundation) dialog.open(); else { dialog.hidden = false; dialog.fire('zoorce:dialog:open'); } },
         close() { dialog.hidden = true; dialog.fire('zoorce:dialog:close'); },
         pick(selected) { input.files = selected ? [selected] : []; input.fire('change'); },
         respond(index, result = { isValid: true, message: 'Valid fixture package.' }, ok = true) {
@@ -75,9 +110,10 @@ test('an owned actual close aborts inspection and prevents late hidden updates',
     assert.equal(ui.submit.disabled, true); assert.equal(ui.message.textContent, '');
 });
 
-test('reopening re-inspects a retained file instead of reusing old-session approval', async () => {
+test('an actual nonpending close clears the discarded selection and reopening cannot reuse its approval', async () => {
     const ui = page(); ui.open(); ui.pick(file('A.json')); ui.respond(0); await settle(); ui.close(); ui.open();
-    assert.equal(ui.calls.length, 2); assert.equal(ui.submit.disabled, true); assert.equal(ui.post().defaultPrevented, true);
+    assert.equal(ui.input.files.length, 0); assert.equal(ui.calls.length, 1);
+    assert.equal(ui.submit.disabled, true); assert.equal(ui.post().defaultPrevented, true);
 });
 
 test('failed HTTP cannot confirm a positive-looking response body', async () => {
@@ -127,9 +163,87 @@ test('multiple files cannot start a preview or submit under a one-package contra
     assert.equal(ui.calls.length, 0); assert.equal(ui.post().defaultPrevented, true);
 });
 
-for (const options of [{ component: false }, { inspectUrl: '' }, { inspectUrl: 'https://other.invalid/inspect' }]) {
+for (const options of [{ component: false }, { inspectUrl: '' }, { inspectUrl: 'https://other.invalid/inspect' }, { fileIdentity: false }, { dialogAPI: false }]) {
     test(`missing or cross-origin inspection configuration fails before transport: ${JSON.stringify(options)}`, () => {
         const ui = page(options); ui.open(); ui.pick(file('A.json'));
         assert.equal(ui.calls.length, 0); assert.equal(ui.submit.disabled, true); assert.equal(ui.post().defaultPrevented, true);
     });
 }
+
+test('actual shared discard cancellation preserves the selected package', async () => {
+    const ui = page({ foundation: true }), selected = file('selected.json'); ui.open(); ui.pick(selected);
+    const closing = ui.dialog.close(); await settle();
+    assert.equal(ui.prompts.length, 1); ui.prompts[0].resolve(false);
+    assert.equal(await closing, false); assert.equal(ui.dialog.hidden, false); assert.equal(ui.input.files[0], selected);
+});
+
+test('actual accepted discard clears only after the owned dialog hides', async () => {
+    const ui = page({ foundation: true }); ui.open(); ui.pick(file('selected.json'));
+    const closing = ui.dialog.close(); await settle(); ui.prompts[0].resolve(true);
+    assert.equal(await closing, true); assert.equal(ui.input.files.length, 0); assert.equal(ui.submit.disabled, true);
+    assert.equal(ui.calls[0].options.signal.aborted, true);
+});
+
+test('metadata-equal replacement during shared discard remains open and selected', async () => {
+    const ui = page({ foundation: true }); ui.open(); ui.pick(file('selected.json'));
+    const closing = ui.dialog.close(); await settle(); const newer = file('selected.json'); ui.pick(newer);
+    ui.prompts[0].resolve(true); assert.equal(await closing, false);
+    assert.equal(ui.dialog.hidden, false); assert.equal(ui.input.files[0], newer);
+});
+
+test('an allowed native import blocks duplicate submission and every owned close without clearing its file', async () => {
+    const ui = page({ foundation: true }), selected = file('selected.json'); ui.open(); ui.pick(selected); ui.respond(0); await settle();
+    assert.equal(ui.post().defaultPrevented, false);
+    ui.finalizeSubmit();
+    assert.equal(ui.dialog.canClose(), false); assert.equal(await ui.dialog.close(), false);
+    assert.equal(ui.post().defaultPrevented, true); assert.equal(ui.prompts.length, 0);
+    ui.dialog.fire('zoorce:dialog:close'); ui.dialog.fire('zoorce:dialog:open');
+    assert.equal(ui.input.files[0], selected); assert.equal(ui.dialog.hasUnsavedChanges(), true);
+    assert.match(ui.message.textContent, /submission is in progress/);
+});
+
+test('a delegated validator cancelling the native submit releases the temporary close gate without acknowledging the file', async () => {
+    const ui = page({ foundation: true }), selected = file('selected.json'); ui.open(); ui.pick(selected); ui.respond(0); await settle();
+    const event = ui.post(); event.preventDefault(); ui.finalizeSubmit(); await settle();
+    assert.equal(ui.dialog.canClose(), true); assert.equal(ui.dialog.hasUnsavedChanges(), true);
+    assert.equal(ui.input.files[0], selected); assert.equal(ui.post().defaultPrevented, false);
+});
+
+test('a submission starting during shared discard confirmation vetoes its final close', async () => {
+    const ui = page({ foundation: true }), selected = file('selected.json'); ui.open(); ui.pick(selected); ui.respond(0); await settle();
+    const closing = ui.dialog.close(); await settle(); assert.equal(ui.prompts.length, 1);
+    assert.equal(ui.post().defaultPrevented, false); ui.prompts[0].resolve(true);
+    assert.equal(await closing, false); assert.equal(ui.dialog.hidden, false); assert.equal(ui.input.files[0], selected);
+});
+
+test('file changes after an allowed native submission cannot launch another preview or mutation', async () => {
+    const ui = page({ foundation: true }); ui.open(); ui.pick(file('selected.json')); ui.respond(0); await settle(); ui.post();
+    const newer = file('newer.json'); ui.pick(newer); await settle();
+    assert.equal(ui.calls.length, 1); assert.equal(ui.post().defaultPrevented, true);
+    assert.equal(await ui.dialog.close(), false); assert.equal(ui.input.files[0], newer);
+});
+
+test('an already cancelled submit cannot reserve the native mutation gate', async () => {
+    const ui = page(); ui.open(); ui.pick(file('selected.json')); ui.respond(0); await settle();
+    ui.form.fire('submit', { defaultPrevented: true }); await settle(); assert.equal(ui.dialog.canClose(), true);
+    assert.equal(ui.post().defaultPrevented, false);
+});
+
+test('a pending native import ignores even an owned hidden-close notification without erasing its selection', async () => {
+    const ui = page({ foundation: true }), selected = file('selected.json'); ui.open(); ui.pick(selected); ui.respond(0); await settle();
+    ui.post(); ui.dialog.hidden = true; ui.dialog.fire('zoorce:dialog:close');
+    assert.equal(ui.input.files[0], selected); assert.equal(ui.dialog.canClose(), false);
+});
+
+test('a foreign close cannot clear an idle selected file', async () => {
+    const ui = page({ foundation: true }), selected = file('selected.json'); ui.open(); ui.pick(selected);
+    ui.dialog.hidden = true; ui.dialog.fire('zoorce:dialog:close', { target: {} });
+    assert.equal(ui.input.files[0], selected); assert.equal(ui.calls[0].options.signal.aborted, false);
+});
+
+test('verified shared capabilities opt the existing compiled dialog into guarding before its first open', async () => {
+    const ui = page({ foundation: true, guard: false });
+    assert.equal(ui.dialog.dataset.zDialogGuardUnsaved, 'true');
+    ui.open(); ui.pick(file('selected.json')); const closing = ui.dialog.close(); await settle();
+    assert.equal(ui.prompts.length, 1); ui.prompts[0].resolve(false); assert.equal(await closing, false);
+});
