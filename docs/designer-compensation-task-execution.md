@@ -1,5 +1,9 @@
 # Compensation task dispatch and error-choice receipt
 
+The current modern callback additionally requires the payload validation receipt
+in designer-compensation-task-validation.md. The execution contract below is
+unchanged; it remains separate from validation execution and other policy scopes.
+
 SaveCompensationTask retains its overview and gate receipts and adds
 executionApplied with contract compensation-task-execution-v1. This receipt
 binds the same actual task, stage and plan version IDs to the effective dispatch
@@ -10,8 +14,9 @@ cannot relabel them. Existing case-insensitive enum parsing and legacy defaults
 (FireAndForget and Stop) remain. Actors, authorization, CSRF, draft/membership,
 configuration, other policies and relation/order rules remain unchanged.
 
-The modern callback requires all three receipts against its single serialized
-request. Its declared dispatch options are FireAndForget and FireAndWaitCallback;
+The modern callback requires overview, gate and execution receipts plus the
+separate payload validation receipt against its single serialized request.
+Its declared dispatch options are FireAndForget and FireAndWaitCallback;
 its declared error choices are Stop and Continue. Other selections fail before
 transport. Every execution receipt member must match the captured request and
 actual identities; an older overview/gate-only response cannot start projection,

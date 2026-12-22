@@ -1594,7 +1594,16 @@
                     && result.executionApplied?.contract === 'compensation-task-execution-v1'
                     && result.executionApplied.id === result.id && result.executionApplied.stageId === applied.stageId
                     && result.executionApplied.versionId === applied.versionId
-                    && result.executionApplied.dispatchType === sent.dispatchType && result.executionApplied.onErrorPolicy === sent.onErrorPolicy;
+                    && result.executionApplied.dispatchType === sent.dispatchType && result.executionApplied.onErrorPolicy === sent.onErrorPolicy
+                    && result.validationApplied?.contract === 'compensation-task-validation-v1'
+                    && result.validationApplied.id === result.id && result.validationApplied.stageId === applied.stageId
+                    && result.validationApplied.versionId === applied.versionId
+                    && result.validationApplied.hasRequestValidation === sent.hasRequestValidation
+                    && result.validationApplied.requestValidationDsl === (sent.hasRequestValidation ? sent.requestValidationDsl : '')
+                    && result.validationApplied.requestValidationErrorCode === (sent.hasRequestValidation ? sent.requestValidationErrorCode.trim() || 'TriggerValidationFailed' : '')
+                    && result.validationApplied.hasResponseValidation === sent.hasResponseValidation
+                    && result.validationApplied.responseValidationDsl === (sent.hasResponseValidation ? sent.responseValidationDsl : '')
+                    && result.validationApplied.responseValidationErrorCode === (sent.hasResponseValidation ? sent.responseValidationErrorCode.trim() || 'TriggerValidationFailed' : '');
             });
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);

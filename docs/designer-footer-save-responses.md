@@ -1,5 +1,10 @@
 # Modern editor footer JSON responses
 
+Compensation tasks also require the request/response payload validation receipt
+documented in designer-compensation-task-validation.md, alongside the unchanged
+overview, gate and execution receipts. Its scope does not establish semantic
+validation execution or whole-form clean acknowledgement.
+
 The five footer factories (six forward/compensation paths) now use a dedicated
 postEditorJson response gate. It sends one serialized JSON body to a same-origin
 endpoint with the existing anti-forgery header and rejects redirects. HTTP ok and
@@ -49,8 +54,9 @@ in designer-compensation-task-gates.md. Both task receipts are required; retry/
 timeout and the other configuration/relationship scopes remain unqualified.
 
 Compensation-task dispatch/error choices additionally require
-designer-compensation-task-execution.md. All three bounded task receipts are
-required; none represents complete configuration or runtime delivery proof.
+designer-compensation-task-execution.md. These three bounded task receipts and
+the payload validation receipt above are required; none represents complete
+configuration or runtime delivery proof.
 
 The compensation-task handler's complete input snapshot across repository awaits
 is documented in designer-compensation-task-request.md. It adds no new response

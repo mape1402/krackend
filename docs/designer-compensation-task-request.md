@@ -1,5 +1,9 @@
 # Compensation task request scope across awaits
 
+The separate request/response validation applied-field receipt is now documented
+in designer-compensation-task-validation.md. The input snapshot described here
+is unchanged; copying inputs does not itself qualify any applied-field scope.
+
 SaveCompensationTask now copies its complete input object after existing
 required-field/Messaging validation and before the first plan lookup await. All
 57 scalar properties retain their exact submitted values; the Relations list is

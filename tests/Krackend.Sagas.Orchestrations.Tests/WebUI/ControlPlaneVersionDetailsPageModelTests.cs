@@ -26,6 +26,97 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, true)]
+    public async Task CompensationTaskDeclaresItsEffectivePayloadValidation(bool requestEnabled, bool responseEnabled, bool editing)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = editing ? CreateCompensationTask(stage, "old") : null;
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), TaskId = task?.Id.ToString() ?? "",
+            Key = "recovery.key", Topic = "commands.recover",
+            HasRequestValidation = requestEnabled, RequestValidationDsl = " request original ", RequestValidationErrorCode = " REQUEST_INVALID ",
+            HasResponseValidation = responseEnabled, ResponseValidationDsl = " response original ", ResponseValidationErrorCode = " RESPONSE_INVALID "
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("validationApplied");
+        Assert.Equal("compensation-task-validation-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.Equal(requestEnabled, applied.GetProperty("hasRequestValidation").GetBoolean());
+        Assert.Equal(requestEnabled ? " request original " : "", applied.GetProperty("requestValidationDsl").GetString());
+        Assert.Equal(requestEnabled ? "REQUEST_INVALID" : "", applied.GetProperty("requestValidationErrorCode").GetString());
+        Assert.Equal(responseEnabled, applied.GetProperty("hasResponseValidation").GetBoolean());
+        Assert.Equal(responseEnabled ? " response original " : "", applied.GetProperty("responseValidationDsl").GetString());
+        Assert.Equal(responseEnabled ? "RESPONSE_INVALID" : "", applied.GetProperty("responseValidationErrorCode").GetString());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    public async Task CompensationTaskPayloadValidationRetainsBlankDslAndLegacyErrorFallback(string? dsl)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), Key = "recovery.key", Topic = "commands.recover",
+            HasRequestValidation = true, RequestValidationDsl = dsl, RequestValidationErrorCode = " ",
+            HasResponseValidation = true, ResponseValidationDsl = dsl, ResponseValidationErrorCode = null
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("validationApplied");
+        Assert.Equal(dsl ?? "", applied.GetProperty("requestValidationDsl").GetString());
+        Assert.Equal(dsl ?? "", applied.GetProperty("responseValidationDsl").GetString());
+        Assert.Equal("TriggerValidationFailed", applied.GetProperty("requestValidationErrorCode").GetString());
+        Assert.Equal("TriggerValidationFailed", applied.GetProperty("responseValidationErrorCode").GetString());
+        var configuration = Assert.IsType<MessagingTaskConfiguration>(Assert.Single(stage.TaskDefinitions).Configuration);
+        Assert.NotNull(configuration.RequestValidation); Assert.NotNull(configuration.ResponseValidation);
+    }
+
+    [Fact]
+    public async Task CompensationTaskPayloadValidationReceiptRetainsItsCapturedScopeAcrossAwaits()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), Key = "recovery.key", Topic = "commands.recover",
+            HasRequestValidation = true, RequestValidationDsl = " request original ", RequestValidationErrorCode = " REQUEST_ORIGINAL ",
+            HasResponseValidation = true, ResponseValidationDsl = " response original ", ResponseValidationErrorCode = " RESPONSE_ORIGINAL "
+        };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            request.HasRequestValidation = false; request.RequestValidationDsl = "request later"; request.RequestValidationErrorCode = "REQUEST_LATER";
+            request.HasResponseValidation = false; request.ResponseValidationDsl = "response later"; request.ResponseValidationErrorCode = "RESPONSE_LATER";
+            return Task.FromResult(plan);
+        });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            var configuration = Assert.IsType<MessagingTaskConfiguration>(Assert.Single(stage.TaskDefinitions).Configuration);
+            configuration.HasRequestValidation = false; configuration.RequestValidation!.ErrorCode = "REQUEST_UPSERT";
+            Assert.IsType<DslValidationConfiguration>(configuration.RequestValidation.Configuration).Dsl = "request upsert";
+            configuration.HasResponseValidation = false; configuration.ResponseValidation!.ErrorCode = "RESPONSE_UPSERT";
+            Assert.IsType<DslValidationConfiguration>(configuration.ResponseValidation.Configuration).Dsl = "response upsert";
+            return Task.CompletedTask;
+        });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("validationApplied");
+        Assert.True(applied.GetProperty("hasRequestValidation").GetBoolean());
+        Assert.True(applied.GetProperty("hasResponseValidation").GetBoolean());
+        Assert.Equal(" request original ", applied.GetProperty("requestValidationDsl").GetString());
+        Assert.Equal(" response original ", applied.GetProperty("responseValidationDsl").GetString());
+        Assert.Equal("REQUEST_ORIGINAL", applied.GetProperty("requestValidationErrorCode").GetString());
+        Assert.Equal("RESPONSE_ORIGINAL", applied.GetProperty("responseValidationErrorCode").GetString());
+    }
+
     [Fact]
     public async Task CompensationTaskConfigurationRetainsTheRequestCapturedBeforeLookup()
     {

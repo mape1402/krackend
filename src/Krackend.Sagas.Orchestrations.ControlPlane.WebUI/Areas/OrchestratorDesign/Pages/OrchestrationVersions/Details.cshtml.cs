@@ -1937,8 +1937,19 @@ public sealed class DetailsModel : PageModel
             contract = "compensation-task-execution-v1", applied.id, applied.stageId, applied.versionId,
             dispatchType = task.DispatchType.ToString(), onErrorPolicy = task.OnErrorPolicy.ToString()
         };
+        var messagingConfiguration = (MessagingTaskConfiguration)task.Configuration;
+        var validationApplied = new
+        {
+            contract = "compensation-task-validation-v1", applied.id, applied.stageId, applied.versionId,
+            hasRequestValidation = messagingConfiguration.HasRequestValidation,
+            requestValidationDsl = messagingConfiguration.RequestValidation?.Configuration is DslValidationConfiguration requestValidation ? requestValidation.Dsl ?? string.Empty : string.Empty,
+            requestValidationErrorCode = messagingConfiguration.RequestValidation?.ErrorCode ?? string.Empty,
+            hasResponseValidation = messagingConfiguration.HasResponseValidation,
+            responseValidationDsl = messagingConfiguration.ResponseValidation?.Configuration is DslValidationConfiguration responseValidation ? responseValidation.Dsl ?? string.Empty : string.Empty,
+            responseValidationErrorCode = messagingConfiguration.ResponseValidation?.ErrorCode ?? string.Empty
+        };
         await _compensationPlanRepository.Upsert(plan, cancellationToken);
-        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied });
+        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied, validationApplied });
     }
 
     /// <summary>Creates a parallel lane in one compensation stage.</summary>
