@@ -34,8 +34,9 @@ does not retain a ready flag. Already-prevented submission events retain their
 own handler's behavior. Server authorization, anti-forgery, validation and
 mutation ordering remain authoritative and are unchanged by this client code.
 
-The separate Foundation dirty-dialog source is not adopted by these changes.
-Current published Foundation 1.4.0 does not expose its new guard API. Actual node
+The version-properties drawer source now integrates the separate shared
+Foundation dirty-dialog guard; see `version-properties-editor.md`. Current
+published Foundation 1.4.0 does not expose the required contract. Actual node
 wizard updates now retain editable values and policy choices across per-step
 responses, updating server metadata and hidden identities separately. The shared
 request coordinator rejects overlapping posts and stale editor responses. See

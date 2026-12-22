@@ -56,14 +56,16 @@
     <form method="post" id="version-catalog-token" hidden>@Html.AntiForgeryToken()</form>
 </section>
 
-<div class="od-designer-drawer-backdrop" data-version-catalog-properties-backdrop hidden></div>
-<aside class="od-designer-drawer" data-version-catalog-properties hidden role="dialog" aria-modal="true" aria-labelledby="catalog-version-properties-title">
+<div id="catalog-version-properties-dialog" data-z-component-dialog data-version-catalog-properties-dialog data-z-dialog-guard-unsaved="true" hidden>
+<div class="od-designer-drawer-backdrop" data-version-catalog-properties-backdrop data-z-dialog-close></div>
+<aside class="od-designer-drawer" data-version-catalog-properties data-z-dialog-focus tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="catalog-version-properties-title">
     <header>
         <div><p>Version properties</p><h2 id="catalog-version-properties-title" data-version-properties-title>Version</h2></div>
-        <button type="button" data-close-version-catalog-properties aria-label="Close version properties"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+        <button type="button" data-close-version-catalog-properties data-z-dialog-close aria-label="Close version properties"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
     </header>
     <div class="od-element-editor-body" data-version-properties-body></div>
 </aside>
+</div>
 
 @await Component.InvokeAsync("ZoorceDialog", new ZoorceDialogOptions {
     CloseOnBackdrop = false,

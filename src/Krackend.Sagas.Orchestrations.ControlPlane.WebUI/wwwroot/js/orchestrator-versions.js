@@ -33,28 +33,39 @@
     };
     const roadmapUrl = id => root.dataset.roadmapUrl.replace('__versionId__', encodeURIComponent(id));
     const propertiesDrawer = document.querySelector('[data-version-catalog-properties]');
-    const propertiesBackdrop = document.querySelector('[data-version-catalog-properties-backdrop]');
+    const propertiesDialog = document.querySelector('[data-version-catalog-properties-dialog]');
     const propertiesBody = propertiesDrawer?.querySelector('[data-version-properties-body]');
     const propertiesTitle = propertiesDrawer?.querySelector('[data-version-properties-title]');
     const propertiesRequests = propertiesDrawer && window.OrchestratorVersionPropertiesRequests
         ? new window.OrchestratorVersionPropertiesRequests({ fetch: (...args) => fetch(...args),
             createAbortController: () => new AbortController(), orchestrationId: root.dataset.orchestrationId }) : null;
-    const closeProperties = () => {
-        if (propertiesRequests && !propertiesRequests.close()) return false;
-        if (propertiesDrawer) propertiesDrawer.hidden = true;
-        if (propertiesBackdrop) propertiesBackdrop.hidden = true;
+    const clearProperties = () => {
+        if (propertiesRequests && !propertiesRequests.close()) return;
         propertiesBody?.replaceChildren();
-        return true;
     };
-    document.querySelectorAll('[data-close-version-catalog-properties]').forEach(button => button.addEventListener('click', closeProperties));
-    propertiesBackdrop?.addEventListener('click', closeProperties);
+    const closeProperties = () => {
+        if (propertiesDialog?.hidden) { clearProperties(); return Promise.resolve(false); }
+        return propertiesDialog?.close?.() ?? Promise.resolve(false);
+    };
+    if (propertiesDialog) {
+        propertiesDialog.canClose = () => !propertiesRequests?.pending;
+        propertiesDialog.confirmDiscard = options => window.OrchestratorMessages?.confirm?.(options) ?? false;
+        propertiesDialog.addEventListener('zoorce:dialog:before-close', event => {
+            if (propertiesRequests?.pending) event.preventDefault();
+        });
+        propertiesDialog.addEventListener('zoorce:dialog:close', clearProperties);
+    }
     const versionField = (label, control) => {
         const wrapper = make('label', 'od-element-editor-field'); wrapper.append(document.createTextNode(label), control); return wrapper;
     };
-    const openProperties = async item => {
+    const openProperties = async (item, opener) => {
         if (!propertiesDrawer || !propertiesBody) return;
-        if (!propertiesRequests) throw new Error('The version editor is unavailable. Reload before continuing.');
-        if (!propertiesDrawer.hidden || propertiesRequests.pending) {
+        if (!propertiesRequests || typeof propertiesDialog?.markClean !== 'function'
+            || typeof propertiesDialog?.hasUnsavedChanges !== 'function'
+            || propertiesDialog.dialogCapabilities?.synchronousCloseGuard !== true) {
+            throw new Error('The version editor requires the matched Foundation components. Reload before continuing.');
+        }
+        if (!propertiesDialog.hidden || propertiesRequests.pending) {
             propertiesDrawer.querySelector('input:not([disabled]), button')?.focus({ preventScroll: true });
             return;
         }
@@ -110,12 +121,13 @@
                         save.disabled = false;
                         return;
                     }
-                    if (closeProperties()) window.location.reload();
+                    propertiesDialog.markClean();
+                    if (await closeProperties()) window.location.reload();
                 } catch (error) { statusText.textContent = error.message || 'The properties could not be saved.'; save.disabled = !propertiesRequests.ready; }
             });
             buttons.append(cancel, save); footer.append(statusText, buttons); form.append(footer);
         }
-        propertiesBody.replaceChildren(form); propertiesDrawer.hidden = false; propertiesBackdrop.hidden = false;
+        propertiesBody.replaceChildren(form); propertiesDialog.open(opener);
         propertiesDrawer.querySelector('input:not([disabled]), button')?.focus({ preventScroll: true });
     };
     const actionLabels = { RequestDeployment: 'Send to deployment review', RequestDeprecation: 'Request deprecation',
@@ -137,7 +149,7 @@
             event.preventDefault();
             event.stopPropagation();
             propertiesButton.disabled = true;
-            try { await openProperties(item); }
+            try { await openProperties(item, toggle); }
             catch (error) { window.OrchestratorMessages?.notify({ title: 'Version properties', message: error.message, type: 'error' }); }
             finally { propertiesButton.disabled = false; }
         });
