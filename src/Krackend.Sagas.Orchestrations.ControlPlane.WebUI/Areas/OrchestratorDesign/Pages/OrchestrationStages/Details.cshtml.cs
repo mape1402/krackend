@@ -610,21 +610,34 @@ public sealed class DetailsModel : PageModel
             return BadRequest();
         }
 
-        var existing = await _parallelGroupService.GetById(new GetParallelGroupDefinitionByIdQuery(request.GroupId), cancellationToken);
-        if (existing is null)
+        var groupId = request.GroupId;
+        var stageId = request.StageId;
+        var name = request.Name;
+        var joinPolicy = request.JoinPolicy;
+        var maxParallelAgents = NormalizeMaxParallelAgents(request.MaxParallelAgents);
+        var existing = await _parallelGroupService.GetById(new GetParallelGroupDefinitionByIdQuery(groupId), cancellationToken);
+        if (existing is null || !string.IsNullOrWhiteSpace(stageId) &&
+            !string.Equals(existing.StageDefinitionId, stageId, StringComparison.Ordinal))
         {
             return NotFound();
         }
 
+        var fields = new
+        {
+            id = existing.Id, stageId = existing.StageDefinitionId,
+            name = NormalizeGroupName(name, existing.Name), joinPolicy = ParseEnum(joinPolicy, existing.JoinPolicy), maxParallelAgents
+        };
         var updated = await _parallelGroupService.Update(
             new UpdateParallelGroupDefinitionCommand(
-                existing.Id,
-                NormalizeGroupName(request.Name, existing.Name),
-                ParseEnum(request.JoinPolicy, existing.JoinPolicy),
-                NormalizeMaxParallelAgents(request.MaxParallelAgents)),
+                fields.id, fields.name, fields.joinPolicy, fields.maxParallelAgents),
             cancellationToken);
 
-        return new JsonResult(new { success = updated });
+        if (!updated) return new JsonResult(new { success = false });
+        return new JsonResult(new { success = true, applied = new
+        {
+            contract = "forward-group-fields-v1", fields.id, fields.stageId, fields.name,
+            joinPolicy = fields.joinPolicy.ToString(), fields.maxParallelAgents
+        } });
     }
 
     /// <summary>

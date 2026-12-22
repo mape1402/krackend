@@ -22,6 +22,69 @@ using System.Text.Json;
 public sealed class ControlPlaneStageDetailsPageModelTests
 {
     [Theory]
+    [InlineData(null, null)]
+    [InlineData(0, null)]
+    [InlineData(7, 7)]
+    public async Task GroupUpdateDeclaresNormalizedAppliedFields(int? requested, int? expected)
+    {
+        var fixture = new Fixture();
+        fixture.ParallelGroupService.GetById(Arg.Any<GetParallelGroupDefinitionByIdQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ParallelGroupDefinitionModel { Id = "group-A", StageDefinitionId = "stage-A", Name = "Original", JoinPolicy = ParallelJoinPolicy.WaitAll });
+        fixture.ParallelGroupService.Update(Arg.Any<UpdateParallelGroupDefinitionCommand>(), Arg.Any<CancellationToken>()).Returns(true);
+        var result = Assert.IsType<JsonResult>(await fixture.CreateModel().OnPostUpdateParallelGroupAsync(new DetailsModel.UpdateParallelGroupRequest
+        { GroupId = "group-A", Name = " Group name ", JoinPolicy = "WaitAll", MaxParallelAgents = requested }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("applied");
+        Assert.Equal("forward-group-fields-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal("group-A", applied.GetProperty("id").GetString());
+        Assert.Equal("stage-A", applied.GetProperty("stageId").GetString());
+        Assert.Equal("Group name", applied.GetProperty("name").GetString());
+        Assert.Equal("WaitAll", applied.GetProperty("joinPolicy").GetString());
+        Assert.Equal(expected, applied.GetProperty("maxParallelAgents").Deserialize<int?>());
+        await fixture.ParallelGroupService.Received(1).Update(Arg.Is<UpdateParallelGroupDefinitionCommand>(command =>
+            command.Name == "Group name" && command.MaxParallelAgents == expected), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task GroupReceiptRetainsTruncatedCommandNameAcrossAwait()
+    {
+        var fixture = new Fixture();
+        var request = new DetailsModel.UpdateParallelGroupRequest { GroupId = "group-A", Name = new string('A', 140), JoinPolicy = "WaitAll" };
+        fixture.ParallelGroupService.GetById(Arg.Any<GetParallelGroupDefinitionByIdQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ParallelGroupDefinitionModel { Id = "group-A", StageDefinitionId = "stage-A", JoinPolicy = ParallelJoinPolicy.WaitAll });
+        fixture.ParallelGroupService.Update(Arg.Any<UpdateParallelGroupDefinitionCommand>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        { request.Name = "Later"; return Task.FromResult(true); });
+        var result = Assert.IsType<JsonResult>(await fixture.CreateModel().OnPostUpdateParallelGroupAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        Assert.Equal(new string('A', 128), document.RootElement.GetProperty("applied").GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task GroupUnconfirmedUpdateDoesNotDeclareAppliedFields()
+    {
+        var fixture = new Fixture();
+        fixture.ParallelGroupService.GetById(Arg.Any<GetParallelGroupDefinitionByIdQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ParallelGroupDefinitionModel { Id = "group-A", StageDefinitionId = "stage-A" });
+        fixture.ParallelGroupService.Update(Arg.Any<UpdateParallelGroupDefinitionCommand>(), Arg.Any<CancellationToken>()).Returns(false);
+        var result = Assert.IsType<JsonResult>(await fixture.CreateModel().OnPostUpdateParallelGroupAsync(new DetailsModel.UpdateParallelGroupRequest
+        { GroupId = "group-A", Name = "Group" }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        Assert.False(document.RootElement.GetProperty("success").GetBoolean());
+        Assert.False(document.RootElement.TryGetProperty("applied", out _));
+    }
+
+    [Fact]
+    public async Task GroupUpdateRejectsADifferentDeclaredParentBeforeMutation()
+    {
+        var fixture = new Fixture();
+        fixture.ParallelGroupService.GetById(Arg.Any<GetParallelGroupDefinitionByIdQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ParallelGroupDefinitionModel { Id = "group-A", StageDefinitionId = "stage-A" });
+        Assert.IsType<NotFoundResult>(await fixture.CreateModel().OnPostUpdateParallelGroupAsync(new DetailsModel.UpdateParallelGroupRequest
+        { StageId = "different-stage", GroupId = "group-A", Name = "Group" }));
+        await fixture.ParallelGroupService.DidNotReceive().Update(Arg.Any<UpdateParallelGroupDefinitionCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
     [InlineData("create-empty", 409)]
     [InlineData("update-false", 409)]
     [InlineData("missing", 404)]

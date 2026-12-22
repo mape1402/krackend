@@ -417,6 +417,7 @@ for (const [factory, terminator, view] of [
         const values = {};
         for (const match of callback.matchAll(/\b(\w+)\.(?:value|checked|state)\b/g)) values[match[1]] = { value: '1', checked: false, state: { value: false } };
         for (const match of callback.matchAll(/\b(\w+)\.value\(\)/g)) values[match[1]].value = () => 'CODE';
+        if (values.joinPolicy) values.joinPolicy.value = 'WaitAll';
         let writes = 0, gate;
         const owner = {}, window = { location: { origin: 'https://test.invalid' } };
         const context = vm.createContext({ ...values, window, URL, Number, stageId: 'stage-A', taskId: 'task-A', groupId: 'group-A',

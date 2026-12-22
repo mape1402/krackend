@@ -10,16 +10,17 @@ No response or exception text is copied into owned-save feedback.
 | Path | Existing response contract |
 | --- | --- |
 | Forward stage and trigger | success:true plus nonblank id, exact id for edits |
-| Forward parallel group update | success:true; this endpoint does not return id |
+| Forward parallel group update | success:true plus the applied-field receipt below; no top-level id |
 | Compensation stage, task and group | success:true plus nonblank id, exact id for edits |
 
 Forward stages additionally require the normalized, version-bound applied-field
 receipt documented in designer-forward-stage-fields.md. Other families retain the
 response prerequisites above without acquiring that field-scope qualification.
 
-The Boolean-only forward group response retains its established wire contract.
-Its target remains the declared group in the captured request and current editor;
-no returned identity or new server guarantee is invented. Compensation handlers
+The forward group's top-level Boolean result remains compatible with older
+callers. Its added actual-record field receipt and strict modern consumer are in
+designer-forward-group-fields.md; an older Boolean-only server cannot satisfy
+that client. Compensation handlers
 already await repository Upsert before returning success; this client change
 does not qualify repository persistence or turn that contract into a transaction.
 

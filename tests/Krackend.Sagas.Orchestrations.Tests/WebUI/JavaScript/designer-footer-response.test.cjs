@@ -35,7 +35,11 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
         fetch: async (url, options) => { requests.push({ url, options }); return { ok: true, redirected: false,
             json: async () => {
                 const sent = JSON.parse(options.body), savedId = creating ? 'created-A' : id;
-                return { success: true, id: savedId, applied: factory === 'createForwardStageForm' ? {
+                return { success: true, id: savedId, applied: factory === 'createParallelGroupForm' && view === 'forward' ? {
+                    contract: 'forward-group-fields-v1', id: sent.groupId, stageId: sent.stageId,
+                    name: sent.name.trim().slice(0, 128), joinPolicy: sent.joinPolicy,
+                    maxParallelAgents: sent.maxParallelAgents > 0 ? sent.maxParallelAgents : null
+                } : factory === 'createForwardStageForm' ? {
                     contract: 'forward-stage-fields-v1', id: savedId, versionId: sent.versionId,
                     key: sent.key.trim(), name: sent.name.trim(), description: sent.description.trim(), isEnabled: sent.isEnabled,
                     hasExecutionCondition: sent.hasExecutionCondition,
@@ -46,11 +50,36 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
     const gate = new window.OrchestratorEditorOperation({ canWrite: () => true, isCurrent: current => current === owner,
         createCheckpoint: () => () => true, report: message => reports.push(message) });
     context.editorOperation = gate;
+    if (context.joinPolicy) context.joinPolicy.value = 'WaitAll';
     vm.runInContext(source.slice(source.indexOf('const postJson ='), source.indexOf('const readClipboard ='))
         + '\nthis.saveCallback = ' + code + ';', context);
     return { requests, reports, gate, context,
         run: () => gate.run({ owner, operation: context.saveCallback, project: async () => true }) };
 }
+
+for (const field of ['contract', 'id', 'stageId', 'name', 'joinPolicy', 'maxParallelAgents']) {
+    test(`forward group rejects a different applied field ${field}`, async () => {
+        const applied = { contract: 'forward-group-fields-v1', id: 'group-A', stageId: 'stage-A', name: '1', joinPolicy: 'WaitAll', maxParallelAgents: 1 };
+        applied[field] = field === 'maxParallelAgents' ? 2 : 'different';
+        const ui = callback(cases[2], { json: async () => ({ success: true, applied }) });
+        assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
+    });
+}
+
+test('forward group rejects an older Boolean-only server without applied fields', async () => {
+    const ui = callback(cases[2], { json: async () => ({ success: true }) });
+    assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
+});
+
+test('forward group accepts declared name truncation and nonpositive limit normalization', async () => {
+    const ui = callback(cases[2]); ui.context.name.value = ` ${'A'.repeat(140)} `; ui.context.maxAgents.value = '0';
+    assert.ok(await ui.run()); assert.equal(ui.requests.length, 1);
+});
+
+test('forward group rejects an undeclared join policy before transport', async () => {
+    const ui = callback(cases[2]); ui.context.joinPolicy.value = 'unknown';
+    assert.equal(await ui.run(), null); assert.equal(ui.requests.length, 0); assert.equal(ui.gate.requiresReload, false);
+});
 
 for (const field of ['contract', 'id', 'versionId', 'key', 'name', 'description', 'isEnabled', 'hasExecutionCondition', 'conditionExpression']) {
     test(`forward stage rejects a different applied field ${field}`, async () => {
