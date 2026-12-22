@@ -3,20 +3,26 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const crypto = require('node:crypto');
 const root = path.resolve(__dirname, '../../../..');
 const source = fs.readFileSync(path.join(root, 'src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/wwwroot/js/orchestration-designer.js'), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function editor({ canEdit = true, native = false, helper = true, preflight = { fail: false } } = {}) {
+function editor({ canEdit = true, native = false, helper = true, stateAvailable = true, stateCapabilities = true, preflight = { fail: false } } = {}) {
     class ElementPort {
-        constructor(className = '', textContent = '') { this.className = className; this.textContent = textContent; this.children = []; this.listeners = {}; this.hidden = false; this.isConnected = true; this.disabled = false; }
+        constructor(className = '', textContent = '') { this.className = className; this.textContent = textContent; this.children = []; this.listeners = {}; this.hidden = false; this.isConnected = true; this.disabled = false;
+            this.tagName = 'DIV'; this.type = ''; this.value = ''; this.attributes = new Map(); }
         append(...nodes) { for (const node of nodes) node.parentElement = this; this.children.push(...nodes); }
         replaceChildren(...nodes) { for (const node of this.children) node.parentElement = null; this.children = []; this.append(...nodes); }
         get firstElementChild() { return this.children[0] || null; }
+        get options() { return this.children.filter(child => child.tagName === 'OPTION'); }
         addEventListener(name, callback) { this.listeners[name] = callback; }
         focus() { this.focused = true; }
         descendants() { return this.children.flatMap(child => [child, ...child.descendants()]); }
         querySelector(selector) { return this.descendants().find(child => selector.startsWith('.') && child.className.split(' ').includes(selector.slice(1))) || null; }
+        querySelectorAll() { return this.descendants().filter(child => ['INPUT', 'SELECT', 'TEXTAREA'].includes(child.tagName) || child.isContentEditable); }
+        setAttribute(name, value) { this.attributes.set(name, value); }
+        hasAttribute(name) { return this.attributes.has(name); }
     }
     const drawer = new ElementPort(), body = new ElementPort(), backdrop = new ElementPort(), reports = [], requests = [], projections = [], remembered = [];
     drawer.hidden = true;
@@ -24,18 +30,43 @@ function editor({ canEdit = true, native = false, helper = true, preflight = { f
     const window = { location: { origin: 'https://test.invalid', pathname: '/designer' } }, context = vm.createContext({ window, canEdit, workspace, orchestrationId: 'orch-A', versionId: 'version-A',
         editorDrawer: drawer, editorBody: body, editorBackdrop: backdrop, editorTitle: new ElementPort(), editorKind: new ElementPort(),
         editorStatus: new ElementPort(), editorActions: new ElementPort(), token: 'fixture-only', actionUrl: '/task',
-        document: { querySelectorAll: () => [] }, MutationObserver: class { observe() {} },
-        FormData: class { set() {} }, el: (_, className, text) => new ElementPort(className, text),
+        document: { querySelectorAll: () => [], createElement: tag => { const node = new ElementPort(); node.tagName = tag.toUpperCase(); return node; },
+            createTextNode: text => new ElementPort('', text) }, MutationObserver: class { observe() {} },
+        HTMLElement: ElementPort, FormData: class { set() {} }, el: (tag, className, text) => { const node = new ElementPort(className, text); node.tagName = tag.toUpperCase(); return node; },
         notify: (message, tone) => reports.push({ message, tone }), remember: command => remembered.push(command),
         responseError: async () => 'private server details', syncSchemaBindings() {},
         fetch: (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })),
         refreshRoadmap: () => new Promise((resolve, reject) => projections.push({ resolve, reject })) });
+    if (stateAvailable) {
+        const fixture = path.join(root, 'tests/fixtures/foundation-editor-state');
+        const manifest = JSON.parse(fs.readFileSync(path.join(fixture, 'source-manifest.json'), 'utf8'));
+        for (const [file, hash] of Object.entries(manifest.files)) {
+            const state = fs.readFileSync(path.join(fixture, file), 'utf8').replace(/\r\n/g, '\n');
+            assert.equal(crypto.createHash('sha256').update(state).digest('hex'), hash); vm.runInContext(state, context);
+        }
+        if (!stateCapabilities) window.ZoorceFormState = class extends window.ZoorceFormState { get capabilities() { return { ...super.capabilities, trackedHiddenFields: false }; } };
+    }
     if (helper) vm.runInContext(fs.readFileSync(path.join(root, 'src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/js/orchestrator-editor-operation.js'), 'utf8'), context);
     const drawerCode = source.slice(source.indexOf('const editorOperation ='), source.indexOf('const el ='));
     const footerCode = source.slice(source.indexOf('const editorFooter ='), source.indexOf('const createParallelGroupForm ='));
     const posts = source.slice(source.indexOf('const postJson ='), source.indexOf('const readClipboard ='));
     vm.runInContext(posts + drawerCode + footerCode + '\nthis.open = openEditor; this.close = closeEditor; this.footer = editorFooter; this.gate = editorOperation; this.json = postJson; this.post = postForm;', context);
+    vm.runInContext(source.slice(source.indexOf('const value ='), source.indexOf('const nodeData ='))
+        + source.slice(source.indexOf('const input ='), source.indexOf('const select ='))
+        + source.slice(source.indexOf('const select ='), source.indexOf('const bind ='))
+        + source.slice(source.indexOf('const chipEditor ='), source.indexOf('const policyEditor ='))
+        + '\nthis.createChips = chipEditor;', context);
+    const defaultsStart = source.indexOf('const taskDefaults ='), defaultsEnd = source.indexOf('\n    };', defaultsStart) + '\n    };'.length;
+    const taskStart = source.indexOf('const createTaskForm ='), taskBody = source.indexOf('{', taskStart) + 1;
+    vm.runInContext(source.slice(defaultsStart, defaultsEnd) + '\nthis.actualTaskFields = payload => { const stageId = "stage-A";'
+        + source.slice(taskBody, source.indexOf('const generalPanel =', taskBody)) + '\nreturn { form, hidden, anti }; };', context);
+    const relationsStart = source.indexOf('const relationEditor ='), relationsEnd = source.indexOf('const activation =', relationsStart);
+    Object.assign(context, { relationCatalog: new Map([['Stage:A', 'First'], ['Task:B', 'Second']]), selectedRelations: new Set(['Stage:A']) });
+    vm.runInContext('this.actualRelations = () => { ' + source.slice(relationsStart, relationsEnd) + '\nreturn relationEditor; };', context);
     const form = new ElementPort('od-element-editor-form');
+    const field = new ElementPort('draft'); field.tagName = 'INPUT'; field.type = 'text'; field.name = 'draft'; field.value = 'Opening';
+    const hidden = new ElementPort('hidden'); hidden.tagName = 'INPUT'; hidden.type = 'hidden'; hidden.name = 'persisted'; hidden.value = 'Opening'; hidden.setAttribute('data-z-form-state-track-hidden', '');
+    form.append(field, hidden);
     if (native) {
         const footer = new ElementPort('od-element-editor-footer'), status = new ElementPort('od-item-meta'), save = new ElementPort('z-button-primary'); footer.append(status, save); form.append(footer);
         Object.assign(context, { form, status, save });
@@ -45,11 +76,12 @@ function editor({ canEdit = true, native = false, helper = true, preflight = { f
     } else {
         form.append(context.footer('Save', async permit => {
             if (preflight.fail) throw new Error('private validation body');
+            preflight.normalize?.(field, hidden);
             await context.json('/save', { id: 'A' }, permit); return { label: 'edit' };
         }));
     }
     context.open('Task', 'A', form);
-    return { context, form, drawer, body, workspace, requests, projections, reports, remembered, gate: context.gate,
+    return { context, form, field, hidden, drawer, body, workspace, requests, projections, reports, remembered, gate: context.gate,
         save: form.querySelector('.z-button-primary'), status: form.querySelector('.od-item-meta'), open: context.open, close: context.close,
         json: () => context.json('/competing', {}), post: () => context.post('/competing', {}),
         submit() { return native ? form.listeners.submit({ preventDefault() {} }) : form.querySelector('.z-button-primary').listeners.click(); },
@@ -72,6 +104,30 @@ for (const native of [false, true]) {
         assert.equal(ui.requests.length, 1); assert.equal(ui.save.disabled, true);
         ui.respond(); await settle(); ui.project(); await saving;
     });
+
+    for (const kind of ['visible', 'hidden']) {
+        test(`${label} newer ${kind} edits remain open after the older save`, async () => {
+            const ui = editor({ native }); const saving = ui.submit();
+            (kind === 'visible' ? ui.field : ui.hidden).value = 'Newer unsaved edit';
+            ui.respond(); await settle(); ui.project(); await saving;
+            assert.equal(ui.drawer.hidden, false); assert.equal(ui.body.firstElementChild, ui.form);
+            assert.equal((kind === 'visible' ? ui.field : ui.hidden).value, 'Newer unsaved edit');
+            assert.equal(ui.gate.requiresReload, true); assert.equal(ui.save.disabled, true); await ui.submit(); assert.equal(ui.requests.length, 1);
+        });
+    }
+
+    test(`${label} newer edits during projection are retained without a success toast`, async () => {
+        const ui = editor({ native }); const saving = ui.submit(); ui.respond(); await settle(); ui.field.value = 'Newer projection edit'; ui.project(); await saving;
+        assert.equal(ui.drawer.hidden, false); assert.equal(ui.reports.filter(item => item.tone === 'success').length, 0);
+    });
+
+    for (const options of [{ stateAvailable: false }, { stateCapabilities: false }]) {
+        test(`${label} unmatched state contract denies transport: ${JSON.stringify(options)}`, async () => {
+            const ui = editor({ native, ...options }); await ui.submit(); assert.equal(ui.requests.length, 0);
+            assert.equal(ui.status.textContent, 'Reload with matched state components before saving.');
+            assert.equal(ui.gate.requiresReload, false);
+        });
+    }
 
     for (const mutation of ['owner', 'version', 'orchestration', 'detached']) {
         test(`${label} changed ${mutation} rejects an old completion without closing another editor`, async () => {
@@ -134,6 +190,50 @@ test('a preflight validation error permits a deliberate later save without marki
     assert.equal(ui.drawer.hidden, true);
 });
 
+test('synchronous normalization is captured at transport rather than mistaken for a newer edit', async () => {
+    const ui = editor({ preflight: { normalize: field => { field.value = 'Normalized before transport'; } } });
+    const saving = ui.submit(); ui.respond(); await settle(); ui.project(); await saving;
+    assert.equal(ui.drawer.hidden, true); assert.equal(ui.gate.requiresReload, false);
+});
+
+test('actual emitted task hidden configuration participates in the direct checkpoint', async () => {
+    const ui = editor({ native: true }), fields = ui.context.actualTaskFields({ TaskId: 'task-A', RetryableErrorCodes: 'OLD' });
+    ui.form.append(...fields.form.children); const saving = ui.submit(); fields.hidden.RetryableErrorCodes.value = 'NEW';
+    ui.respond(); await settle(); ui.project(); await saving;
+    assert.equal(ui.drawer.hidden, false); assert.equal(fields.hidden.RetryableErrorCodes.value, 'NEW');
+});
+
+test('actual emitted anti-forgery refresh is excluded from draft checkpoint comparison', async () => {
+    const ui = editor({ native: true }), fields = ui.context.actualTaskFields({ TaskId: 'task-A' });
+    ui.form.append(...fields.form.children); const saving = ui.submit(); fields.anti.value = 'fixture-refresh';
+    ui.respond(); await settle(); ui.project(); await saving; assert.equal(ui.drawer.hidden, true);
+});
+
+test('actual chip removal retains its newer hidden state even with an empty entry box', async () => {
+    const ui = editor(), chips = ui.context.createChips('OLD'); ui.form.append(chips.element);
+    const saving = ui.submit(); chips.element.descendants().find(node => node.className === 'od-chip-remove').listeners.click();
+    ui.respond(); await settle(); ui.project(); await saving;
+    assert.equal(ui.drawer.hidden, false); assert.equal(chips.value(), '');
+});
+
+test('actual compensation relation removal participates in the private checkpoint', async () => {
+    const ui = editor(), relations = ui.context.actualRelations(); ui.form.append(relations);
+    const saving = ui.submit(); relations.descendants().find(node => node.className === 'od-chip-remove').listeners.click();
+    ui.respond(); await settle(); ui.project(); await saving; assert.equal(ui.drawer.hidden, false);
+});
+
+test('a replaced control with the same value is still a newer editor state', async () => {
+    const ui = editor(); const saving = ui.submit(), replacement = new ui.field.constructor();
+    Object.assign(replacement, { tagName: 'INPUT', type: 'text', name: ui.field.name, value: ui.field.value });
+    ui.form.children = ui.form.children.filter(node => node !== ui.field); ui.form.append(replacement);
+    ui.respond(); await settle(); ui.project(); await saving; assert.equal(ui.drawer.hidden, false);
+});
+
+test('a different selected File object remains newer without reading file metadata', async () => {
+    const ui = editor(); ui.field.type = 'file'; ui.field.files = [{}]; const saving = ui.submit(); ui.field.files = [{}];
+    ui.respond(); await settle(); ui.project(); await saving; assert.equal(ui.drawer.hidden, false);
+});
+
 test('actual undo guard retains its stack and performs no mutation while a drawer save owns the page', async () => {
     const ui = editor(); const saving = ui.submit(); let removed = 0;
     const undo = /undo: (async \(\) => \{ if \(!closeEditor\(\)\) return false; await remove\(\); await refreshRoadmap\(view\); \})/.exec(source)?.[1];
@@ -176,7 +276,8 @@ for (const [factory, terminator, view] of [
             handlerUrl: (url, handler) => `${url}?handler=${handler}`, syncSchemaBindings() {}, refreshRoadmap: async () => {},
             postJson: async (_, __, permit) => { gate.beforeWrite(permit); writes++; } });
         vm.runInContext(fs.readFileSync(path.join(root, 'src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/js/orchestrator-editor-operation.js'), 'utf8'), context);
-        gate = new window.OrchestratorEditorOperation({ canWrite: () => true, isCurrent: current => current === owner, report() {} });
+        gate = new window.OrchestratorEditorOperation({ canWrite: () => true, isCurrent: current => current === owner,
+            createCheckpoint: () => () => true, report() {} });
         vm.runInContext('this.saveCallback = ' + callback + ';', context);
         const result = await gate.run({ owner, operation: context.saveCallback, project: async () => {} });
         assert.ok(result); assert.equal(writes, 1); assert.equal(gate.requiresReload, false);

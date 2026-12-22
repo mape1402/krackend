@@ -39,7 +39,8 @@ the complete cohort can be qualified:
   and owner validation before clean-baseline acknowledgement; HTTP 200 alone
   does not establish persistence.
 
-The planned lifecycle must use shared private FormState/captured persistence,
+The newer-field transport checkpoint is implemented in designer-newer-field-fence.md.
+The remaining lifecycle must qualify shared private FormState/captured persistence,
 explicit owner/context and pending-write boundaries. Newer edits must survive a
 save, stale loads/results must not replace another editor, and an unconfirmed
 write must not be replayed or treated as absent. Generated hidden task fields and

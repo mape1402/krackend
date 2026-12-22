@@ -287,6 +287,14 @@
 
     const editorOperation = typeof window.OrchestratorEditorOperation === 'function' ? new window.OrchestratorEditorOperation({
         canWrite: () => canEdit,
+        createCheckpoint: owner => {
+            if (typeof window.ZoorceFormState !== 'function') throw new Error();
+            const state = new window.ZoorceFormState({ root: owner, isElement: element => element instanceof HTMLElement });
+            const capabilities = state.capabilities;
+            if (capabilities?.checkpoints !== true || capabilities?.trackedHiddenFields !== true
+                || capabilities?.fileSelectionIdentity !== true) throw new Error();
+            return state.checkpoint();
+        },
         isCurrent: owner => editorDrawer?.hidden === false && editorDrawer.isConnected && editorBody?.firstElementChild === owner
             && workspace.dataset.orchestrationId === orchestrationId && workspace.dataset.versionId === versionId,
         report: message => notify(message, 'danger')
@@ -421,8 +429,9 @@
         const host = el('div', 'od-chip-editor');
         const list = el('div', 'od-chip-list');
         const entry = input(); entry.className = 'od-chip-input'; entry.placeholder = 'Error code + Enter';
+        const state = input('hidden'); state.setAttribute('data-z-form-state-track-hidden', '');
         let values = new Set(String(initialValue || '').split(',').map(item => item.trim()).filter(Boolean));
-        const commit = () => onChange?.([...values].join(','));
+        const commit = () => { state.value = JSON.stringify([...values]); onChange?.([...values].join(',')); };
         const render = () => {
             list.replaceChildren();
             values.forEach(code => {
@@ -444,7 +453,7 @@
             event.preventDefault(); add();
         });
         entry.addEventListener('blur', add);
-        host.append(list, entry); render(); commit();
+        host.append(list, entry, state); render(); commit();
         return { element: host, value: () => [...values].join(',') };
     };
     const policyEditor = (title, description, icon, initialValue, controls, onChange = null) => {
@@ -637,13 +646,15 @@
             const existing = value(payload, key, source[key]);
             source[key] = typeof existing === 'boolean' ? String(existing) : String(existing ?? source[key]);
             const fieldInput = input('hidden');
+            fieldInput.setAttribute('data-z-form-state-track-hidden', '');
             fieldInput.name = `NewTask.${key}`;
             fieldInput.value = source[key];
             hidden[key] = fieldInput;
             form.append(fieldInput);
         });
         hidden.StageId.value = stageId;
-        const taskIdRaw = input('hidden'); taskIdRaw.name = 'taskId'; taskIdRaw.value = hidden.TaskId.value; form.append(taskIdRaw);
+        const taskIdRaw = input('hidden'); taskIdRaw.name = 'taskId'; taskIdRaw.value = hidden.TaskId.value;
+        taskIdRaw.setAttribute('data-z-form-state-track-hidden', ''); form.append(taskIdRaw);
         const anti = input('hidden'); anti.name = '__RequestVerificationToken'; anti.value = token; form.append(anti);
         const generalPanel = el('div', 'od-task-wizard-panel-content');
 
@@ -1363,10 +1374,12 @@
             relationCatalog.set(relationValue, value(item, 'label', relationValue));
         });
         const relationEditor = el('div', 'od-link-editor');
+        const relationState = input('hidden'); relationState.setAttribute('data-z-form-state-track-hidden', ''); relationEditor.append(relationState);
         const relationChips = el('div', 'od-chip-editor od-link-chips');
         const relationPicker = select([]);
         const addRelation = el('button', 'z-button z-button-secondary', 'Add link'); addRelation.type = 'button';
         const renderRelations = () => {
+            relationState.value = JSON.stringify([...selectedRelations]);
             relationChips.replaceChildren();
             selectedRelations.forEach(relationValue => {
                 const chip = el('span', 'od-input-chip');

@@ -36,8 +36,9 @@ such callers; these Boolean checks alone are not that future contract.
 This checkpoint addresses the reproduced pending-close/foreign-editor-clear
 failures. It does not implement the complete drawer lifecycle:
 
-- It does not create or acknowledge a FormState baseline, guard an idle dirty
-  close, or preserve newer field edits against the existing successful auto-close.
+- It does not create/acknowledge a FormState baseline or guard an idle dirty
+  close. Newer-field retention against old auto-close is now covered separately
+  in designer-newer-field-fence.md; that conservative checkpoint is not a clean ack.
 - Async read generations across close/reopen are now covered separately in
   designer-editor-load.md; this operation gate still owns only writes.
 - Native task submit still needs literal JSON/returned-ID validation. The existing
