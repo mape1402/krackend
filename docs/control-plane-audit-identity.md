@@ -23,11 +23,12 @@ This compatibility mode does not establish the authenticated-host audit guarante
 Review and release application services already persist their corresponding audit
 fields. HTTP tests establish the principal-to-command boundary and denial before
 service calls; service/domain tests exercise the existing persistence behavior.
-The Team status command also receives the resolved actor, but its current domain
-handler does not persist it. Passing that field does not establish a Team audit
-trail. Definition deactivation likewise currently has no actor-bearing command;
-the complete Runtime retirement audit requires the separately reviewed EC-112
-source, provider/schema and host cohort.
+Team and definition state commands persist the resolved actor and backend UTC time
+with the active flag through their audited provider operation. Their latest status
+attribution is separate from ordinary edit metadata and appears in catalog grids,
+cards and definition details, with explicit unknown values for legacy rows. The
+complete Runtime retirement audit additionally requires the separately reviewed
+EC-112 source, provider/schema and host cohort.
 
 No migration or historical identity backfill is introduced here. Qualification
 must bind the actual host source, package/dependency set, trusted claims and policy

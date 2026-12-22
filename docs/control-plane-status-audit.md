@@ -40,8 +40,19 @@ Retain the new columns and audit data on an application rollback. Older binaries
 do not maintain these guarantees and must not be used for audited state changes
 without equivalent restrictions. No destructive rollback script is provided.
 
-This storage foundation alone does not establish end-to-end attribution. Command
-validation, authenticated UI/REST propagation and actual displayed evidence must
-be wired and qualified before nominating a complete candidate for independent
-review. No host migration/deployment, external identity-provider binding, immutable
-package/image qualification, QA/UAT or human acceptance is implied by these files.
+Activate/Deactivate definition commands and Team status commands require explicit
+actors and invoke the audited operation with backend UTC time. Direct handler
+execution validates the audit value as well as the normal command validators.
+Programmatic callers omitting an actor are rejected; the optional definition
+constructor parameter preserves source compilation, not permission to mutate
+without attribution. Authenticated UI/REST boundaries ignore submitted actors
+and resolve the first authenticated identity. Explicit anonymous hosts retain
+their legacy caller-asserted api/web-ui actor semantics without claiming verified
+identity. Existing host authorization policies remain required.
+
+Catalog grids/cards and definition details display the latest status actor/time,
+with explicit Not recorded values for legacy data. Text is rendered without
+interpreting actor values as markup. Unsupported audited providers return safe
+unavailable responses without an unaudited retry. No host migration/deployment,
+external identity-provider binding, immutable package/image qualification, source
+approval, QA/UAT or human acceptance is implied by these files.
