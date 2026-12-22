@@ -7,7 +7,6 @@
         #confirmDiscard;
         #baseUrl;
         #contracts;
-        #requiresReload = false;
         #bound = false;
 
         /** Creates a host adapter with explicit dialog, transport coordinator and per-form persistence contracts. */
@@ -22,14 +21,15 @@
         }
 
         /** Gets whether the page must reload authoritative state before another wizard operation. */
-        get requiresReload() { return this.#requiresReload; }
+        get requiresReload() { return this.#requests.requiresReload === true; }
 
         /** Verifies the matched API and enables shared dirty dismissal before a setup editor opens. */
         prepare() {
-            if (this.#requiresReload) throw new Error('Reload this page before another node operation. The previous save could not be confirmed for this editor.');
+            if (this.requiresReload) throw new Error('Reload this page before another node operation. The previous save could not be confirmed for this editor.');
             if (this.#requests.pending) throw new Error('Wait for the current node operation to finish.');
             const capabilities = this.#dialog?.dialogCapabilities;
-            if (this.#requests.supportsPersistenceCapture !== true || capabilities?.capturedPersistence !== true || capabilities?.synchronousCloseGuard !== true
+            if (this.#requests.supportsPersistenceCapture !== true || typeof this.#requests.requireReload !== 'function'
+                || capabilities?.capturedPersistence !== true || capabilities?.synchronousCloseGuard !== true
                 || capabilities?.ignoredFormHelpers !== true || typeof this.#dialog.capturePersistence !== 'function'
                 || typeof this.#dialog.hasUnsavedChanges !== 'function') {
                 throw new Error('The node editor requires the matched Foundation components. Reload before continuing.');
@@ -47,7 +47,7 @@
 
         /** Posts a declared persistence scope once; unrelated operations never acknowledge editable panels. */
         async post(form, title, message) {
-            if (this.#requiresReload) this.prepare();
+            if (this.requiresReload) this.prepare();
             const contract = this.#contracts.get(form);
             if (!contract) return this.#requests.post(form, title, message);
             this.prepare();
@@ -66,6 +66,7 @@
                     };
                     if (read(contract.identityField) !== (this.#readNodeId() || '')) throw new Error('Reopen the expected node before saving.');
                     const expected = Object.entries(contract.fields).map(([property, name]) => [property, read(name)]);
+                    if (!expected.length && !contract.acknowledgement) throw new Error('The node operation has no persistence acknowledgement contract.');
                     const scopes = contract.scopes(body);
                     if (!Array.isArray(scopes) || !scopes.length || scopes.some(scope => !scope || !this.#dialog.contains(scope))) {
                         throw new Error('The persisted node fields are unavailable. Reopen the editor.');
@@ -73,7 +74,8 @@
                     const acknowledge = this.#dialog.capturePersistence(scopes);
                     captured = true;
                     return payload => {
-                        if (Object.prototype.hasOwnProperty.call(payload, 'success') && payload.success !== true || expected.some(([property, value]) =>
+                        if (contract.acknowledgement && payload[contract.acknowledgement] !== true
+                            || Object.prototype.hasOwnProperty.call(payload, 'success') && payload.success !== true || expected.some(([property, value]) =>
                             !Object.prototype.hasOwnProperty.call(payload.node, property)
                             || payload.node[property] !== null && typeof payload.node[property] !== 'string'
                             || String(payload.node[property] ?? '').trim() !== value) || acknowledge() !== true) {
@@ -84,7 +86,7 @@
                 });
             } catch (error) {
                 if (captured) {
-                    this.#requiresReload = true;
+                    this.#requests.requireReload();
                     const uncertain = new Error('The node save could not be confirmed for this editor. Reload this page before trying again.');
                     if (error?.name === 'StaleWizardResponseError') uncertain.name = error.name;
                     throw uncertain;

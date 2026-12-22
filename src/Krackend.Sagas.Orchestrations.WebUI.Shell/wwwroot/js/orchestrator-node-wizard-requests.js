@@ -3,6 +3,7 @@
     class OrchestratorNodeWizardRequests {
         #revision = 0;
         #pending = false;
+        #requiresReload = false;
         #fetch;
         #createFormData;
         #readNodeId;
@@ -25,8 +26,15 @@
         /** Gets whether the coordinator binds persistence capture to its actual submitted FormData. */
         get supportsPersistenceCapture() { return true; }
 
+        /** Gets whether any declared node operation requires authoritative page reconciliation. */
+        get requiresReload() { return this.#requiresReload; }
+
+        /** Blocks further posts after an unconfirmed declared mutation; invalidation does not undo this gate. */
+        requireReload() { this.#requiresReload = true; }
+
         /** Posts once and returns only a node result belonging to the still-current editor. */
         async post(form, title, message, capturePersistence) {
+            if (this.#requiresReload) throw new Error('Reload this page before another node operation.');
             if (!form) throw new Error('Wizard form is not available.');
             if (this.#pending) throw new Error('Wait for the current node operation to finish.');
             this.#pending = true;
@@ -44,7 +52,7 @@
                     headers: { 'X-Requested-With': 'XMLHttpRequest' }
                 });
                 const text = await response.text();
-                this.#assertCurrent(revision);
+                this.#assertCurrent(revision, nodeId);
                 let payload;
                 try { payload = JSON.parse(text); }
                 catch { throw new Error('The node operation returned an invalid response.'); }
@@ -56,7 +64,7 @@
                 if (confirmPersistence && confirmPersistence(payload) !== true) throw new Error('The persisted node fields were not confirmed.');
                 return payload;
             } catch (error) {
-                this.#assertCurrent(revision);
+                this.#assertCurrent(revision, nodeId);
                 throw error;
             } finally {
                 this.#pending = false;
@@ -64,8 +72,8 @@
             }
         }
 
-        #assertCurrent(revision) {
-            if (revision === this.#revision) return;
+        #assertCurrent(revision, nodeId) {
+            if (revision === this.#revision && (this.#readNodeId() || null) === nodeId) return;
             const error = new Error('The node editor changed before its response arrived.');
             error.name = 'StaleWizardResponseError';
             throw error;

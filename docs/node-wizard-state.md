@@ -75,7 +75,38 @@ claim the server made no change. Only a completed owned dialog close triggers
 that reconciliation reload; cancelling discard preserves the editor. A new open
 cannot reuse the stale card after an uncertain save. Failures before transport
 do not establish uncertainty. Unrelated operations retain the coordinator's
-existing behavior and cannot mark configuration fields clean.
+existing behavior while reconciliation is not required and cannot mark
+configuration fields clean. The reload gate belongs to the shared request
+coordinator, survives UI invalidation and blocks every subsequent node POST
+after any declared unconfirmed save.
+
+The credential-import dialog also uses this shared guard and a separate exact
+form contract. Its success response contains `imported: true` only after the
+existing import service completes; node identity must still match. No package
+contents are returned by that acknowledgement. A client paired with an older
+server lacking the marker fails unconfirmed and cannot replay the import.
+
+Import capture acknowledges only the credential textarea. It never cleans
+Basic/Policy fields. An already visible import dialog is focused without clearing
+the pasted draft. Pending imports veto dismissal; a confirmed import with newer
+input keeps that input open and dirty with submitted-values-only status. A normal
+confirmed clean close or accepted discard clears the confidential input only
+after actual dismissal. Failed/unconfirmed results retain it. Status and errors
+use public static copy without response bodies or package values.
+
+Closing the child import after uncertainty does not reload a visible parent
+setup and discard its unsaved edits. The parent retains its own dirty-close
+confirmation and owns the eventual reconciliation reload. When the parent is
+hidden, the child's actual close may reconcile. Focus timers are bound to the
+same open revision, selected element and primitive node identity; old sessions
+cannot focus a reopened import. Request completion also rechecks current node
+identity even if a caller missed explicit invalidation.
+
+The import marker, request/coordinator assets and both host controllers must
+ship together. This contract does not establish external-agent confidential
+handling, remote consumption, credential rotation or user acceptance. Tests use
+synthetic package text and controlled transport; no real token is created or
+delivered by the test suite.
 
 These assets, both host controllers/markup and matched Foundation/Layout must
 travel in one qualified immutable dependency/image candidate. No local project

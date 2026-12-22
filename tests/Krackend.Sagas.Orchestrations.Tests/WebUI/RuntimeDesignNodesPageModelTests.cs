@@ -236,7 +236,9 @@ public sealed class RuntimeDesignNodesPageModelTests
         var validateResult = await page.OnPostWizardValidateConnectionAsync(node.Id.ToString());
 
         Assert.IsType<JsonResult>(generateResult);
-        Assert.IsType<JsonResult>(importResult);
+        var imported = Assert.IsType<JsonResult>(importResult);
+        Assert.True(Assert.IsType<bool>(imported.Value!.GetType().GetProperty("imported")!.GetValue(imported.Value)));
+        Assert.Null(imported.Value.GetType().GetProperty("credentialsJson"));
         Assert.IsType<JsonResult>(validateResult);
         Assert.Equal("https://runtime.local", connection.LastIssuerBaseUrl);
         Assert.Equal(node.Id.ToString(), connection.LastImport.DesignNodeId);

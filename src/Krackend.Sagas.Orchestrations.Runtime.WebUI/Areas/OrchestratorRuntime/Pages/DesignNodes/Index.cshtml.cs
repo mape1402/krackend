@@ -454,6 +454,7 @@ public sealed class IndexModel : PageModel
             return new JsonResult(new
             {
                 message = "Design credentials imported.",
+                imported = true,
                 node = ToClientNode(await GetDesignNode(CredentialPackage.DesignNodeId, cancellationToken))
             });
         }

@@ -157,6 +157,21 @@
         }))
     });
     const postWizardForm = (form, busyTitle, busyMessage) => wizardPersistence.post(form, busyTitle, busyMessage);
+    let credentialOpenRevision = 0;
+    const credentialPersistence = new window.OrchestratorNodeWizardPersistence({
+        dialog: credentialsModal, requests: wizardRequests, readNodeId: () => currentNode?.dataset.id,
+        confirmDiscard: options => window.OrchestratorMessages?.confirm?.(options) ?? false, baseUrl: location.href,
+        contracts: [{ form: document.getElementById('runtimeNodeCredentialForm'), handler: 'WizardImportCredentials',
+            identityField: 'Credentials.RuntimeNodeId', fields: {}, acknowledgement: 'imported',
+            scopes: () => [document.getElementById('credentialsJsonInput')] }]
+    });
+    credentialsModalElement?.addEventListener('zoorce:dialog:close', event => {
+        if (event.target !== credentialsModalElement || wizardRequests.pending) return;
+        credentialOpenRevision++;
+        setValue('credentialsJsonInput', '');
+        document.getElementById('credentialImportStatus').textContent = '';
+        if (credentialPersistence.requiresReload && setupModal?.hidden) window.location.reload();
+    });
 
     const showWizardError = error => error?.name === 'StaleWizardResponseError' ? Promise.resolve() : notify({
         title: 'Review the configuration',
@@ -516,11 +531,20 @@
 
     const openRuntimeCredentialsModal = () => {
         if (!currentNode || !credentialsModal) return;
-        setValue('credentialRuntimeNodeIdInput', currentNode.dataset.id);
+        if (!credentialsModal.hidden) { credentialsModal.open?.(); return; }
+        const node = currentNode, nodeId = node.dataset.id;
+        if (!nodeId?.trim()) return;
+        try { credentialPersistence.prepare(); } catch (error) { void showWizardError(error); return; }
+        const opening = ++credentialOpenRevision;
+        setValue('credentialRuntimeNodeIdInput', nodeId);
         setValue('credentialsJsonInput', '');
+        document.getElementById('credentialImportStatus').textContent = '';
         setText('runtimeNodeCredentialModal-title', `Import Runtime credentials - ${currentNode.dataset.name || 'Runtime node'}`);
         credentialsModal.open?.();
-        window.setTimeout(() => document.getElementById('credentialsJsonInput')?.focus(), 160);
+        window.setTimeout(() => {
+            if (opening === credentialOpenRevision && !credentialsModal.hidden && currentNode === node && node.dataset.id === nodeId)
+                document.getElementById('credentialsJsonInput')?.focus();
+        }, 160);
     };
 
     const handleBasicNext = async () => {
@@ -715,13 +739,17 @@
 
         try {
             if (!window.OrchestratorMessages.validateForm(event.currentTarget)) return;
-            const payload = await postWizardForm(
+            document.getElementById('credentialImportStatus').textContent = 'Importing credentials…';
+            const payload = await credentialPersistence.post(
                 event.currentTarget,
                 'Importing credentials',
                 'Design is protecting the Runtime credentials.');
             updateCurrentNode(payload.node);
-            credentialsModal?.close?.();
+            if (!credentialsModal.hasUnsavedChanges()) await credentialsModal.close();
+            else document.getElementById('credentialImportStatus').textContent = 'Submitted credentials were imported. Newer input is still unsaved.';
         } catch (error) {
+            document.getElementById('credentialImportStatus').textContent = credentialPersistence.requiresReload
+                ? 'The import could not be confirmed. Reload before trying again.' : 'The import was not started. Review the form.';
             await showWizardError(error);
         }
     });

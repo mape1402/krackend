@@ -270,6 +270,9 @@ public sealed class IndexModel : PageModel
         }
     }
 
+    /// <summary>
+    /// Imports a credential package and acknowledges completion without returning its contents.
+    /// </summary>
     public async Task<IActionResult> OnPostWizardImportCredentialsAsync(CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(Credentials.RuntimeNodeId) ||
@@ -289,6 +292,7 @@ public sealed class IndexModel : PageModel
             return new JsonResult(new
             {
                 message = "Credentials imported.",
+                imported = true,
                 node = ToClientNode(await GetRuntimeNode(Credentials.RuntimeNodeId, cancellationToken))
             });
         }

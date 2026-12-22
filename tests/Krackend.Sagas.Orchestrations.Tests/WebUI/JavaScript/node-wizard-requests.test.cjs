@@ -28,6 +28,7 @@ function client(nodeId = 'node-A') {
     return {
         requests, response, calls, form: { action: '/wizard', values: { id: nodeId, name: 'saved input', __RequestVerificationToken: 'fixture' } },
         hidden: () => hidden,
+        selectNode(value) { nodeId = value; },
         succeed(payload = { node: { id: nodeId || 'created-A' } }, ok = true) { response.resolve({ ok, text: async () => JSON.stringify(payload) }); }
     };
 }
@@ -153,4 +154,18 @@ test('changing the form destination during capture cannot redirect its posted fi
         page.form.action = 'https://other.invalid/wizard'; return () => true;
     });
     assert.equal(page.calls[0].url, '/wizard'); page.succeed(); await pending;
+});
+
+test('a node identity change without explicit invalidation still rejects the previous response', async () => {
+    const page = client(), pending = page.requests.post(page.form);
+    page.selectNode('node-B'); page.succeed({ node: { id: 'node-A' } });
+    await assert.rejects(pending, error => error.name === 'StaleWizardResponseError');
+    assert.equal(page.calls.length, 1);
+});
+
+test('a declared reconciliation gate survives UI invalidation and blocks another transport', async () => {
+    const page = client(); page.requests.requireReload(); page.requests.invalidate();
+    assert.equal(page.requests.requiresReload, true);
+    await assert.rejects(page.requests.post(page.form), /Reload this page/);
+    assert.equal(page.calls.length, 0);
 });
