@@ -2,6 +2,7 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using NSubstitute;
+using System.Text.Json;
 using TeamsIndexModel = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Security.Areas.OrchestratorSecurity.Pages.Teams.IndexModel;
 
 namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
@@ -141,6 +142,9 @@ public sealed class ControlPlaneTeamsPageModelTests
         var json = Assert.IsType<JsonResult>(result);
         var rows = Assert.IsAssignableFrom<IReadOnlyCollection<TeamMemberModel>>(json.Value);
         Assert.Single(rows);
+        using var payload = JsonDocument.Parse(JsonSerializer.Serialize(json.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        Assert.Equal("ExternalUnverified", payload.RootElement[0].GetProperty("identityStatus").GetString());
+        Assert.Equal("External / unverified", payload.RootElement[0].GetProperty("identityStatusLabel").GetString());
     }
 
     [Fact]
