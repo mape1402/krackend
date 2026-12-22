@@ -1553,6 +1553,9 @@
             const requestedTimeoutTicks = Math.max(1, requestedTimeoutSeconds) * 10000000;
             if (timeout.state.value && (!Number.isFinite(requestedTimeoutSeconds) || requestedTimeoutTicks > 9223372036854775808))
                 throw new Error('Capture a finite timeout within the supported duration range.');
+            const requestedTimeoutBehavior = timeoutBehavior.value;
+            if (timeout.state.value && !['Fail', 'Wait', 'Reconcile'].includes(requestedTimeoutBehavior))
+                throw new Error('Select a supported timeout behavior.');
             if (version.value !== '' && (!/^\d+\.\d+\.\d+$/.test(version.value)
                 || version.value.split('.').some(part => !Number.isSafeInteger(Number(part)) || Number(part) > 2147483647)))
                 throw new Error('Capture a messaging version with three whole-number parts between 0 and 2147483647.');
@@ -1584,7 +1587,7 @@
                 hasRetryPolicy: retry.state.value, retryMaxRetries: Number(retries.value || 0),
                 retryStrategyType: retryStrategy.value, retryDelaySeconds, retryableErrorCodes: retryCodes.value(), retryStopOnNonRetryableError: retryStop.checked,
                 hasTimeoutPolicy: timeout.state.value, timeoutSeconds: requestedTimeoutSeconds,
-                timeoutBehavior: timeoutBehavior.value, timeoutFailErrorCode: timeoutError.value,
+                timeoutBehavior: requestedTimeoutBehavior, timeoutFailErrorCode: timeoutError.value,
                 timeoutWaitSeconds: Number(timeoutWait.value || 15), timeoutAction: timeoutAction.value,
                 timeoutReconcileRetryStrategyType: reconcileStrategy.value, timeoutReconcileRetries: Number(reconcileRetries.value || 0), timeoutReconcileDelaySeconds: Number(reconcileDelay.value || 0), timeoutReconcileRetryableErrorCodes: reconcileCodes.value(),
                 relations: [...selectedRelations], activationPolicy: activation.value
@@ -1592,6 +1595,7 @@
                 const applied = result.applied;
                 const delayTicks = Math.max(0, sent.retryDelaySeconds) * 10000000;
                 const timeoutTicks = Math.max(1, sent.timeoutSeconds) * 10000000;
+                const hasTimeoutFailureCode = /[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u.test(sent.timeoutFailErrorCode);
                 return applied?.contract === 'compensation-task-overview-v1'
                     && applied.id === result.id && applied.stageId === sent.stageId && applied.versionId === sent.versionId
                     && applied.key === sent.key.trim() && applied.name === (sent.name.trim() || sent.key.trim())
@@ -1642,7 +1646,14 @@
                     && result.timeoutApplied.versionId === applied.versionId
                     && result.timeoutApplied.hasTimeoutPolicy === sent.hasTimeoutPolicy
                     && result.timeoutApplied.timeoutTicks === (sent.hasTimeoutPolicy
-                        ? timeoutTicks === 9223372036854775808 ? '9223372036854775807' : Math.trunc(timeoutTicks).toFixed(0) : null);
+                        ? timeoutTicks === 9223372036854775808 ? '9223372036854775807' : Math.trunc(timeoutTicks).toFixed(0) : null)
+                    && result.timeoutBehaviorApplied?.contract === 'compensation-task-timeout-behavior-v1'
+                    && result.timeoutBehaviorApplied.id === result.id && result.timeoutBehaviorApplied.stageId === applied.stageId
+                    && result.timeoutBehaviorApplied.versionId === applied.versionId
+                    && result.timeoutBehaviorApplied.hasTimeoutPolicy === sent.hasTimeoutPolicy
+                    && result.timeoutBehaviorApplied.behavior === (sent.hasTimeoutPolicy ? sent.timeoutBehavior : '')
+                    && result.timeoutBehaviorApplied.failureCode === (sent.hasTimeoutPolicy && sent.timeoutBehavior === 'Fail'
+                        ? hasTimeoutFailureCode ? sent.timeoutFailErrorCode : 'TIMEOUT' : null);
             });
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);

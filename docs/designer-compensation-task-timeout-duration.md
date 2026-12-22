@@ -1,5 +1,9 @@
 # Compensation task timeout duration receipt
 
+The current client also requires the independent mode/applicable failure-code
+receipt in designer-compensation-task-timeout-behavior.md, bringing the combined
+requirement to nine. The duration contract below is unchanged.
+
 SaveCompensationTask returns timeoutApplied with contract
 compensation-task-timeout-duration-v1. Its six members bind actual task, stage
 and plan-version identities and built policy presence to actual Timeout.Value.Ticks
@@ -19,10 +23,10 @@ An active duration must be finite and in range before transport; no raw control
 value is rewritten. Disabled policy returns null ticks and does not acknowledge
 inactive raw timeout fields, including an oversized finite value.
 
-All eight bounded client receipts are required. Every duration member and
-identity must match. An older seven-receipt or mismatched response retains the
+All nine current bounded client receipts are required. Every duration member and
+identity must match. A missing-duration or mismatched response retains the
 draft and possible-write reconciliation state without projection, close or
-success. Each negative test supplies the other seven valid receipts. Existing
+success. Each negative test supplies the other eight valid receipts. Existing
 owner/context, pending, first-transport checkpoint, newer-field and all matched
 projection fences remain; no whole-form baseline is acknowledged.
 

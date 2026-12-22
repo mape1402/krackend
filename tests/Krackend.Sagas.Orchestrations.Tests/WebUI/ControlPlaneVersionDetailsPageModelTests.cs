@@ -26,6 +26,105 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    /// <summary>Confirms built timeout mode and its applicable failure-code scope across create and edit.</summary>
+    [Theory]
+    [InlineData("Fail", "Fail", false)]
+    [InlineData("Wait", "Wait", true)]
+    [InlineData("Reconcile", "Reconcile", false)]
+    [InlineData("unknown", "Fail", true)]
+    [InlineData("999", "Fail", false)]
+    public async Task CompensationTaskDeclaresItsBuiltTimeoutBehavior(string selection, string expected, bool editing)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = editing ? CreateCompensationTask(stage, "old") : null;
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), TaskId = task?.Id.ToString() ?? "",
+            Key = "recovery.key", Topic = "commands.recover", HasTimeoutPolicy = true, TimeoutBehavior = selection, TimeoutFailErrorCode = " explicit code "
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("timeoutBehaviorApplied");
+        Assert.Equal("compensation-task-timeout-behavior-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.True(applied.GetProperty("hasTimeoutPolicy").GetBoolean());
+        Assert.Equal(expected, applied.GetProperty("behavior").GetString());
+        Assert.Equal(expected, Assert.Single(stage.TaskDefinitions).TimeoutPolicy!.TimeoutBehavior.ToString());
+        if (expected == "Fail") Assert.Equal(" explicit code ", applied.GetProperty("failureCode").GetString());
+        else Assert.Equal(JsonValueKind.Null, applied.GetProperty("failureCode").ValueKind);
+    }
+
+    /// <summary>Preserves explicit failure text and the existing .NET whitespace fallback.</summary>
+    [Theory]
+    [InlineData("", "TIMEOUT")]
+    [InlineData(" ", "TIMEOUT")]
+    [InlineData("\u0085\t", "TIMEOUT")]
+    [InlineData(" \u3000 ", "TIMEOUT")]
+    [InlineData("\uFEFF", "\uFEFF")]
+    [InlineData(" explicit code ", " explicit code ")]
+    public async Task CompensationTaskTimeoutReceiptConfirmsTheBuiltFailureCode(string code, string expected)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasTimeoutPolicy = true, TimeoutBehavior = "Fail", TimeoutFailErrorCode = code
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        Assert.Equal(expected, document.RootElement.GetProperty("timeoutBehaviorApplied").GetProperty("failureCode").GetString());
+        Assert.Equal(expected, Assert.IsType<FailTimeoutBehaviorPolicy>(Assert.Single(stage.TaskDefinitions).TimeoutPolicy!.TimeoutBehaviorPolicy).ErrorCode);
+    }
+
+    /// <summary>Leaves inactive timeout mode and failure-code inputs unacknowledged after policy removal.</summary>
+    [Fact]
+    public async Task CompensationTaskDisabledTimeoutHasNoEffectiveBehaviorOrFailureCode()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = CreateCompensationTask(stage, "old"); task.TimeoutPolicy = new TimeoutPolicy { Timeout = Duration.FromSeconds(5) };
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), TaskId = task.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasTimeoutPolicy = false, TimeoutBehavior = "inactive", TimeoutFailErrorCode = "retained raw"
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("timeoutBehaviorApplied");
+        Assert.False(applied.GetProperty("hasTimeoutPolicy").GetBoolean());
+        Assert.Equal("", applied.GetProperty("behavior").GetString());
+        Assert.Equal(JsonValueKind.Null, applied.GetProperty("failureCode").ValueKind);
+        Assert.Null(task.TimeoutPolicy);
+    }
+
+    /// <summary>Retains the captured built mode and failure text across caller and repository changes.</summary>
+    [Fact]
+    public async Task CompensationTaskTimeoutBehaviorReceiptRetainsItsCapturedScopeAcrossAwaits()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasTimeoutPolicy = true, TimeoutBehavior = "Fail", TimeoutFailErrorCode = " original "
+        };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        { request.TimeoutBehavior = "Wait"; request.TimeoutFailErrorCode = "changed"; request.HasTimeoutPolicy = false; return Task.FromResult(plan); });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            var policy = Assert.Single(stage.TaskDefinitions).TimeoutPolicy!;
+            policy.TimeoutBehavior = TimeoutBehavior.Reconcile;
+            Assert.IsType<FailTimeoutBehaviorPolicy>(policy.TimeoutBehaviorPolicy).ErrorCode = "repository-mutation";
+            return Task.CompletedTask;
+        });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("timeoutBehaviorApplied");
+        Assert.Equal("Fail", applied.GetProperty("behavior").GetString());
+        Assert.Equal(" original ", applied.GetProperty("failureCode").GetString());
+    }
+
     /// <summary>Confirms built timeout ticks after the existing minimum and duration conversion.</summary>
     [Theory]
     [InlineData(-3d, 10000000L)]

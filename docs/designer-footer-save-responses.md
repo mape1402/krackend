@@ -1,8 +1,12 @@
 # Modern editor footer JSON responses
 
+Compensation tasks additionally require the timeout mode/applicable failure-code
+receipt in designer-compensation-task-timeout-behavior.md. All nine current
+client receipts are required; wait/action/reconcile fields remain separate.
+
 Compensation tasks additionally require the bounded timeout-presence/tick receipt
-in designer-compensation-task-timeout-duration.md. All eight current client
-receipts are required. Timeout behavior/action/reconcile configuration and the
+in designer-compensation-task-timeout-duration.md as part of that combined
+requirement. Action/reconcile configuration and the
 independent server-only retry-code receipt remain separate scopes.
 
 Compensation tasks also require the request/response payload validation receipt
@@ -13,14 +17,14 @@ validation execution or whole-form clean acknowledgement.
 Their bounded messaging destination receipt is documented in
 designer-compensation-task-messaging.md. It additionally confirms built topic,
 nullable routing scope and semantic version, without qualifying schema/provider
-resolution or actual message dispatch. All five task receipts are required.
+resolution or actual message dispatch. This receipt remains required.
 
 The additional bounded retry controls are documented in
-designer-compensation-task-retry-controls.md. All six task receipts are required;
+designer-compensation-task-retry-controls.md. This receipt remains required;
 retry delay/error-code selection and runtime retry execution remain separate.
 
 The fixed-delay tick receipt is documented in
-designer-compensation-task-retry-delay.md. All seven task receipts are required;
+designer-compensation-task-retry-delay.md. This receipt remains required;
 error-code selection and actual retry scheduling/execution remain separate.
 
 The five footer factories (six forward/compensation paths) now use a dedicated

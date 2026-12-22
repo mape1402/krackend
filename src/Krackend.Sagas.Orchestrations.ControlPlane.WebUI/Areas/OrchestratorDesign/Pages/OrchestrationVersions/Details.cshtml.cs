@@ -1970,6 +1970,13 @@ public sealed class DetailsModel : PageModel
             hasTimeoutPolicy = task.TimeoutPolicy is not null,
             timeoutTicks = task.TimeoutPolicy?.Timeout.Value.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture)
         };
+        var timeoutBehaviorApplied = new
+        {
+            contract = "compensation-task-timeout-behavior-v1", applied.id, applied.stageId, applied.versionId,
+            hasTimeoutPolicy = task.TimeoutPolicy is not null,
+            behavior = task.TimeoutPolicy?.TimeoutBehavior.ToString() ?? string.Empty,
+            failureCode = task.TimeoutPolicy?.TimeoutBehaviorPolicy is FailTimeoutBehaviorPolicy timeoutFailure ? timeoutFailure.ErrorCode : null
+        };
         var validationApplied = new
         {
             contract = "compensation-task-validation-v1", applied.id, applied.stageId, applied.versionId,
@@ -1981,7 +1988,7 @@ public sealed class DetailsModel : PageModel
             responseValidationErrorCode = messagingConfiguration.ResponseValidation?.ErrorCode ?? string.Empty
         };
         await _compensationPlanRepository.Upsert(plan, cancellationToken);
-        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied, validationApplied, messagingApplied, retryApplied, retryDelayApplied, retryCodesApplied, timeoutApplied });
+        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied, validationApplied, messagingApplied, retryApplied, retryDelayApplied, retryCodesApplied, timeoutApplied, timeoutBehaviorApplied });
     }
 
     /// <summary>Creates a parallel lane in one compensation stage.</summary>
