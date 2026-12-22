@@ -27,6 +27,73 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
     [Theory]
+    [InlineData(false, "FireAndForget", "Stop")]
+    [InlineData(true, "FireAndForget", "Continue")]
+    [InlineData(false, "FireAndWaitCallback", "Stop")]
+    [InlineData(true, "FireAndWaitCallback", "Continue")]
+    public async Task CompensationTaskDeclaresItsAppliedDispatchAndErrorPolicy(bool editing, string dispatch, string onError)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = editing ? CreateCompensationTask(stage, "old") : null;
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), TaskId = task?.Id.ToString() ?? "",
+            Key = "recovery.key", Topic = "commands.recover", DispatchType = dispatch, OnErrorPolicy = onError
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("executionApplied");
+        Assert.Equal("compensation-task-execution-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.Equal(dispatch, applied.GetProperty("dispatchType").GetString());
+        Assert.Equal(onError, applied.GetProperty("onErrorPolicy").GetString());
+        Assert.Equal(dispatch, Assert.Single(stage.TaskDefinitions).DispatchType.ToString());
+        Assert.Equal(onError, Assert.Single(stage.TaskDefinitions).OnErrorPolicy.ToString());
+    }
+
+    [Fact]
+    public async Task CompensationTaskDispatchReceiptRetainsLegacyEnumFallbacks()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", DispatchType = "Unknown", OnErrorPolicy = "Unknown"
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("executionApplied");
+        Assert.Equal("FireAndForget", applied.GetProperty("dispatchType").GetString());
+        Assert.Equal("Stop", applied.GetProperty("onErrorPolicy").GetString());
+    }
+
+    [Fact]
+    public async Task CompensationTaskDispatchReceiptRetainsItsCapturedScopeAcrossAwaits()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", DispatchType = "FireAndWaitCallback", OnErrorPolicy = "Continue"
+        };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        { request.DispatchType = "FireAndForget"; request.OnErrorPolicy = "Stop"; return Task.FromResult(plan); });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            var task = Assert.Single(stage.TaskDefinitions); task.DispatchType = TaskDispatchType.FireAndForget;
+            task.OnErrorPolicy = OnErrorPolicy.Stop; return Task.CompletedTask;
+        });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("executionApplied");
+        Assert.Equal("FireAndWaitCallback", applied.GetProperty("dispatchType").GetString());
+        Assert.Equal("Continue", applied.GetProperty("onErrorPolicy").GetString());
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]

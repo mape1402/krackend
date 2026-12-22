@@ -48,6 +48,10 @@ The separate compensation-task condition/transformation receipt is documented
 in designer-compensation-task-gates.md. Both task receipts are required; retry/
 timeout and the other configuration/relationship scopes remain unqualified.
 
+Compensation-task dispatch/error choices additionally require
+designer-compensation-task-execution.md. All three bounded task receipts are
+required; none represents complete configuration or runtime delivery proof.
+
 Each footer captures page origin/location and its endpoint configuration when
 constructed. Changes before its callback deny transport; changes while the save
 is awaited prevent the old result from starting projection. Existing attached

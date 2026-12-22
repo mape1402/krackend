@@ -9,6 +9,10 @@ effective fields before Upsert, so changes to the request or repository model
 across those awaits cannot relabel them. Existing overview, draft, membership,
 unique-key, actor/auth/CSRF, configuration, policy and relation/order rules remain.
 
+The current modern callback additionally requires the separate dispatch/error
+receipt documented in designer-compensation-task-execution.md. The overview
+and condition/transformation contracts themselves remain unchanged.
+
 Existing DSL semantics are retained. A disabled condition has empty effective
 text; an enabled blank condition builds true, while a nonblank expression retains
 exact whitespace. A disabled transformation has empty effective text. An enabled

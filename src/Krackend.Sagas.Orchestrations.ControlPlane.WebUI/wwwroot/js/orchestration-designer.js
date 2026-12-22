@@ -1542,6 +1542,8 @@
 
         form.append(editorFooter(taskId ? 'Save task' : 'Create task', async permit => {
             if (taskKind.value !== 'Messaging') throw new Error('Select a supported compensation task kind.');
+            if (!['FireAndForget', 'FireAndWaitCallback'].includes(dispatch.value)) throw new Error('Select a supported dispatch type.');
+            if (!['Stop', 'Continue'].includes(onError.value)) throw new Error('Select a supported compensation error policy.');
             if (!key.value.trim()) throw new Error('Capture the task key.');
             if (taskKind.value === 'Messaging' && !topic.value.trim()) throw new Error('Capture the messaging destination.');
             if (taskKind.value === 'Http' && (!httpBase.value.trim() || !httpPath.value.trim())) throw new Error('Capture the HTTP base URL variable and relative path.');
@@ -1588,7 +1590,11 @@
                     && result.gateApplied.conditionExpression === (sent.hasExecutionCondition
                         ? sent.conditionExpression.trim() ? sent.conditionExpression : 'true' : '')
                     && result.gateApplied.hasTransformation === sent.hasTransformation
-                    && result.gateApplied.transformationDsl === (sent.hasTransformation && sent.transformationDsl.trim() ? sent.transformationDsl : '');
+                    && result.gateApplied.transformationDsl === (sent.hasTransformation && sent.transformationDsl.trim() ? sent.transformationDsl : '')
+                    && result.executionApplied?.contract === 'compensation-task-execution-v1'
+                    && result.executionApplied.id === result.id && result.executionApplied.stageId === applied.stageId
+                    && result.executionApplied.versionId === applied.versionId
+                    && result.executionApplied.dispatchType === sent.dispatchType && result.executionApplied.onErrorPolicy === sent.onErrorPolicy;
             });
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);

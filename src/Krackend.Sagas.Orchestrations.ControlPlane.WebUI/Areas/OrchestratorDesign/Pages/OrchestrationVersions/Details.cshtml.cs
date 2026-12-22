@@ -1803,6 +1803,7 @@ public sealed class DetailsModel : PageModel
             Notes = request.Notes?.Trim() ?? string.Empty, request.IsEnabled
         };
         var gates = new { request.HasExecutionCondition, request.ConditionExpression, request.HasTransformation, request.TransformationDsl };
+        var execution = new { request.DispatchType, request.OnErrorPolicy };
         var plan = await GetEditableCompensationPlanAsync(request.OrchestrationId, request.VersionId, cancellationToken);
         var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == ParseId(overview.StageId));
         if (stage is null) return NotFound();
@@ -1851,7 +1852,7 @@ public sealed class DetailsModel : PageModel
         task.Kind = TaskKind.Messaging;
         var configurationError = ValidateCompensationTaskConfiguration(request, task.Kind);
         if (configurationError is not null) return BadRequest(configurationError);
-        task.DispatchType = ParseEnum(request.DispatchType, TaskDispatchType.FireAndForget);
+        task.DispatchType = ParseEnum(execution.DispatchType, TaskDispatchType.FireAndForget);
         task.Configuration = BuildExplicitCompensationTaskConfiguration(
             request,
             task.Kind,
@@ -1859,7 +1860,7 @@ public sealed class DetailsModel : PageModel
             _defaultSchemaRegistryProviderKey);
         task.ParallelGroupId = selectedGroup;
         task.ExecutionMode = selectedGroup.HasValue ? TaskExecutionMode.Parallel : TaskExecutionMode.Sequential;
-        task.OnErrorPolicy = ParseEnum(request.OnErrorPolicy, OnErrorPolicy.Stop);
+        task.OnErrorPolicy = ParseEnum(execution.OnErrorPolicy, OnErrorPolicy.Stop);
         task.IsEnabled = overview.IsEnabled;
         task.HasExecutionCondition = gates.HasExecutionCondition;
         task.ExecutionCondition = gates.HasExecutionCondition ? BuildExecutionCondition(gates.ConditionExpression) : null;
@@ -1904,8 +1905,13 @@ public sealed class DetailsModel : PageModel
             hasTransformation = task.HasTransformation,
             transformationDsl = task.Transformation?.Configuration is DslTransformationConfiguration transformation ? transformation.Dsl ?? string.Empty : string.Empty
         };
+        var executionApplied = new
+        {
+            contract = "compensation-task-execution-v1", applied.id, applied.stageId, applied.versionId,
+            dispatchType = task.DispatchType.ToString(), onErrorPolicy = task.OnErrorPolicy.ToString()
+        };
         await _compensationPlanRepository.Upsert(plan, cancellationToken);
-        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied });
+        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied });
     }
 
     /// <summary>Creates a parallel lane in one compensation stage.</summary>
