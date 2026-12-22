@@ -9,11 +9,13 @@ const vm = require('node:vm');
 const packageRoot = process.env.NUGET_PACKAGES || path.join(os.homedir(), '.nuget', 'packages');
 const layout = fs.readFileSync(path.join(packageRoot, 'zoorce.web.ui.layout', '1.4.0', 'staticwebassets', 'js', 'zoorce-layout.js'), 'utf8');
 const messages = fs.readFileSync(path.resolve(__dirname, '../../../../src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/js/orchestrator-messages.js'), 'utf8');
+const designer = fs.readFileSync(path.resolve(__dirname, '../../../../src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/wwwroot/js/orchestration-designer.js'), 'utf8');
 
 function createPage() {
     let focusCalls = 0;
     let blockingHosts = 0;
     const timers = [];
+    const legacyToasts = [];
     const element = tag => ({
         tag, children: [], dataset: {}, attributes: {}, listeners: {}, textContent: '',
         classList: { contains() { return false; }, add() {}, remove() {} },
@@ -27,8 +29,8 @@ function createPage() {
     const stack = element('div');
     const document = {
         readyState: 'complete', documentElement: { dataset: { zoorceTheme: 'light' } },
-        body: { appendChild() { blockingHosts++; } },
-        querySelector(selector) { return selector === '[data-z-toast-stack]' ? stack : null; },
+        body: { appendChild() { blockingHosts++; }, append(element) { legacyToasts.push(element); } },
+        querySelector(selector) { return selector === '[data-z-toast-stack]' ? stack : selector === '[data-roadmap-toast]' ? legacyToasts[0] || null : null; },
         querySelectorAll() { return []; }, getElementById() { return null; },
         createElement: element, addEventListener() {}, removeEventListener() {}, dispatchEvent() {}
     };
@@ -41,7 +43,10 @@ function createPage() {
     const context = vm.createContext({ document, window, localStorage: { getItem() { return null; } }, CustomEvent: class {} });
     vm.runInContext(layout, context);
     vm.runInContext(messages, context);
-    return { window, stack, timers, focusCalls: () => focusCalls, blockingHosts: () => blockingHosts };
+    const notify = designer.slice(designer.indexOf('const notify ='), designer.indexOf('const confirmAction ='));
+    vm.runInContext(notify.replace('const notify =', 'this.designerNotify ='), context);
+    return { window, stack, timers, legacyToasts, designerNotify: context.designerNotify,
+        focusCalls: () => focusCalls, blockingHosts: () => blockingHosts };
 }
 
 test('consumer success renders a nonblocking encoded toast through published Zoorce Layout 1.4.0', async () => {
@@ -67,4 +72,40 @@ test('success remains visible and dismissible when returned from an awaited cons
     page.timers.find(timer => timer.duration === 180).callback();
     assert.equal(toast.removed, true);
     assert.equal(page.blockingHosts(), 0);
+});
+
+test('actual designer success uses the same published nonblocking toast without a second local notification', async () => {
+    const page = createPage(); page.designerNotify('<stage> saved.', 'success');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(page.stack.children.length, 1); assert.equal(page.legacyToasts.length, 0);
+    const toast = page.stack.children[0];
+    assert.equal(toast.className, 'z-toast z-toast-success');
+    assert.equal(toast.children[1].children[1].textContent, '<stage> saved.');
+    assert.equal(page.focusCalls(), 0); assert.equal(page.blockingHosts(), 0);
+});
+
+test('a legacy designer host without the shared adapter retains visible local success feedback', () => {
+    const page = createPage(); delete page.window.OrchestratorMessages;
+    page.designerNotify('Task saved.', 'success');
+    assert.equal(page.stack.children.length, 0); assert.equal(page.legacyToasts.length, 1);
+    assert.equal(page.legacyToasts[0].textContent, 'Task saved.'); assert.equal(page.legacyToasts[0].hidden, false);
+});
+
+test('designer warnings retain their existing feedback without entering a blocking message', () => {
+    const page = createPage(); page.designerNotify('Clipboard unavailable.', 'warning');
+    assert.equal(page.stack.children.length, 0); assert.equal(page.legacyToasts[0].dataset.tone, 'warning');
+    assert.equal(page.blockingHosts(), 0);
+});
+
+test('a synchronous notification failure cannot reject the completed designer operation', () => {
+    const page = createPage(); page.window.OrchestratorMessages.notify = () => { throw new Error('private rendering details'); };
+    assert.doesNotThrow(() => page.designerNotify('Task saved.', 'success'));
+    assert.equal(page.legacyToasts.length, 0);
+});
+
+test('an asynchronous notification failure cannot reject or repeat the completed designer operation', async () => {
+    const page = createPage(); let attempts = 0;
+    page.window.OrchestratorMessages.notify = () => { attempts++; return Promise.reject(new Error('private rendering details')); };
+    page.designerNotify('Task saved.', 'success'); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(attempts, 1); assert.equal(page.legacyToasts.length, 0);
 });
