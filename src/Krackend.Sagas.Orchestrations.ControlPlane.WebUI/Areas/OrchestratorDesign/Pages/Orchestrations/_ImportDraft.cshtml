@@ -1,5 +1,5 @@
 @model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Orchestrations.DetailsModel
-<form id="importDraftForm" method="post" enctype="multipart/form-data" asp-page-handler="ImportDraft" data-orchestrator-validate="true" data-orchestrator-busy="true" data-busy-title="Importing draft" data-busy-message="Krackend is validating the package and building a local Draft.">
+<form id="importDraftForm" method="post" enctype="multipart/form-data" asp-page-handler="ImportDraft" data-inspect-url="@Url.Page(null, "InspectImport")" data-orchestrator-validate="true" data-orchestrator-busy="true" data-busy-title="Importing draft" data-busy-message="Krackend is validating the package and building a local Draft.">
     <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
     <div class="d-grid gap-3">
         <div>

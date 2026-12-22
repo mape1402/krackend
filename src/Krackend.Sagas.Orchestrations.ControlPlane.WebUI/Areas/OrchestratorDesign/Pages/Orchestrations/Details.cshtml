@@ -77,32 +77,14 @@
 @section Scripts {
 <script src="~/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestrator-version-properties-requests.js" asp-append-version="true"></script>
 <script src="~/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestrator-versions.js" asp-append-version="true"></script>
+<script src="~/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestrator-import-inspection.js" asp-append-version="true"></script>
+<script src="~/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestrator-import-draft.js" asp-append-version="true"></script>
 <script>
 document.getElementById('version-actions-dial')?.addEventListener('zoorce:speed-dial:select', event => {
     if (event.detail.value === 'create-draft') document.getElementById('createDraftForm')?.requestSubmit();
     if (event.detail.value === 'import-draft') document.getElementById('importDraftModal')?.open?.(event.currentTarget);
 });
 
-(() => {
-    const input = document.getElementById('importPackage');
-    const message = document.getElementById('importPackageInspection');
-    const submit = document.getElementById('importDraftSubmit');
-    if (!input || !message || !submit) return;
-    input.addEventListener('change', async () => {
-        submit.disabled = true;
-        if (!input.files?.length) { message.textContent = ''; return; }
-        message.textContent = 'Checking package…';
-        const data = new FormData(); data.append('importPackage', input.files[0]);
-        const token = document.querySelector('#version-catalog-token input[name="__RequestVerificationToken"]')?.value;
-        try {
-            const response = await fetch('@Url.Page(null, "InspectImport")', { method: 'POST', headers: token ? { RequestVerificationToken: token } : {}, body: data });
-            const result = await response.json();
-            message.textContent = result.message || 'Package could not be inspected.';
-            message.classList.toggle('od-import-invalid', !result.isValid);
-            submit.disabled = !result.isValid;
-        } catch { message.textContent = 'Package could not be inspected.'; message.classList.add('od-import-invalid'); }
-    });
-})();
 </script>
 }
 
