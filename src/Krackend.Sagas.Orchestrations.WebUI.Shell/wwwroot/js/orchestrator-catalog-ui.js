@@ -60,9 +60,10 @@
         return icon;
     };
     /** Creates persistent loading, empty and error feedback for one catalog region. */
-    const createFeedback = ({ region, status, empty, more, label = 'records', progressTemplate, progressHost }) => {
-        const progress = progressTemplate?.cloneNode(true);
-        if (progress) {
+    const createFeedback = ({ region, status, empty, more, label = 'records', progress: existingProgress, progressTemplate, progressHost,
+        emptyText = `No ${label} yet.`, noResultsText = `No matching ${label}. Try another search.` }) => {
+        const progress = existingProgress ?? progressTemplate?.cloneNode(true);
+        if (progress && !existingProgress) {
             progress.removeAttribute('data-grid-loading');
             progress.removeAttribute('id');
             progress.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
@@ -85,11 +86,11 @@
                 if (more) more.hidden = true;
                 status.textContent = query.trim() ? 'Searching…' : `Loading ${label}…`;
             },
-            complete(query, count) {
+            complete(query, count, note = '') {
                 finish();
                 if (empty) empty.hidden = true;
-                status.textContent = count > 0 ? '' : query.trim()
-                    ? `No matching ${label}. Try another search.` : `No ${label} yet.`;
+                const message = count > 0 ? '' : query.trim() ? noResultsText : emptyText;
+                status.textContent = [message, note].filter(Boolean).join(' ');
             },
             fail(message) {
                 finish();
