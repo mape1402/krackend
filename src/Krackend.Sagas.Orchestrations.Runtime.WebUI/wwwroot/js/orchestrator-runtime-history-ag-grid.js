@@ -2,8 +2,6 @@
     const root = document.querySelector('[data-instance-history]');
     if (!root) return;
     const grid = root.querySelector('#historyGrid');
-    if (!window.agGrid) { grid.textContent = 'The history grid could not load.'; return; }
-    const inspector = window.KrackendInstanceInspector.create(root, root.querySelector('[data-workspace]'));
 
     const form = root.querySelector('[data-history-filters]');
     const from = root.querySelector('[data-history-from]');
@@ -15,9 +13,15 @@
     const error = root.querySelector('[data-history-error]');
     const message = root.querySelector('[data-history-message]');
     const count = root.querySelector('[data-history-count]');
+    const feedback = window.KrackendCatalogUI.createFeedback({ region: root, status: message, label: 'history',
+        progress: root.querySelector('[data-history-loading]'), emptyText: 'No instances in the selected period.',
+        noResultsText: 'No instances match these filters.' });
+    if (!window.agGrid) { feedback.fail('The history grid could not load.'); return; }
+    const inspector = window.KrackendInstanceInspector.create(root, root.querySelector('[data-workspace]'));
     let active = { from: from.value, through: '', orchestration: '', version: '', status: '', search: '' };
-    let revision = 0, searchTimer, closed = false;
-    const requests = new Set();
+    let revision = 0, searchTimer, closed = false, searchPending = false, loadedRows = 0;
+    const requests = new Map();
+    feedback.pending();
     const escape = text => String(text ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const date = value => {
         if (!value) return '—';
@@ -51,27 +55,38 @@
         return url;
     }
     const datasource = { getRows: async params => {
+        if (closed) return;
+        if (searchPending) { params.failCallback(); return; }
         const requestRevision = revision, controller = new AbortController();
-        requests.add(controller);
+        requests.set(controller, requestRevision);
+        feedback.pending(active.search);
         try {
             const response = await fetch(listUrl(params.startRow, params.sortModel), { headers: { Accept: 'application/json' }, signal: controller.signal });
             if (!response.ok) throw new Error('History unavailable');
             const result = await response.json();
-            if (closed || revision !== requestRevision) { params.failCallback(); return; }
+            if (closed) return;
+            if (revision !== requestRevision || controller.signal.aborted) { params.failCallback(); return; }
             const lastRow = result.hasMore === false ? params.startRow + result.items.length : undefined;
             params.successCallback(result.items, lastRow);
+            loadedRows = Math.max(loadedRows, params.startRow + result.items.length);
             count.textContent = result.totalCount == null
                 ? `${(params.startRow + result.items.length).toLocaleString()}${result.hasMore ? '+' : ''} matching instances`
                 : `${Number(result.totalCount).toLocaleString()} matching instances`;
             const versionNote = active.version ? 'Instances without a recorded version cannot match the version filter.' : '';
-            message.textContent = result.items.length ? versionNote : ['No instances match these filters.', versionNote].filter(Boolean).join(' ');
+            feedback.complete([active.search, active.orchestration, active.version, active.status].join(' '), loadedRows, versionNote);
         } catch (exception) {
-            params.failCallback();
+            if (!closed) params.failCallback();
             if (!closed && revision === requestRevision && exception.name !== 'AbortError') {
                 count.textContent = '';
-                message.textContent = 'Unable to load history. Try applying the filters again.';
+                feedback.fail('Unable to load history. Try applying the filters again.');
             }
-        } finally { requests.delete(controller); }
+        } finally {
+            requests.delete(controller);
+            if (!closed && revision === requestRevision) {
+                if (searchPending || [...requests.values()].some(requestGeneration => requestGeneration === revision)) feedback.pending(active.search);
+                else feedback.finish();
+            }
+        }
     } };
     const columns = [
         { field: 'orchestrationLabel', headerName: 'Orchestration', pinned: 'left', flex: 1.3, minWidth: 170,
@@ -96,10 +111,13 @@
         onCellKeyDown: event => { if (event.data && event.event?.key === 'Enter' && !event.event.target?.closest('input, button, a')) { event.event.preventDefault(); inspector.open(event.data); } }
     });
     function refresh() {
+        clearTimeout(searchTimer);
+        searchPending = false;
         revision++;
         inspector.close();
-        requests.forEach(controller => controller.abort());
-        message.textContent = ''; count.textContent = '';
+        requests.forEach((_, controller) => controller.abort());
+        loadedRows = 0;
+        feedback.pending(active.search); count.textContent = '';
         api.setGridOption('datasource', datasource);
     }
     function clearValidation() {
@@ -125,12 +143,17 @@
     });
     search.addEventListener('input', () => {
         clearTimeout(searchTimer);
-        searchTimer = setTimeout(() => { active = { ...active, search: search.value.trim() }; refresh(); }, 300);
+        revision++;
+        requests.forEach((_, controller) => controller.abort());
+        searchPending = true;
+        active = { ...active, search: search.value.trim() };
+        feedback.pending(active.search);
+        searchTimer = setTimeout(refresh, 300);
     });
     const themeObserver = new MutationObserver(() => api.setGridOption('theme', theme()));
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-bs-theme', 'data-krackend-theme'] });
     window.addEventListener('pagehide', event => {
         if (event.persisted) return;
-        closed = true; clearTimeout(searchTimer); inspector.close(); requests.forEach(controller => controller.abort()); themeObserver.disconnect(); api.destroy();
+        closed = true; clearTimeout(searchTimer); inspector.close(); requests.forEach((_, controller) => controller.abort()); themeObserver.disconnect(); api.destroy();
     });
 })();
