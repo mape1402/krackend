@@ -7,6 +7,7 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Distribution.Enums;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Distribution.Areas.OrchestratorDistribution.Pages.Releases;
 
+/// <summary>Manages reviewed artifact releases and runtime delivery.</summary>
 public sealed class IndexModel : PageModel
 {
     private readonly IReleaseApplicationService _promotionService;
@@ -180,6 +181,10 @@ public sealed class IndexModel : PageModel
             return RedirectToPage(new { OrchestrationId = Input.OrchestrationDefinitionId });
         }
         SelectedArtifact = selectedArtifact;
+
+        if ((selectedArtifact.ArtifactType is "orchestration-version.deprecated" or "orchestration-version.archived") &&
+            !User.Identities.Any(identity => identity.IsAuthenticated))
+            return StatusCode(401, "Sign in before creating a lifecycle release.");
 
         var strategy = NormalizeReleaseStrategy(Input.Strategy);
         if (strategy is null)

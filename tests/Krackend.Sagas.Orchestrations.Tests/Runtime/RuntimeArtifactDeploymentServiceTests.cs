@@ -20,6 +20,82 @@ using NSubstitute;
 
 public sealed class RuntimeArtifactDeploymentServiceTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReviewedLifecycleAppliesOnlyAfterFencingTheConfirmedGeneration(bool archive)
+    {
+        var repository = Substitute.For<IRuntimeArtifactRepository, IRuntimeArtifactLifecycleFenceRepository>();
+        var artifact = CreateRuntimeArtifact("sales.sale.created", Version, "checksum-a", RuntimeOrchestrationArtifactStatus.Ready, 7);
+        artifact.LifecycleStatus = archive ? RuntimeOrchestrationLifecycleStatus.Deprecated : RuntimeOrchestrationLifecycleStatus.Active;
+        repository.GetByVersion(artifact.OrchestrationDefinitionKey, Version, Arg.Any<CancellationToken>()).Returns(artifact);
+        var fence = (IRuntimeArtifactLifecycleFenceRepository)repository;
+        fence.TryFenceLifecycle(artifact.Id, 7, Arg.Any<CancellationToken>()).Returns(true);
+        var context = new RuntimeArtifactApplicationContext();
+        using var reviewed = context.Begin("operator", artifact.Id, 7);
+        var history = new RecordingRuntimeArtifactDeploymentHistoryRepository();
+        var package = CreateLifecyclePackage(artifact.OrchestrationDefinitionKey, Version, "checksum-a", artifact.SourceOrchestrationVersionId,
+            archive ? "orchestration-version.archived" : "orchestration-version.deprecated", archive ? "archive" : "deprecate");
+
+        var result = await CreateService(repository, new RecordingRuntimeArtifactProjectionScheduler(), history: history, applicationContext: context)
+            .DeployAsync(package, "design-a");
+
+        Assert.True(result.Accepted, result.Message);
+        await fence.Received(1).TryFenceLifecycle(artifact.Id, 7, Arg.Any<CancellationToken>());
+        Assert.Equal("operator", Assert.Single(history.Records).AppliedBy);
+        Assert.Equal(archive ? RuntimeOrchestrationLifecycleStatus.Archived : RuntimeOrchestrationLifecycleStatus.Deprecated, artifact.LifecycleStatus);
+    }
+
+    [Theory]
+    [InlineData(false, 8, true)]
+    [InlineData(true, 8, true)]
+    [InlineData(false, 7, false)]
+    [InlineData(true, 7, false)]
+    public async Task ReviewedLifecycleCannotMutateAfterAnInterleavedGenerationChange(bool archive, long loadedGeneration, bool fenceResult)
+    {
+        var repository = Substitute.For<IRuntimeArtifactRepository, IRuntimeArtifactLifecycleFenceRepository>();
+        var artifact = CreateRuntimeArtifact("sales.sale.created", Version, "checksum-a", RuntimeOrchestrationArtifactStatus.Ready, loadedGeneration);
+        artifact.LifecycleStatus = archive ? RuntimeOrchestrationLifecycleStatus.Deprecated : RuntimeOrchestrationLifecycleStatus.Active;
+        var originalLifecycle = artifact.LifecycleStatus;
+        repository.GetByVersion(artifact.OrchestrationDefinitionKey, Version, Arg.Any<CancellationToken>()).Returns(artifact);
+        var fence = (IRuntimeArtifactLifecycleFenceRepository)repository;
+        fence.TryFenceLifecycle(artifact.Id, 7, Arg.Any<CancellationToken>()).Returns(fenceResult);
+        var context = new RuntimeArtifactApplicationContext();
+        using var reviewed = context.Begin("operator", artifact.Id, 7);
+        var history = new RecordingRuntimeArtifactDeploymentHistoryRepository();
+        var package = CreateLifecyclePackage(artifact.OrchestrationDefinitionKey, Version, "checksum-a", Id.New(),
+            archive ? "orchestration-version.archived" : "orchestration-version.deprecated", archive ? "archive" : "deprecate");
+
+        var result = await CreateService(repository, new RecordingRuntimeArtifactProjectionScheduler(), history: history, applicationContext: context)
+            .DeployAsync(package, "design-a");
+
+        Assert.False(result.Accepted);
+        Assert.Equal(originalLifecycle, artifact.LifecycleStatus);
+        Assert.Empty(history.Records);
+        await repository.DidNotReceive().Upsert(Arg.Any<RuntimeOrchestrationArtifact>(), Arg.Any<CancellationToken>());
+        if (loadedGeneration == 7) await fence.Received(1).TryFenceLifecycle(artifact.Id, 7, Arg.Any<CancellationToken>());
+        else await fence.DidNotReceive().TryFenceLifecycle(Arg.Any<Id>(), Arg.Any<long>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReviewedLifecycleFailsClosedWhenStorageCannotFenceTheReviewedState(bool archive)
+    {
+        var repository = new TestRuntimeArtifactDeploymentRepository();
+        var artifact = repository.Add(CreateRuntimeArtifact("sales.sale.created", Version, "checksum-a", RuntimeOrchestrationArtifactStatus.Ready, 7));
+        artifact.LifecycleStatus = archive ? RuntimeOrchestrationLifecycleStatus.Deprecated : RuntimeOrchestrationLifecycleStatus.Active;
+        var context = new RuntimeArtifactApplicationContext();
+        using var reviewed = context.Begin("operator", artifact.Id, 7);
+        var package = CreateLifecyclePackage(artifact.OrchestrationDefinitionKey, Version, "checksum-a", Id.New(),
+            archive ? "orchestration-version.archived" : "orchestration-version.deprecated", archive ? "archive" : "deprecate");
+
+        var result = await CreateService(repository, new RecordingRuntimeArtifactProjectionScheduler(), applicationContext: context).DeployAsync(package, "design-a");
+
+        Assert.False(result.Accepted);
+        Assert.Equal(0, repository.UpsertCount);
+    }
+
     [Fact]
     public async Task RolloutWithoutDurableSchedulerIsRejectedBeforeChangingOwnership()
     {
@@ -505,7 +581,9 @@ public sealed class RuntimeArtifactDeploymentServiceTests
         var scheduler = new RecordingRuntimeArtifactProjectionScheduler();
         var history = new RecordingRuntimeArtifactDeploymentHistoryRepository();
         var versionId = Id.New();
-        var service = CreateService(repository, scheduler, history: history);
+        var context = new RuntimeArtifactApplicationContext();
+        using var actorScope = context.Begin("runtime-operator");
+        var service = CreateService(repository, scheduler, history: history, applicationContext: context);
         var deployed = CreatePackage("sales.sale.created", Version, "checksum-a", versionId);
         deployed.ArtifactType = "orchestration-version.new";
         deployed.ReleaseId = Id.New().ToString();
@@ -540,6 +618,8 @@ public sealed class RuntimeArtifactDeploymentServiceTests
             ["orchestration-version.new", "orchestration-version.deprecated", "orchestration-version.archived"],
             history.Records.Select(x => x.ArtifactType));
         Assert.All(history.Records, record => Assert.NotEqual(string.Empty, record.ReleaseId));
+        Assert.All(history.Records, record => Assert.Equal("runtime-operator", record.AppliedBy));
+        Assert.All(history.Records, record => Assert.Equal("tests", record.PromotedBy));
         Assert.Equal(RuntimeOrchestrationLifecycleStatus.Archived, history.Records.Last().LifecycleStatus);
         Assert.Equal(runtimeArtifact.Id, history.Records.Last().RuntimeOrchestrationArtifactId);
     }
@@ -1159,13 +1239,14 @@ public sealed class RuntimeArtifactDeploymentServiceTests
     }
 
     private static RuntimeArtifactDeploymentService CreateService(
-        TestRuntimeArtifactDeploymentRepository repository,
+        IRuntimeArtifactRepository repository,
         IRuntimeArtifactProjectionScheduler scheduler,
         IRuntimeArtifactCompatibilityValidator? compatibilityValidator = null,
         RecordingRuntimeIngressConfigurationRepository? ingress = null,
         IOrchestrationInstanceRepository? instances = null,
         RecordingRuntimeArtifactDeploymentHistoryRepository? history = null,
-        IRuntimeTriggerClaimRepository? triggerClaims = null)
+        IRuntimeTriggerClaimRepository? triggerClaims = null,
+        RuntimeArtifactApplicationContext? applicationContext = null)
     {
         if (instances is null)
         {
@@ -1182,7 +1263,7 @@ public sealed class RuntimeArtifactDeploymentServiceTests
             new DefaultRuntimeArtifactSerializer(),
             instances,
             history ?? new RecordingRuntimeArtifactDeploymentHistoryRepository(),
-            triggerClaims ?? new RecordingRuntimeTriggerClaimRepository());
+            triggerClaims ?? new RecordingRuntimeTriggerClaimRepository(), applicationContext: applicationContext);
     }
 
     private static RuntimeOrchestrationArtifact CreateRuntimeArtifact(
