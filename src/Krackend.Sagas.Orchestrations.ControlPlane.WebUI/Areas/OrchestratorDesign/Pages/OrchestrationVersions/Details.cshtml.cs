@@ -338,42 +338,57 @@ public sealed class DetailsModel : PageModel
         var condition = request.HasExecutionCondition
             ? BuildExecutionCondition(request.ConditionExpression)
             : null;
+        var stageId = request.StageId;
+        var fields = new
+        {
+            versionId = request.VersionId, key = request.Key.Trim(), name = request.Name.Trim(),
+            description = request.Description?.Trim() ?? string.Empty, isEnabled = request.IsEnabled,
+            hasExecutionCondition = request.HasExecutionCondition, conditionExpression = ConditionExpression(condition)
+        };
         string id;
-        if (string.IsNullOrWhiteSpace(request.StageId))
+        if (string.IsNullOrWhiteSpace(stageId))
         {
             var stages = (await _stageService.GetAll(
-                new GetStageDefinitionsQuery(request.VersionId), cancellationToken)).ToArray();
+                new GetStageDefinitionsQuery(fields.versionId), cancellationToken)).ToArray();
             id = await _stageService.Create(new CreateStageDefinitionCommand(
-                request.VersionId,
-                request.Key.Trim(),
-                request.Name.Trim(),
-                request.Description?.Trim() ?? string.Empty,
+                fields.versionId,
+                fields.key,
+                fields.name,
+                fields.description,
                 stages.Length,
                 condition), cancellationToken);
         }
         else
         {
             var current = await _stageService.GetById(
-                new GetStageDefinitionByIdQuery(request.StageId), cancellationToken);
-            if (current is null) return NotFound();
+                new GetStageDefinitionByIdQuery(stageId), cancellationToken);
+            if (current is null || !string.Equals(current.OrchestrationVersionId, fields.versionId, StringComparison.Ordinal)) return NotFound();
             id = current.Id;
             var updated = await _stageService.Update(new UpdateStageDefinitionCommand(
                 current.Id,
-                request.Key.Trim(),
-                request.Name.Trim(),
-                request.Description?.Trim() ?? string.Empty,
+                fields.key,
+                fields.name,
+                fields.description,
                 current.Order,
                 condition,
-                request.HasExecutionCondition), cancellationToken);
+                fields.hasExecutionCondition), cancellationToken);
             if (!updated) return new ConflictObjectResult(new { success = false, message = "The stage save could not be confirmed. Reload and reconcile before retrying." });
         }
 
         if (string.IsNullOrWhiteSpace(id)) return new ConflictObjectResult(new { success = false, message = "The stage save could not be confirmed. Reload and reconcile before retrying." });
-        var availabilityConfirmed = request.IsEnabled
+        var availabilityConfirmed = fields.isEnabled
             ? await _stageService.Enable(new EnableStageDefinitionCommand(id), cancellationToken)
             : await _stageService.Disable(new DisableStageDefinitionCommand(id), cancellationToken);
         if (!availabilityConfirmed) return new ConflictObjectResult(new { success = false, message = "The stage availability could not be confirmed. Reload and reconcile before retrying." });
-        return new JsonResult(new { success = true, id });
+        return new JsonResult(new
+        {
+            success = true, id,
+            applied = new
+            {
+                contract = "forward-stage-fields-v1", id, fields.versionId, fields.key, fields.name, fields.description,
+                fields.isEnabled, fields.hasExecutionCondition, fields.conditionExpression
+            }
+        });
     }
 
     /// <summary>Returns conditional routes owned by one forward stage.</summary>

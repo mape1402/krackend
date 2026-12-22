@@ -97,7 +97,7 @@
         return response;
     };
     /** Confirms declared editor JSON responses without acknowledging persisted form fields. */
-    const postEditorJson = async (url, body, permit, expectedId) => {
+    const postEditorJson = async (url, body, permit, expectedId, acceptApplied) => {
         const target = new URL(url, window.location.origin);
         if (target.origin !== window.location.origin || !token || (expectedId !== undefined && typeof expectedId !== 'string')) throw new Error();
         const serialized = JSON.stringify(body);
@@ -111,6 +111,7 @@
         const result = await response.json();
         if (result?.success !== true || expectedId !== undefined &&
             (typeof result.id !== 'string' || !result.id.trim() || expectedId && result.id !== expectedId)) throw new Error();
+        if (acceptApplied && acceptApplied(result, JSON.parse(serialized)) !== true) throw new Error();
         return result;
     };
     const postForm = async (url, fields, json = false) => {
@@ -936,7 +937,13 @@
                 versionId, stageId, key: key.value, name: name.value, description: description.value,
                 isEnabled: enabled.checked, hasExecutionCondition: condition.state.value, conditionExpression: conditionDsl.value
             };
-            await postEditorJson(workspace.dataset.saveStageUrl, after, permit, stageId);
+            await postEditorJson(workspace.dataset.saveStageUrl, after, permit, stageId, (result, sent) => {
+                const expected = { contract: 'forward-stage-fields-v1', id: result.id, versionId: sent.versionId,
+                    key: sent.key.trim(), name: sent.name.trim(), description: sent.description.trim(), isEnabled: sent.isEnabled,
+                    hasExecutionCondition: sent.hasExecutionCondition,
+                    conditionExpression: sent.hasExecutionCondition ? sent.conditionExpression.trim() ? sent.conditionExpression : 'true' : '' };
+                return Object.entries(expected).every(([field, value]) => result.applied?.[field] === value);
+            });
             return stageId ? {
                 label: 'stage edit',
                 undo: async () => { await postJson(workspace.dataset.saveStageUrl, before); await refreshRoadmap('forward'); },

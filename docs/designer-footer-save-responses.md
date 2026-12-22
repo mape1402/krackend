@@ -13,6 +13,10 @@ No response or exception text is copied into owned-save feedback.
 | Forward parallel group update | success:true; this endpoint does not return id |
 | Compensation stage, task and group | success:true plus nonblank id, exact id for edits |
 
+Forward stages additionally require the normalized, version-bound applied-field
+receipt documented in designer-forward-stage-fields.md. Other families retain the
+response prerequisites above without acquiring that field-scope qualification.
+
 The Boolean-only forward group response retains its established wire contract.
 Its target remains the declared group in the captured request and current editor;
 no returned identity or new server guarantee is invented. Compensation handlers

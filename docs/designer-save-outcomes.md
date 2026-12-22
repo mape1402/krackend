@@ -7,6 +7,10 @@ an unconfirmed stage create/update stops before the availability command. An
 unconfirmed result returns HTTP 409 with success:false and static reload/reconcile
 instructions. Existing successful command parameters and ordering are retained.
 
+Forward-stage normalized applied-field receipts and edited-version binding are
+documented in designer-forward-stage-fields.md. No unconfirmed response contains
+that receipt, and it is not an independent database read or clean form ack.
+
 The task CreateTask handler has separate JSON and native navigation contracts.
 JSON validation returns HTTP 400/success:false without rendering a successful
 HTML response; a missing edited task returns HTTP 404/success:false. An update

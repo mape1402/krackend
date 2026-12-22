@@ -27,6 +27,78 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task StageSaveDeclaresItsConfirmedNormalizedFieldScope(bool editing, bool conditioned)
+    {
+        var context = CreateContext();
+        context.StageService.Create(Arg.Any<CreateStageDefinitionCommand>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult("stage-receipt"));
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveStageAsync(new VersionDetailsModel.SaveStageRequest
+        {
+            VersionId = "version-1", StageId = editing ? "stage-0" : "", Key = " stage.key ", Name = " Stage name ",
+            Description = " Description ", IsEnabled = false, HasExecutionCondition = conditioned, ConditionExpression = " "
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("applied");
+        Assert.Equal("forward-stage-fields-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(editing ? "stage-0" : "stage-receipt", applied.GetProperty("id").GetString());
+        Assert.Equal("version-1", applied.GetProperty("versionId").GetString());
+        Assert.Equal("stage.key", applied.GetProperty("key").GetString());
+        Assert.Equal("Stage name", applied.GetProperty("name").GetString());
+        Assert.Equal("Description", applied.GetProperty("description").GetString());
+        Assert.False(applied.GetProperty("isEnabled").GetBoolean());
+        Assert.Equal(conditioned, applied.GetProperty("hasExecutionCondition").GetBoolean());
+        Assert.Equal(conditioned ? "true" : "", applied.GetProperty("conditionExpression").GetString());
+        if (editing)
+            await context.StageService.Received(1).Update(Arg.Is<UpdateStageDefinitionCommand>(command =>
+                command.Key == "stage.key" && command.Name == "Stage name" && command.Description == "Description"), Arg.Any<CancellationToken>());
+        else
+            await context.StageService.Received(1).Create(Arg.Is<CreateStageDefinitionCommand>(command =>
+                command.Key == "stage.key" && command.Name == "Stage name" && command.Description == "Description"), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task StageSaveRejectsAnEditedRecordFromAnotherVersionBeforeMutation()
+    {
+        var context = CreateContext();
+        var stage = CreateStage("stage-0", 0);
+        stage.OrchestrationVersionId = "different-version";
+        context.StageService.GetById(Arg.Any<GetStageDefinitionByIdQuery>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult(stage));
+
+        Assert.IsType<NotFoundResult>(await context.Page.OnPostSaveStageAsync(new VersionDetailsModel.SaveStageRequest
+        { VersionId = "version-1", StageId = stage.Id, Key = "stage.key", Name = "Stage" }));
+
+        await context.StageService.DidNotReceive().Update(Arg.Any<UpdateStageDefinitionCommand>(), Arg.Any<CancellationToken>());
+        await context.StageService.DidNotReceive().Enable(Arg.Any<EnableStageDefinitionCommand>(), Arg.Any<CancellationToken>());
+        await context.StageService.DidNotReceive().Disable(Arg.Any<DisableStageDefinitionCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task StageReceiptAndAvailabilityRetainTheCommandSnapshotAcrossAwait()
+    {
+        var context = CreateContext();
+        var request = new VersionDetailsModel.SaveStageRequest
+        { VersionId = "version-1", StageId = "stage-0", Key = " original.key ", Name = " Original ", IsEnabled = false };
+        context.StageService.Update(Arg.Any<UpdateStageDefinitionCommand>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            request.Key = "later.key"; request.Name = "Later"; request.VersionId = "later-version"; request.IsEnabled = true;
+            return Task.FromResult(true);
+        });
+
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveStageAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("applied");
+        Assert.Equal("original.key", applied.GetProperty("key").GetString());
+        Assert.Equal("Original", applied.GetProperty("name").GetString());
+        Assert.Equal("version-1", applied.GetProperty("versionId").GetString());
+        Assert.False(applied.GetProperty("isEnabled").GetBoolean());
+        await context.StageService.Received(1).Disable(Arg.Any<DisableStageDefinitionCommand>(), Arg.Any<CancellationToken>());
+        await context.StageService.DidNotReceive().Enable(Arg.Any<EnableStageDefinitionCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
     [InlineData("create-empty")]
     [InlineData("update-false")]
     [InlineData("enable-false")]
@@ -47,6 +119,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
 
         var conflict = Assert.IsType<ConflictObjectResult>(result);
         Assert.False(JsonSerializer.SerializeToDocument(conflict.Value).RootElement.GetProperty("success").GetBoolean());
+        Assert.False(JsonSerializer.SerializeToDocument(conflict.Value).RootElement.TryGetProperty("applied", out _));
         if (outcome is "create-empty" or "update-false")
         {
             await context.StageService.DidNotReceive().Enable(Arg.Any<EnableStageDefinitionCommand>(), Arg.Any<CancellationToken>());

@@ -33,7 +33,15 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
         handlerUrl: (url, handler) => `${url}?handler=${handler}`, syncSchemaBindings() {}, refreshRoadmap: async () => true,
         responseError: async () => 'private server response',
         fetch: async (url, options) => { requests.push({ url, options }); return { ok: true, redirected: false,
-            json: async () => ({ success: true, id: creating ? 'created-A' : id }), ...response }; } });
+            json: async () => {
+                const sent = JSON.parse(options.body), savedId = creating ? 'created-A' : id;
+                return { success: true, id: savedId, applied: factory === 'createForwardStageForm' ? {
+                    contract: 'forward-stage-fields-v1', id: savedId, versionId: sent.versionId,
+                    key: sent.key.trim(), name: sent.name.trim(), description: sent.description.trim(), isEnabled: sent.isEnabled,
+                    hasExecutionCondition: sent.hasExecutionCondition,
+                    conditionExpression: sent.hasExecutionCondition ? sent.conditionExpression.trim() ? sent.conditionExpression : 'true' : ''
+                } : undefined };
+            }, ...response }; } });
     vm.runInContext(fs.readFileSync(path.join(root, 'src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/js/orchestrator-editor-operation.js'), 'utf8'), context);
     const gate = new window.OrchestratorEditorOperation({ canWrite: () => true, isCurrent: current => current === owner,
         createCheckpoint: () => () => true, report: message => reports.push(message) });
@@ -43,6 +51,26 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
     return { requests, reports, gate, context,
         run: () => gate.run({ owner, operation: context.saveCallback, project: async () => true }) };
 }
+
+for (const field of ['contract', 'id', 'versionId', 'key', 'name', 'description', 'isEnabled', 'hasExecutionCondition', 'conditionExpression']) {
+    test(`forward stage rejects a different applied field ${field}`, async () => {
+        const applied = { contract: 'forward-stage-fields-v1', id: 'stage-A', versionId: 'version-A', key: '1', name: '1',
+            description: '1', isEnabled: false, hasExecutionCondition: false, conditionExpression: '' };
+        applied[field] = typeof applied[field] === 'boolean' ? true : 'different';
+        const ui = callback(cases[0], { json: async () => ({ success: true, id: 'stage-A', applied }) });
+        assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
+    });
+}
+
+test('forward stage rejects an older server without the applied-field contract', async () => {
+    const ui = callback(cases[0], { json: async () => ({ success: true, id: 'stage-A' }) });
+    assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
+});
+
+test('forward stage verifies known text normalization without treating it as whole-form clean ack', async () => {
+    const ui = callback(cases[0]); ui.context.key.value = ' stage.key '; ui.context.name.value = ' Stage '; ui.context.description.value = ' Description ';
+    assert.ok(await ui.run()); assert.equal(ui.requests.length, 1);
+});
 
 for (const entry of cases) {
     const label = `${entry[0]}/${entry[2]}`;
