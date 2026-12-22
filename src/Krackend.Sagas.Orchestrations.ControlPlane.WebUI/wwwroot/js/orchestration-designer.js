@@ -1197,7 +1197,9 @@
         form.append(overview);
         form.append(editorFooter('Save group', async permit => {
             if (!name.value.trim()) throw new Error('Capture a group name.');
-            if (view === 'forward' && joinPolicy.value !== 'WaitAll') throw new Error('Select a supported join policy.');
+            if (joinPolicy.value !== 'WaitAll') throw new Error('Select a supported join policy.');
+            if (view === 'compensation' && maxAgents.value && (!Number.isInteger(Number(maxAgents.value)) || Number(maxAgents.value) <= 0))
+                throw new Error('Capture a positive whole number of agents.');
             const next = {
                 orchestrationId, versionId, stageId, groupId,
                 name: name.value.trim(), joinPolicy: joinPolicy.value,
@@ -1205,7 +1207,11 @@
                 insertBeforeForwardTaskId: value(payload, 'insertBeforeForwardTaskId', ''),
                 maxParallelAgents: maxAgents.value ? Number(maxAgents.value) : null
             };
-            if (view === 'compensation') await postEditorJson(workspace.dataset.saveCompensationGroupUrl, next, permit, groupId);
+            if (view === 'compensation') await postEditorJson(workspace.dataset.saveCompensationGroupUrl, next, permit, groupId, (result, sent) => {
+                const expected = { contract: 'compensation-group-fields-v1', id: result.id, stageId: sent.stageId, versionId: sent.versionId,
+                    name: sent.name.trim(), joinPolicy: sent.joinPolicy, maxParallelAgents: sent.maxParallelAgents };
+                return Object.entries(expected).every(([field, value]) => result.applied?.[field] === value);
+            });
             else {
                 const stageUrl = workspace.dataset.stagePageTemplate.replace('__stageId__', encodeURIComponent(stageId));
                 await postEditorJson(handlerUrl(stageUrl, 'UpdateParallelGroup'), next, permit, undefined, (result, sent) => {

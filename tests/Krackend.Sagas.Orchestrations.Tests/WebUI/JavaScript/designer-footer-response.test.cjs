@@ -35,7 +35,10 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
         fetch: async (url, options) => { requests.push({ url, options }); return { ok: true, redirected: false,
             json: async () => {
                 const sent = JSON.parse(options.body), savedId = creating ? 'created-A' : id;
-                return { success: true, id: savedId, applied: factory === 'createParallelGroupForm' && view === 'forward' ? {
+                return { success: true, id: savedId, applied: factory === 'createParallelGroupForm' && view === 'compensation' ? {
+                    contract: 'compensation-group-fields-v1', id: savedId, stageId: sent.stageId, versionId: sent.versionId,
+                    name: sent.name.trim(), joinPolicy: sent.joinPolicy, maxParallelAgents: sent.maxParallelAgents
+                } : factory === 'createParallelGroupForm' && view === 'forward' ? {
                     contract: 'forward-group-fields-v1', id: sent.groupId, stageId: sent.stageId,
                     name: sent.name.trim().slice(0, 128), joinPolicy: sent.joinPolicy,
                     maxParallelAgents: sent.maxParallelAgents > 0 ? sent.maxParallelAgents : null
@@ -56,6 +59,37 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
     return { requests, reports, gate, context,
         run: () => gate.run({ owner, operation: context.saveCallback, project: async () => true }) };
 }
+
+for (const field of ['contract', 'id', 'stageId', 'versionId', 'name', 'joinPolicy', 'maxParallelAgents']) {
+    test(`compensation group rejects a different applied field ${field}`, async () => {
+        const applied = { contract: 'compensation-group-fields-v1', id: 'group-A', stageId: 'stage-A', versionId: 'version-A', name: '1', joinPolicy: 'WaitAll', maxParallelAgents: 1 };
+        applied[field] = field === 'maxParallelAgents' ? 2 : 'different';
+        const ui = callback(cases[3], { json: async () => ({ success: true, id: 'group-A', applied }) });
+        assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
+    });
+}
+
+test('compensation group rejects an older success and id without applied fields', async () => {
+    const ui = callback(cases[3], { json: async () => ({ success: true, id: 'group-A' }) });
+    assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
+});
+
+test('compensation group retains its untruncated normalized name contract', async () => {
+    const ui = callback(cases[3]); ui.context.name.value = ` ${'A'.repeat(140)} `;
+    assert.ok(await ui.run()); assert.equal(ui.requests.length, 1);
+});
+
+for (const limit of ['0', '-1', '1.2']) {
+    test(`compensation group rejects invalid agent limit ${limit} before transport`, async () => {
+        const ui = callback(cases[3]); ui.context.maxAgents.value = limit;
+        assert.equal(await ui.run(), null); assert.equal(ui.requests.length, 0); assert.equal(ui.gate.requiresReload, false);
+    });
+}
+
+test('compensation group rejects an undeclared join choice before transport', async () => {
+    const ui = callback(cases[3]); ui.context.joinPolicy.value = 'unknown';
+    assert.equal(await ui.run(), null); assert.equal(ui.requests.length, 0); assert.equal(ui.gate.requiresReload, false);
+});
 
 for (const field of ['contract', 'id', 'stageId', 'name', 'joinPolicy', 'maxParallelAgents']) {
     test(`forward group rejects a different applied field ${field}`, async () => {

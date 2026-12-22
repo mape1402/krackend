@@ -24,6 +24,10 @@ that client. Compensation handlers
 already await repository Upsert before returning success; this client change
 does not qualify repository persistence or turn that contract into a transaction.
 
+Compensation groups additionally use designer-compensation-group-fields.md for
+their editable-field receipt. That does not qualify placement/topology or the
+other compensation editor families.
+
 Each footer captures page origin/location and its endpoint configuration when
 constructed. Changes before its callback deny transport; changes while the save
 is awaited prevent the old result from starting projection. Existing attached

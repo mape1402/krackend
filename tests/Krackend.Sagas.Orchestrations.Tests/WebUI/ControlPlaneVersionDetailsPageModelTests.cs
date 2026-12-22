@@ -27,6 +27,60 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
     [Theory]
+    [InlineData(false, null)]
+    [InlineData(false, 3)]
+    [InlineData(true, null)]
+    [InlineData(true, 3)]
+    public async Task CompensationGroupDeclaresItsAppliedFieldScope(bool editing, int? limit)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var group = new CompensationParallelGroupDefinition { Id = Id.New(), CompensationStageDefinitionId = stage.Id };
+        if (editing) stage.ParallelGroups.Add(group);
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationParallelGroupAsync(new VersionDetailsModel.SaveCompensationParallelGroupRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            GroupId = editing ? group.Id.ToString() : "", Name = " Recovery group ", JoinPolicy = "WaitAll", MaxParallelAgents = limit
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("applied");
+        Assert.Equal("compensation-group-fields-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(Assert.Single(stage.ParallelGroups).Id.ToString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.Equal("Recovery group", applied.GetProperty("name").GetString());
+        Assert.Equal("WaitAll", applied.GetProperty("joinPolicy").GetString());
+        Assert.Equal(limit, applied.GetProperty("maxParallelAgents").Deserialize<int?>());
+        await context.CompensationPlanRepository.Received(1).Upsert(plan, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task CompensationGroupReceiptRetainsTheSubmittedScopeAcrossRepositoryAwaits()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationParallelGroupRequest
+        { OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), Name = " Original " };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        { request.Name = "Later request"; return Task.FromResult(plan); });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        { Assert.Single(stage.ParallelGroups).Name = "Later repository model"; return Task.CompletedTask; });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationParallelGroupAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        Assert.Equal("Original", document.RootElement.GetProperty("applied").GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task CompensationGroupUpsertFailureCannotReturnASuccessReceipt()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(Task.FromException(new InvalidOperationException("failure")));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => context.Page.OnPostSaveCompensationParallelGroupAsync(new VersionDetailsModel.SaveCompensationParallelGroupRequest
+        { OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), Name = "Group" }));
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]

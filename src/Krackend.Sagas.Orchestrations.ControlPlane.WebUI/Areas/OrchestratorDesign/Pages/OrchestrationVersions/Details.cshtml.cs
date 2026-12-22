@@ -1847,6 +1847,12 @@ public sealed class DetailsModel : PageModel
         CancellationToken cancellationToken = default)
     {
         if (request is null || string.IsNullOrWhiteSpace(request.StageId)) return BadRequest();
+        request = new SaveCompensationParallelGroupRequest
+        {
+            OrchestrationId = request.OrchestrationId, VersionId = request.VersionId, StageId = request.StageId,
+            GroupId = request.GroupId, Name = request.Name, ForwardParallelGroupId = request.ForwardParallelGroupId,
+            InsertBeforeForwardTaskId = request.InsertBeforeForwardTaskId, JoinPolicy = request.JoinPolicy, MaxParallelAgents = request.MaxParallelAgents
+        };
         var plan = await GetEditableCompensationPlanAsync(request.OrchestrationId, request.VersionId, cancellationToken);
         var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == ParseId(request.StageId));
         if (stage is null) return NotFound();
@@ -1876,8 +1882,13 @@ public sealed class DetailsModel : PageModel
         group.MaxParallelAgents = request.MaxParallelAgents;
         if (!group.ForwardParallelGroupId.HasValue)
             group.InsertBeforeForwardTaskId = ParseOptionalId(request.InsertBeforeForwardTaskId);
+        var applied = new
+        {
+            contract = "compensation-group-fields-v1", id = group.Id.ToString(), stageId = stage.Id.ToString(),
+            versionId = plan.OrchestrationVersionId.ToString(), name = group.Name, joinPolicy = group.JoinPolicy.ToString(), maxParallelAgents = group.MaxParallelAgents
+        };
         await _compensationPlanRepository.Upsert(plan, cancellationToken);
-        return new JsonResult(new { success = true, id = group.Id.ToString() });
+        return new JsonResult(new { success = true, id = applied.id, applied });
     }
 
     /// <summary>Creates or updates a conditional route in the compensation graph.</summary>
