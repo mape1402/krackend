@@ -34,8 +34,9 @@ assistive, host QA, UAT or human acceptance behavior.
 
 No baseline is marked clean or captured persistence acknowledged by this change.
 It does not yet guard an idle dirty close, validate all save JSON/returned IDs or
-fix refreshRoadmap's internally caught failures. The task availability input and
-its legacy omitted-field semantics remain to qualify before whole-form ack.
+fix refreshRoadmap's internally caught failures. Task availability's explicit and
+omitted input semantics plus captured confirmation are in task-availability-input.md;
+they do not establish a whole-form persistence acknowledgement.
 Unchanged-state successful auto-close retains its existing outcome limitations.
 Matched state/helper/host/mirror rollback preserves drafts, definitions/configuration,
 audit, evidence and possible effects. It cannot undo writes or recover/replay an

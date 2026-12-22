@@ -8,7 +8,7 @@ const root = path.resolve(__dirname, '../../../..');
 const source = fs.readFileSync(path.join(root, 'src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/wwwroot/js/orchestration-designer.js'), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function editor({ canEdit = true, native = false, helper = true, stateAvailable = true, stateCapabilities = true, preflight = { fail: false } } = {}) {
+function editor({ canEdit = true, native = false, helper = true, stateAvailable = true, stateCapabilities = true, initialAvailability = 'true', preflight = { fail: false } } = {}) {
     class ElementPort {
         constructor(className = '', textContent = '') { this.className = className; this.textContent = textContent; this.children = []; this.listeners = {}; this.hidden = false; this.isConnected = true; this.disabled = false;
             this.tagName = 'DIV'; this.type = ''; this.value = ''; this.attributes = new Map(); }
@@ -24,7 +24,7 @@ function editor({ canEdit = true, native = false, helper = true, stateAvailable 
         setAttribute(name, value) { this.attributes.set(name, value); }
         hasAttribute(name) { return this.attributes.has(name); }
     }
-    const drawer = new ElementPort(), body = new ElementPort(), backdrop = new ElementPort(), reports = [], requests = [], projections = [], remembered = [];
+    const drawer = new ElementPort(), body = new ElementPort(), backdrop = new ElementPort(), reports = [], requests = [], projections = [], remembered = [], confirmations = [];
     drawer.hidden = true;
     const workspace = { dataset: { orchestrationId: 'orch-A', versionId: 'version-A' } };
     const window = { location: { origin: 'https://test.invalid', pathname: '/designer' } }, context = vm.createContext({ window, canEdit, workspace, orchestrationId: 'orch-A', versionId: 'version-A',
@@ -34,6 +34,7 @@ function editor({ canEdit = true, native = false, helper = true, stateAvailable 
             createTextNode: text => new ElementPort('', text) }, MutationObserver: class { observe() {} },
         HTMLElement: ElementPort, FormData: class { set() {} }, el: (tag, className, text) => { const node = new ElementPort(className, text); node.tagName = tag.toUpperCase(); return node; },
         notify: (message, tone) => reports.push({ message, tone }), remember: command => remembered.push(command),
+        confirmAction: (...args) => new Promise((resolve, reject) => confirmations.push({ args, resolve, reject })),
         responseError: async () => 'private server details', syncSchemaBindings() {},
         fetch: (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })),
         refreshRoadmap: () => new Promise((resolve, reject) => projections.push({ resolve, reject })) });
@@ -69,7 +70,10 @@ function editor({ canEdit = true, native = false, helper = true, stateAvailable 
     form.append(field, hidden);
     if (native) {
         const footer = new ElementPort('od-element-editor-footer'), status = new ElementPort('od-item-meta'), save = new ElementPort('z-button-primary'); footer.append(status, save); form.append(footer);
-        Object.assign(context, { form, status, save });
+        const availability = new ElementPort(); availability.tagName = 'INPUT'; availability.type = 'hidden';
+        availability.name = 'NewTask.IsEnabled'; availability.value = initialAvailability; availability.setAttribute('data-z-form-state-track-hidden', '');
+        form.append(availability);
+        Object.assign(context, { form, status, save, hidden: { IsEnabled: availability }, source: { IsEnabled: initialAvailability } });
         const start = source.indexOf("form.addEventListener('submit', async event =>");
         const end = source.indexOf("window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form)", start);
         vm.runInContext(source.slice(start, end), context);
@@ -81,13 +85,56 @@ function editor({ canEdit = true, native = false, helper = true, stateAvailable 
         }));
     }
     context.open('Task', 'A', form);
-    return { context, form, field, hidden, drawer, body, workspace, requests, projections, reports, remembered, gate: context.gate,
+    return { context, form, field, hidden, drawer, body, workspace, requests, projections, reports, remembered, confirmations, gate: context.gate,
         save: form.querySelector('.z-button-primary'), status: form.querySelector('.od-item-meta'), open: context.open, close: context.close,
         json: () => context.json('/competing', {}), post: () => context.post('/competing', {}),
         submit() { return native ? form.listeners.submit({ preventDefault() {} }) : form.querySelector('.z-button-primary').listeners.click(); },
         respond(ok = true) { requests.at(-1).resolve({ ok }); }, project() { projections.at(-1).resolve(); },
         other() { const other = new ElementPort('other'); context.open('Task', 'B', other); return other; } };
 }
+
+for (const initialAvailability of ['true', 'false']) {
+    test(`task availability ${initialAvailability} change waits for literal confirmation before transport`, async () => {
+        const ui = editor({ native: true, initialAvailability });
+        ui.context.hidden.IsEnabled.value = initialAvailability === 'true' ? 'false' : 'true';
+        const saving = ui.submit(); await settle();
+        assert.equal(ui.confirmations.length, 1); assert.equal(ui.requests.length, 0); assert.equal(ui.close(), false);
+        await ui.submit(); assert.equal(ui.confirmations.length, 1);
+        ui.confirmations[0].resolve(true); await settle(); assert.equal(ui.requests.length, 1);
+        ui.respond(); await settle(); ui.project(); await saving;
+        assert.equal(ui.drawer.hidden, true);
+    });
+}
+
+for (const decision of [false, 1, undefined]) {
+    test(`task availability confirmation ${decision} causes no transport or refresh`, async () => {
+        const ui = editor({ native: true }); ui.context.hidden.IsEnabled.value = 'false';
+        const saving = ui.submit(); await settle(); assert.equal(ui.requests.length, 0);
+        ui.confirmations[0].resolve(decision); await saving;
+        assert.equal(ui.requests.length, 0); assert.equal(ui.projections.length, 0); assert.equal(ui.drawer.hidden, false);
+        assert.equal(ui.gate.requiresReload, false); assert.equal(ui.save.disabled, false);
+        assert.equal(ui.status.textContent, 'Save cancelled. Your changes remain in the editor.');
+    });
+}
+
+for (const change of ['field', 'availability', 'version']) {
+    test(`task availability confirmation cannot authorize a newer ${change}`, async () => {
+        const ui = editor({ native: true }); ui.context.hidden.IsEnabled.value = 'false';
+        const saving = ui.submit(); await settle();
+        if (change === 'field') ui.field.value = 'Newer';
+        else if (change === 'availability') ui.context.hidden.IsEnabled.value = 'true';
+        else ui.workspace.dataset.versionId = 'different';
+        assert.equal(ui.confirmations.length, 1); ui.confirmations[0].resolve(true); await saving;
+        assert.equal(ui.requests.length, 0); assert.equal(ui.projections.length, 0); assert.equal(ui.drawer.hidden, false);
+        assert.equal(ui.gate.requiresReload, false);
+    });
+}
+
+test('unavailable availability confirmation cannot reach transport or leak its error', async () => {
+    const ui = editor({ native: true }); ui.context.hidden.IsEnabled.value = 'false'; const saving = ui.submit(); await settle();
+    assert.equal(ui.confirmations.length, 1); ui.confirmations[0].reject(new Error('private confirmation data')); await saving;
+    assert.equal(ui.requests.length, 0); assert.equal(ui.status.textContent, 'Review the editor fields before saving.');
+});
 
 for (const native of [false, true]) {
     const label = native ? 'native task' : 'shared footer';

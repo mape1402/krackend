@@ -9,6 +9,12 @@ editor instead of replacing it, including when another async loader completes.
 The exact content owner, attached drawer and orchestration/version context are
 checked before the operation and after its awaits.
 
+An optional captured confirmation runs inside the pending gate before transport.
+It accepts literal true only while the private checkpoint and exact owner remain
+current. Cancellation keeps the draft without projection or uncertainty; changed
+input invalidates the old decision. Task availability uses this contract as
+described in task-availability-input.md.
+
 The gate issues a private transient permit to the owned callback. All five
 editorFooter factories forward it to their JSON write; task submit uses it before
 its existing FormData transport. Competing modern postJson/postForm calls are
@@ -45,12 +51,9 @@ failures. It does not implement the complete drawer lifecycle:
   refreshRoadmap catches failures internally, so its fulfilled Promise does not
   establish a refreshed projection. Callback response/field scopes remain to
   qualify before clean acknowledgement or complete success claims.
-- Forward task's displayed availability is included in its hidden payload, but
-  the existing CreateTask command path preserves current availability on edit
-  and uses true on create. A future correction must distinguish explicit input
-  from the legacy native task form, which does not post that field, to avoid
-  silently reactivating an inactive task. State-change confirmation must accompany
-  that corrected write flow. Do not acknowledge the toggle as persisted now.
+- Task availability now distinguishes explicit input from legacy omission and
+  confirms the modern changed choice; see task-availability-input.md. That
+  prerequisite does not acknowledge the whole form as persisted.
 
 No page-wide/server execution lock, idempotency, cross-page retry, absent-effect,
 database/provider, host QA, UAT or human acceptance proof is implied. Tests execute

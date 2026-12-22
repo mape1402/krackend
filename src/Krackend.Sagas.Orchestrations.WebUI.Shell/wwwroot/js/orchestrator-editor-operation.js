@@ -37,7 +37,7 @@
         }
 
         /** Runs one current-owner operation and projection without releasing its gate between awaits. */
-        async run({ owner, operation, project, report }) {
+        async run({ owner, confirm, operation, project, report }) {
             if (this.#pending || this.#requiresReload) {
                 this.#feedback(this.#requiresReload ? 'Reload and reconcile the previous save before making another change.'
                     : 'Wait for the current editor save.', report);
@@ -47,6 +47,18 @@
             this.#pending = true; this.#submitted = false; this.#permit = {}; this.#owner = owner;
             this.#unchanged = null; this.#stateUnavailable = false;
             try {
+                if (confirm) {
+                    let unchanged;
+                    try {
+                        unchanged = this.#createCheckpoint(owner);
+                        if (typeof unchanged !== 'function') throw new Error();
+                    } catch { this.#stateUnavailable = true; throw new Error(); }
+                    if (await confirm() !== true) {
+                        this.#feedback('Save cancelled. Your changes remain in the editor.', report);
+                        return null;
+                    }
+                    if (this.#isCurrent(owner) !== true || unchanged() !== true) throw new Error();
+                }
                 const value = await operation(this.#permit);
                 if (this.#isCurrent(owner) !== true) throw new Error();
                 await project();

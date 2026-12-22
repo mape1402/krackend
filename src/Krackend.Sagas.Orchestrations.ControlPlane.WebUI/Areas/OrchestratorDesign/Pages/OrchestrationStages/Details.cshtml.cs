@@ -230,7 +230,7 @@ public sealed class DetailsModel : PageModel
                     editOnErrorPolicy,
                     NewTask.HasCompensation ? BuildExistingCompensationDefinition(NewTask, _defaultSchemaRegistryProviderKey, current.CompensationDefinition) : null,
                     editDispatchType,
-                    current.IsEnabled,
+                    NewTask.ResolveAvailability(current.IsEnabled),
                     NewTask.HasExecutionCondition,
                     NewTask.HasTransformation),
                 cancellationToken);
@@ -292,7 +292,7 @@ public sealed class DetailsModel : PageModel
                 onErrorPolicy,
                 NewTask.HasCompensation ? BuildCompensationDefinition(NewTask, _defaultSchemaRegistryProviderKey) : null,
                 dispatchType,
-                true),
+                NewTask.ResolveAvailability(true)),
             cancellationToken);
 
         if (WantsJson())
@@ -1745,6 +1745,7 @@ public sealed class DetailsModel : PageModel
     private static string NormalizeProviderKey(string providerKey)
         => string.IsNullOrWhiteSpace(providerKey) ? "knowl" : providerKey.Trim();
 
+    /// <summary>Captures task form input while distinguishing omitted availability from an explicit choice.</summary>
     public sealed class CreateTaskInput
     {
         public string TaskId { get; set; } = string.Empty;
@@ -1773,7 +1774,12 @@ public sealed class DetailsModel : PageModel
         [Required]
         public string OnErrorPolicy { get; set; } = Krackend.Sagas.Orchestrations.Abstractions.Primitives.OnErrorPolicy.Stop.ToString();
 
-        public bool IsEnabled { get; set; } = true;
+        private bool? _isEnabled;
+
+        /// <summary>Gets the compatible default or records an explicitly supplied availability choice.</summary>
+        public bool IsEnabled { get => _isEnabled ?? true; set => _isEnabled = value; }
+
+        internal bool ResolveAvailability(bool omittedValue) => _isEnabled ?? omittedValue;
 
         public string Notes { get; set; } = string.Empty;
 

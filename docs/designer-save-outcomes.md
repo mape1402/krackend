@@ -24,6 +24,10 @@ perform compensating writes merely to produce a success response. Exceptions
 and cancellation retain the existing framework behavior; no fallback mutation is
 introduced. Database/provider/host behavior needs separate qualification.
 
+Explicit task availability now participates in the existing create/update command;
+omitted native edits preserve current state and omitted creates default to true.
+See task-availability-input.md for presence-aware binding and modern confirmation.
+
 Consumers must still validate HTTP status, literal JSON success:true, matching
 nonblank returned identity and the exact current owner/request/persistence scope.
 HTTP 200 or roadmap refresh completion alone cannot acknowledge a draft. The

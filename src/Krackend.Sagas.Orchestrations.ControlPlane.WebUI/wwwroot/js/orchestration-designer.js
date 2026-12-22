@@ -797,7 +797,10 @@
             if (!editorOperation) { status.textContent = 'Reload with matched editor components before saving.'; return; }
             syncSchemaBindings();
             save.disabled = true; status.textContent = 'Saving…';
-            const saved = await editorOperation.run({ owner: form, report: message => { status.textContent = message; }, operation: async permit => {
+            const saved = await editorOperation.run({ owner: form, report: message => { status.textContent = message; },
+                confirm: hidden.IsEnabled.value !== source.IsEnabled ? () => confirmAction('Change task availability?',
+                    hidden.IsEnabled.value === 'true' ? 'Save this task as available for execution?' : 'Save this task as unavailable for execution?', 'Save task') : null,
+                operation: async permit => {
                 editorOperation.beforeWrite(permit);
                 const response = await fetch(actionUrl, {
                     method: 'POST',
