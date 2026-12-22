@@ -1,7 +1,7 @@
 @model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Security.Areas.OrchestratorSecurity.Pages.Teams.IndexModel
 
 <form id="teamForm" method="post" asp-page-handler="Upsert" data-orchestrator-validate="true" data-orchestrator-busy="true" data-busy-title="Saving team" data-busy-message="Security is validating and storing the team.">
-    <input asp-for="Input.TeamId" type="hidden" id="teamIdInput" />
+    <input asp-for="Input.TeamId" type="hidden" id="teamIdInput" data-z-form-state-track-hidden />
     <div class="mb-2"><label for="teamKeyInput" class="z-form-label">Key</label><input asp-for="Input.Key" class="z-form-input" id="teamKeyInput" data-orchestrator-key="true" /></div>
     <div class="mb-2"><label for="teamDisplayNameInput" class="z-form-label">Display Name</label><input asp-for="Input.DisplayName" class="z-form-input" id="teamDisplayNameInput" /></div>
     <div class="mb-2"><label for="teamDescriptionInput" class="z-form-label">Description</label><textarea asp-for="Input.Description" class="z-form-input" rows="3" id="teamDescriptionInput"></textarea></div>

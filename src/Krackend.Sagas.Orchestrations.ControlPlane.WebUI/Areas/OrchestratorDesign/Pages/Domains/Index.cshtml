@@ -55,6 +55,7 @@
 })
 
 @section Scripts {
+<script src="~/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-native-form-dialog.js" asp-append-version="true"></script>
 <script>
 (() => {
     const modalElement = document.getElementById('domainModal');
@@ -68,10 +69,22 @@
     const descriptionInput = document.getElementById('domainDescriptionInput');
 
     const setValue = (el, value) => { if (el) el.value = value ?? ''; };
+    const reportEditor = message => window.OrchestratorMessages?.notify({ title: 'Review the form', message, type: 'error' });
+    const nativeEditor = typeof window.OrchestratorNativeFormDialog === 'function' ? new window.OrchestratorNativeFormDialog({
+        dialog: modalElement, form: document.getElementById('domainForm'),
+        confirmDiscard: typeof window.OrchestratorMessages?.confirm === 'function' ? options => window.OrchestratorMessages.confirm(options) : null,
+        report: reportEditor, schedule: (callback, delay) => window.setTimeout(callback, delay), baseUrl: location.href
+    }) : null;
+    const openEditor = (initialize, opener) => {
+        if (nativeEditor) return nativeEditor.open(initialize, opener);
+        reportEditor('The editor is unavailable. Reload before editing.'); return false;
+    };
 
     document.addEventListener('click', event => {
         const button = event.target.closest('.js-open-domain-modal');
         if (!button) return;
+        event.preventDefault();
+        openEditor(() => {
             const mode = button.getAttribute('data-mode');
             if (mode === 'edit') {
                 title.textContent = 'Edit domain';
@@ -81,7 +94,6 @@
                 setValue(displayNameInput, button.getAttribute('data-display-name'));
                 setValue(descriptionInput, button.getAttribute('data-description'));
                 keyInput.readOnly = true;
-                modalElement.open?.(button);
                 return;
             }
 
@@ -92,7 +104,7 @@
             setValue(displayNameInput, '');
             setValue(descriptionInput, '');
             keyInput.readOnly = false;
-            modalElement.open?.(button);
+        }, button);
     });
 })();
 </script>

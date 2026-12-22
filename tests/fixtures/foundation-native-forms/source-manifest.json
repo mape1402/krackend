@@ -1,0 +1,10 @@
+{
+  "sourceRepository": "mape1402/zoorce",
+  "sourceCommit": "d367878574a92f4656fc0f1c3f27e8eb703c8801",
+  "sourceDirectory": "src/Zoorce.Web.UI.Foundation/wwwroot/js",
+  "hashEncoding": "UTF-8 text with CRLF normalized to LF",
+  "files": {
+    "zoorce-foundation-form-state.js": "460962b9a94e7a75eb0b2a457261ff4ad312294e42e6da6aa1270aa8a3ecbf9c",
+    "zoorce-foundation-controls.js": "626a1ecfe1c6bf1075198a9ed06edfe4dd507abd6d7226b455f82bbf1d41134a"
+  }
+}

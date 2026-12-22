@@ -51,6 +51,7 @@
 })
 
 @section Scripts {
+<script src="~/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-native-form-dialog.js" asp-append-version="true"></script>
 <script>
 (() => {
     const modalElement = document.getElementById('createOrchestrationModal');
@@ -71,6 +72,16 @@
     }
 
     const createButton = document.getElementById('createOrchestrationButton');
+    const reportEditor = message => window.OrchestratorMessages?.notify({ title: 'Review the form', message, type: 'error' });
+    const nativeEditor = typeof window.OrchestratorNativeFormDialog === 'function' ? new window.OrchestratorNativeFormDialog({
+        dialog: modalElement, form: document.getElementById('orchestrationForm'),
+        confirmDiscard: typeof window.OrchestratorMessages?.confirm === 'function' ? options => window.OrchestratorMessages.confirm(options) : null,
+        report: reportEditor, schedule: (callback, delay) => window.setTimeout(callback, delay), baseUrl: location.href
+    }) : null;
+    const openEditor = (initialize, opener) => {
+        if (nativeEditor) return nativeEditor.open(initialize, opener);
+        reportEditor('The editor is unavailable. Reload before editing.'); return false;
+    };
 
     function normalize(value) {
         return (value || '').trim();
@@ -166,43 +177,44 @@
     }
 
     function openCreateMode(opener) {
-        modalTitle.textContent = 'Create orchestration';
-        submitButton.textContent = 'Create';
-        orchestrationIdInput.value = '';
-        updatedByInput.value = 'web-ui';
-        keyInput.readOnly = false;
-        keyInput.value = '';
-        nameInput.value = '';
-        domainInput.value = '';
-        domainIdInput.value = '';
-        ownerTeamTextInput.value = '';
-        ownerTeamIdInput.value = '';
-        descriptionInput.value = '';
-        tagsHiddenInput.value = '';
-        tagsHiddenInput.dispatchEvent(new Event('change', { bubbles: true }));
-        modalElement.open?.(opener);
+        return openEditor(() => {
+            modalTitle.textContent = 'Create orchestration';
+            submitButton.textContent = 'Create';
+            orchestrationIdInput.value = '';
+            updatedByInput.value = 'web-ui';
+            keyInput.readOnly = false;
+            keyInput.value = '';
+            nameInput.value = '';
+            domainInput.value = '';
+            domainIdInput.value = '';
+            ownerTeamTextInput.value = '';
+            ownerTeamIdInput.value = '';
+            descriptionInput.value = '';
+            tagsHiddenInput.value = '';
+            tagsHiddenInput.dispatchEvent(new Event('change', { bubbles: true }));
+        }, opener);
     }
 
     function openEditMode(card, opener) {
         if (!card) {
             return;
         }
-
-        modalTitle.textContent = 'Edit orchestration';
-        submitButton.textContent = 'Save';
-        orchestrationIdInput.value = normalize(card.getAttribute('data-orchestration-id'));
-        updatedByInput.value = 'web-ui';
-        keyInput.value = normalize(card.getAttribute('data-orchestration-key'));
-        keyInput.readOnly = true;
-        nameInput.value = normalize(card.getAttribute('data-orchestration-name'));
-        domainInput.value = normalize(card.getAttribute('data-orchestration-domain-display'));
-        domainIdInput.value = normalize(card.getAttribute('data-orchestration-domain-id'));
-        ownerTeamTextInput.value = normalize(card.getAttribute('data-orchestration-owner-team-display'));
-        ownerTeamIdInput.value = normalize(card.getAttribute('data-orchestration-owner-team-id'));
-        descriptionInput.value = card.getAttribute('data-orchestration-description') || '';
-        tagsHiddenInput.value = normalize(card.getAttribute('data-orchestration-tags'));
-        tagsHiddenInput.dispatchEvent(new Event('change', { bubbles: true }));
-        modalElement.open?.(opener);
+        return openEditor(() => {
+            modalTitle.textContent = 'Edit orchestration';
+            submitButton.textContent = 'Save';
+            orchestrationIdInput.value = normalize(card.getAttribute('data-orchestration-id'));
+            updatedByInput.value = 'web-ui';
+            keyInput.value = normalize(card.getAttribute('data-orchestration-key'));
+            keyInput.readOnly = true;
+            nameInput.value = normalize(card.getAttribute('data-orchestration-name'));
+            domainInput.value = normalize(card.getAttribute('data-orchestration-domain-display'));
+            domainIdInput.value = normalize(card.getAttribute('data-orchestration-domain-id'));
+            ownerTeamTextInput.value = normalize(card.getAttribute('data-orchestration-owner-team-display'));
+            ownerTeamIdInput.value = normalize(card.getAttribute('data-orchestration-owner-team-id'));
+            descriptionInput.value = card.getAttribute('data-orchestration-description') || '';
+            tagsHiddenInput.value = normalize(card.getAttribute('data-orchestration-tags'));
+            tagsHiddenInput.dispatchEvent(new Event('change', { bubbles: true }));
+        }, opener);
     }
 
     if (createButton) {
@@ -224,12 +236,13 @@
     @if (HttpContext.Request.Method == "POST" && string.Equals(HttpContext.Request.Query["handler"], "Upsert", StringComparison.OrdinalIgnoreCase) && !ViewData.ModelState.IsValid)
     {
         <text>
-        if (orchestrationIdInput.value) {
-            modalTitle.textContent = 'Edit orchestration';
-            submitButton.textContent = 'Save';
-            keyInput.readOnly = true;
-        }
-        modalElement.open?.();
+        openEditor(() => {
+            if (orchestrationIdInput.value) {
+                modalTitle.textContent = 'Edit orchestration';
+                submitButton.textContent = 'Save';
+                keyInput.readOnly = true;
+            }
+        });
         </text>
     }
 

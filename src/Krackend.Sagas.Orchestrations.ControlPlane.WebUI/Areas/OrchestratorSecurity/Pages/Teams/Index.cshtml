@@ -58,6 +58,7 @@
 })
 
 @section Scripts {
+<script src="~/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-native-form-dialog.js" asp-append-version="true"></script>
 <script src="/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestrator-catalog.js" asp-append-version="true"></script>
 <script>
 (() => {
@@ -70,6 +71,16 @@
     const keyInput = document.getElementById('teamKeyInput');
     const displayNameInput = document.getElementById('teamDisplayNameInput');
     const descriptionInput = document.getElementById('teamDescriptionInput');
+    const reportEditor = message => window.OrchestratorMessages?.notify({ title: 'Review the form', message, type: 'error' });
+    const nativeEditor = typeof window.OrchestratorNativeFormDialog === 'function' ? new window.OrchestratorNativeFormDialog({
+        dialog: teamModalElement, form: document.getElementById('teamForm'),
+        confirmDiscard: typeof window.OrchestratorMessages?.confirm === 'function' ? options => window.OrchestratorMessages.confirm(options) : null,
+        report: reportEditor, schedule: (callback, delay) => window.setTimeout(callback, delay), baseUrl: location.href
+    }) : null;
+    const openEditor = (initialize, opener) => {
+        if (nativeEditor) return nativeEditor.open(initialize, opener);
+        reportEditor('The editor is unavailable. Reload before editing.'); return false;
+    };
 
     const membersModalElement = document.getElementById('membersModal');
     const membersLabel = document.getElementById('membersModal-title');
@@ -93,27 +104,28 @@
     document.addEventListener('click', event => {
         const button = event.target.closest('.js-open-team-modal');
         if (button) {
-            const mode = button.getAttribute('data-mode');
-            if (mode === 'edit') {
-                title.textContent = 'Edit team';
-                submitButton.textContent = 'Save';
-                setValue(idInput, button.getAttribute('data-id'));
-                setValue(keyInput, button.getAttribute('data-key'));
-                setValue(displayNameInput, button.getAttribute('data-display-name'));
-                setValue(descriptionInput, button.getAttribute('data-description'));
-                keyInput.readOnly = true;
-                teamModalElement.open?.(button);
-                return;
-            }
+            event.preventDefault();
+            openEditor(() => {
+                const mode = button.getAttribute('data-mode');
+                if (mode === 'edit') {
+                    title.textContent = 'Edit team';
+                    submitButton.textContent = 'Save';
+                    setValue(idInput, button.getAttribute('data-id'));
+                    setValue(keyInput, button.getAttribute('data-key'));
+                    setValue(displayNameInput, button.getAttribute('data-display-name'));
+                    setValue(descriptionInput, button.getAttribute('data-description'));
+                    keyInput.readOnly = true;
+                    return;
+                }
 
-            title.textContent = 'Create team';
-            submitButton.textContent = 'Create';
-            setValue(idInput, '');
-            setValue(keyInput, '');
-            setValue(displayNameInput, '');
-            setValue(descriptionInput, '');
-            keyInput.readOnly = false;
-            teamModalElement.open?.(button);
+                title.textContent = 'Create team';
+                submitButton.textContent = 'Create';
+                setValue(idInput, '');
+                setValue(keyInput, '');
+                setValue(displayNameInput, '');
+                setValue(descriptionInput, '');
+                keyInput.readOnly = false;
+            }, button);
         }
     });
 
