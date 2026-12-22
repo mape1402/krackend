@@ -47,9 +47,10 @@ failures. It does not implement the complete drawer lifecycle:
   in designer-newer-field-fence.md; that conservative checkpoint is not a clean ack.
 - Async read generations across close/reopen are now covered separately in
   designer-editor-load.md; this operation gate still owns only writes.
-- Native task submit still needs literal JSON/returned-ID validation. Actual
-  refresh results now require confirmed controller projection as documented in
-  designer-projection-outcomes.md. Save response/field scopes remain to qualify
+- Modern task FormData submit now checks exact JSON/returned identity and pinned
+  request scope in designer-task-save-response.md. Actual refresh results require
+  confirmed controller projection in designer-projection-outcomes.md. Other save
+  response paths and complete persisted-field scopes remain to qualify
   before clean acknowledgement or complete success claims.
 - Task availability now distinguishes explicit input from legacy omission and
   confirms the modern changed choice; see task-availability-input.md. That

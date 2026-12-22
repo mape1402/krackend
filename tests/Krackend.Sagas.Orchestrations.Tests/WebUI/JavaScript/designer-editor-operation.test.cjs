@@ -8,7 +8,7 @@ const root = path.resolve(__dirname, '../../../..');
 const source = fs.readFileSync(path.join(root, 'src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/wwwroot/js/orchestration-designer.js'), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function editor({ canEdit = true, native = false, helper = true, stateAvailable = true, stateCapabilities = true, initialAvailability = 'true', preflight = { fail: false } } = {}) {
+function editor({ canEdit = true, native = false, helper = true, stateAvailable = true, stateCapabilities = true, taskId = 'task-A', initialAvailability = 'true', preflight = { fail: false } } = {}) {
     class ElementPort {
         constructor(className = '', textContent = '') { this.className = className; this.textContent = textContent; this.children = []; this.listeners = {}; this.hidden = false; this.isConnected = true; this.disabled = false;
             this.tagName = 'DIV'; this.type = ''; this.value = ''; this.attributes = new Map(); }
@@ -26,13 +26,18 @@ function editor({ canEdit = true, native = false, helper = true, stateAvailable 
     }
     const drawer = new ElementPort(), body = new ElementPort(), backdrop = new ElementPort(), reports = [], requests = [], projections = [], remembered = [], confirmations = [];
     drawer.hidden = true;
-    const workspace = { dataset: { orchestrationId: 'orch-A', versionId: 'version-A' } };
-    const window = { location: { origin: 'https://test.invalid', pathname: '/designer' } }, context = vm.createContext({ window, canEdit, workspace, orchestrationId: 'orch-A', versionId: 'version-A',
+    const workspace = { dataset: { orchestrationId: 'orch-A', versionId: 'version-A', stagePageTemplate: '/stage/__stageId__' } };
+    const capturedBodies = [];
+    const window = { location: { origin: 'https://test.invalid', pathname: '/designer', href: 'https://test.invalid/designer' } }, context = vm.createContext({ window, URL, canEdit, workspace, orchestrationId: 'orch-A', versionId: 'version-A',
         editorDrawer: drawer, editorBody: body, editorBackdrop: backdrop, editorTitle: new ElementPort(), editorKind: new ElementPort(),
-        editorStatus: new ElementPort(), editorActions: new ElementPort(), token: 'fixture-only', actionUrl: '/task',
+        editorStatus: new ElementPort(), editorActions: new ElementPort(), token: 'fixture-only', actionUrl: '/stage/stage-A?handler=CreateTask', stageId: 'stage-A',
         document: { querySelectorAll: () => [], createElement: tag => { const node = new ElementPort(); node.tagName = tag.toUpperCase(); return node; },
             createTextNode: text => new ElementPort('', text) }, MutationObserver: class { observe() {} },
-        HTMLElement: ElementPort, FormData: class { set() {} }, el: (tag, className, text) => { const node = new ElementPort(className, text); node.tagName = tag.toUpperCase(); return node; },
+        HTMLElement: ElementPort, FormData: class {
+            constructor(form) { this.entries = form ? form.querySelectorAll().filter(node => node.name && !node.disabled).map(node => [node.name, String(node.value)]) : []; capturedBodies.push(this); }
+            set(name, value) { this.entries = this.entries.filter(entry => entry[0] !== name); this.entries.push([name, value]); }
+            getAll(name) { return this.entries.filter(entry => entry[0] === name).map(entry => entry[1]); }
+        }, el: (tag, className, text) => { const node = new ElementPort(className, text); node.tagName = tag.toUpperCase(); return node; },
         notify: (message, tone) => reports.push({ message, tone }), remember: command => remembered.push(command),
         confirmAction: (...args) => new Promise((resolve, reject) => confirmations.push({ args, resolve, reject })),
         responseError: async () => 'private server details', syncSchemaBindings() {},
@@ -60,7 +65,7 @@ function editor({ canEdit = true, native = false, helper = true, stateAvailable 
     const defaultsStart = source.indexOf('const taskDefaults ='), defaultsEnd = source.indexOf('\n    };', defaultsStart) + '\n    };'.length;
     const taskStart = source.indexOf('const createTaskForm ='), taskBody = source.indexOf('{', taskStart) + 1;
     vm.runInContext(source.slice(defaultsStart, defaultsEnd) + '\nthis.actualTaskFields = payload => { const stageId = "stage-A";'
-        + source.slice(taskBody, source.indexOf('const generalPanel =', taskBody)) + '\nreturn { form, hidden, anti }; };', context);
+        + source.slice(taskBody, source.indexOf('const generalPanel =', taskBody)) + '\nreturn { form, hidden, anti, source, saveScope: typeof saveScope === "undefined" ? null : saveScope }; };', context);
     const relationsStart = source.indexOf('const relationEditor ='), relationsEnd = source.indexOf('const activation =', relationsStart);
     Object.assign(context, { relationCatalog: new Map([['Stage:A', 'First'], ['Task:B', 'Second']]), selectedRelations: new Set(['Stage:A']) });
     vm.runInContext('this.actualRelations = () => { ' + source.slice(relationsStart, relationsEnd) + '\nreturn relationEditor; };', context);
@@ -70,10 +75,9 @@ function editor({ canEdit = true, native = false, helper = true, stateAvailable 
     form.append(field, hidden);
     if (native) {
         const footer = new ElementPort('od-element-editor-footer'), status = new ElementPort('od-item-meta'), save = new ElementPort('z-button-primary'); footer.append(status, save); form.append(footer);
-        const availability = new ElementPort(); availability.tagName = 'INPUT'; availability.type = 'hidden';
-        availability.name = 'NewTask.IsEnabled'; availability.value = initialAvailability; availability.setAttribute('data-z-form-state-track-hidden', '');
-        form.append(availability);
-        Object.assign(context, { form, status, save, hidden: { IsEnabled: availability }, source: { IsEnabled: initialAvailability } });
+        const fields = context.actualTaskFields({ TaskId: taskId, IsEnabled: initialAvailability });
+        form.append(...fields.form.children);
+        Object.assign(context, { form, status, save, hidden: fields.hidden, source: fields.source, saveScope: fields.saveScope });
         const start = source.indexOf("form.addEventListener('submit', async event =>");
         const end = source.indexOf("window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form)", start);
         vm.runInContext(source.slice(start, end), context);
@@ -85,13 +89,89 @@ function editor({ canEdit = true, native = false, helper = true, stateAvailable 
         }));
     }
     context.open('Task', 'A', form);
-    return { context, form, field, hidden, drawer, body, workspace, requests, projections, reports, remembered, confirmations, gate: context.gate,
+    return { context, form, field, hidden, drawer, body, workspace, requests, projections, reports, remembered, confirmations, capturedBodies, gate: context.gate,
         save: form.querySelector('.z-button-primary'), status: form.querySelector('.od-item-meta'), open: context.open, close: context.close,
         json: () => context.json('/competing', {}), post: () => context.post('/competing', {}),
         submit() { return native ? form.listeners.submit({ preventDefault() {} }) : form.querySelector('.z-button-primary').listeners.click(); },
-        respond(ok = true) { requests.at(-1).resolve({ ok }); }, project(result = true) { projections.at(-1).resolve(result); },
+        respond(ok = true, payload = { success: true, id: taskId || 'created-A' }, overrides = {}) { requests.at(-1).resolve({ ok, redirected: false, json: async () => payload, ...overrides }); }, project(result = true) { projections.at(-1).resolve(result); },
         other() { const other = new ElementPort('other'); context.open('Task', 'B', other); return other; } };
 }
+
+for (const payload of [{ success: false, id: 'task-A' }, { success: 'true', id: 'task-A' }, { success: true },
+    { success: true, id: ' ' }, { success: true, id: 42 }, { success: true, id: 'other-task' }, null]) {
+    test(`task save rejects unconfirmed response ${JSON.stringify(payload)} without refresh or close`, async () => {
+        const ui = editor({ native: true }); const saving = ui.submit(); ui.respond(true, payload); await settle();
+        if (ui.projections.length) ui.project(); await saving;
+        assert.equal(ui.projections.length, 0); assert.equal(ui.drawer.hidden, false); assert.equal(ui.gate.requiresReload, true);
+        assert.equal(ui.reports.filter(item => item.tone === 'success').length, 0);
+    });
+}
+
+for (const outcome of ['redirect', 'json-failure']) {
+    test(`task save ${outcome} keeps an uncertain draft`, async () => {
+        const ui = editor({ native: true }); const saving = ui.submit();
+        ui.respond(true, { success: true, id: 'task-A' }, outcome === 'redirect' ? { redirected: true } : { json: async () => { throw new Error('private response'); } });
+        await settle(); if (ui.projections.length) ui.project(); await saving;
+        assert.equal(ui.gate.requiresReload, true); assert.equal(ui.projections.length, 0);
+    });
+}
+
+for (const taskId of ['task-A', '']) {
+    test(`task ${taskId ? 'edit' : 'create'} sends its one captured FormData and confirms identity`, async () => {
+        const ui = editor({ native: true, taskId }); const saving = ui.submit();
+        assert.equal(ui.capturedBodies.length, 1); assert.equal(ui.requests[0].options.body, ui.capturedBodies[0]);
+        assert.equal(ui.requests[0].options.redirect, 'error');
+        ui.respond(); await settle(); ui.project(); await saving; assert.equal(ui.drawer.hidden, true);
+    });
+}
+
+for (const identity of ['taskId', 'NewTask.TaskId', 'NewTask.StageId', '__RequestVerificationToken']) {
+    test(`duplicate task ${identity} denies transport`, async () => {
+        const ui = editor({ native: true }), duplicate = new ui.field.constructor();
+        Object.assign(duplicate, { tagName: 'INPUT', type: 'hidden', name: identity, value: 'conflicting' }); ui.form.append(duplicate);
+        const saving = ui.submit(); if (ui.requests.length) { ui.respond(); await settle(); ui.project(); } await saving;
+        assert.equal(ui.requests.length, 0); assert.equal(ui.gate.requiresReload, false);
+    });
+}
+
+for (const change of ['location', 'template']) {
+    test(`changed task save ${change} denies transport`, async () => {
+        const ui = editor({ native: true });
+        if (change === 'location') ui.context.window.location.href += '#changed'; else ui.workspace.dataset.stagePageTemplate = '/other/__stageId__';
+        const saving = ui.submit(); if (ui.requests.length) { ui.respond(); await settle(); ui.project(); } await saving;
+        assert.equal(ui.requests.length, 0); assert.equal(ui.gate.requiresReload, false);
+    });
+}
+
+for (const name of ['taskId', 'NewTask.TaskId', 'NewTask.StageId']) {
+    test(`a different declared task ${name} cannot select another record`, async () => {
+        const ui = editor({ native: true }); ui.form.querySelectorAll().find(node => node.name === name).value = 'other';
+        await ui.submit(); assert.equal(ui.requests.length, 0); assert.equal(ui.gate.requiresReload, false);
+    });
+}
+
+for (const action of ['https://other.invalid/stage/stage-A?handler=CreateTask', '/stage/stage-A?handler=DeleteTask', '/stage/other?handler=CreateTask']) {
+    test(`an undeclared task save action denies transport: ${action}`, async () => {
+        const ui = editor({ native: true }); ui.context.actionUrl = action;
+        await ui.submit(); assert.equal(ui.requests.length, 0); assert.equal(ui.gate.requiresReload, false);
+    });
+}
+
+for (const change of ['location', 'template']) {
+    test(`task save ${change} changed after transport keeps uncertainty without projection`, async () => {
+        const ui = editor({ native: true }); const saving = ui.submit();
+        if (change === 'location') ui.context.window.location.href += '#changed'; else ui.workspace.dataset.stagePageTemplate = '/other/__stageId__';
+        ui.respond(); await saving; assert.equal(ui.projections.length, 0); assert.equal(ui.gate.requiresReload, true);
+    });
+}
+
+test('task response parsing stays pending and preserves newer fields through projection', async () => {
+    const ui = editor({ native: true }); let finish;
+    const saving = ui.submit(); ui.respond(true, null, { json: () => new Promise(resolve => { finish = resolve; }) });
+    await settle(); assert.equal(ui.close(), false); assert.equal(ui.projections.length, 0);
+    ui.field.value = 'Newer'; finish({ success: true, id: 'task-A' }); await settle(); ui.project(); await saving;
+    assert.equal(ui.drawer.hidden, false); assert.equal(ui.field.value, 'Newer'); assert.equal(ui.gate.requiresReload, true);
+});
 
 for (const initialAvailability of ['true', 'false']) {
     test(`task availability ${initialAvailability} change waits for literal confirmation before transport`, async () => {
@@ -253,15 +333,16 @@ test('synchronous normalization is captured at transport rather than mistaken fo
 });
 
 test('actual emitted task hidden configuration participates in the direct checkpoint', async () => {
-    const ui = editor({ native: true }), fields = ui.context.actualTaskFields({ TaskId: 'task-A', RetryableErrorCodes: 'OLD' });
-    ui.form.append(...fields.form.children); const saving = ui.submit(); fields.hidden.RetryableErrorCodes.value = 'NEW';
+    const ui = editor({ native: true }), fields = { hidden: ui.context.hidden };
+    fields.hidden.RetryableErrorCodes.value = 'OLD';
+    const saving = ui.submit(); fields.hidden.RetryableErrorCodes.value = 'NEW';
     ui.respond(); await settle(); ui.project(); await saving;
     assert.equal(ui.drawer.hidden, false); assert.equal(fields.hidden.RetryableErrorCodes.value, 'NEW');
 });
 
 test('actual emitted anti-forgery refresh is excluded from draft checkpoint comparison', async () => {
-    const ui = editor({ native: true }), fields = ui.context.actualTaskFields({ TaskId: 'task-A' });
-    ui.form.append(...fields.form.children); const saving = ui.submit(); fields.anti.value = 'fixture-refresh';
+    const ui = editor({ native: true }), anti = ui.form.querySelectorAll().find(node => node.name === '__RequestVerificationToken');
+    const saving = ui.submit(); anti.value = 'fixture-refresh';
     ui.respond(); await settle(); ui.project(); await saving; assert.equal(ui.drawer.hidden, true);
 });
 

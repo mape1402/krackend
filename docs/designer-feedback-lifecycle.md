@@ -30,8 +30,8 @@ the complete cohort can be qualified:
   call it before server mutations. A guarded close must be awaited deliberately
   by such callers, not changed to async without updating their control flow.
 - editorFooter callbacks report commands or null/undefined, not a uniform
-  persisted-field acknowledgement. The task submit currently checks HTTP success
-  without validating the returned JSON. Confirmed roadmap projection results now
+  persisted-field acknowledgement. The task submit's identity-bound JSON response
+  is qualified in designer-task-save-response.md. Confirmed roadmap projection results now
   use designer-projection-outcomes.md; they do not validate persisted-field scope.
 - Forward SaveStage/SaveTrigger and task JSON outcome propagation is now
   qualified separately in designer-save-outcomes.md. Task CreateTask retains

@@ -676,6 +676,8 @@
         const taskIdRaw = input('hidden'); taskIdRaw.name = 'taskId'; taskIdRaw.value = hidden.TaskId.value;
         taskIdRaw.setAttribute('data-z-form-state-track-hidden', ''); form.append(taskIdRaw);
         const anti = input('hidden'); anti.name = '__RequestVerificationToken'; anti.value = token; form.append(anti);
+        const saveScope = { origin: window.location.origin, location: window.location.href,
+            stagePageTemplate: workspace.dataset.stagePageTemplate };
         const generalPanel = el('div', 'od-task-wizard-panel-content');
 
         const overview = section('Task', 'Only fields relevant to this task are shown.');
@@ -821,13 +823,33 @@
                 confirm: hidden.IsEnabled.value !== source.IsEnabled ? () => confirmAction('Change task availability?',
                     hidden.IsEnabled.value === 'true' ? 'Save this task as available for execution?' : 'Save this task as unavailable for execution?', 'Save task') : null,
                 operation: async permit => {
+                const current = () => window.location.origin === saveScope.origin && window.location.href === saveScope.location
+                    && workspace.dataset.stagePageTemplate === saveScope.stagePageTemplate;
+                if (!current() || typeof saveScope.stagePageTemplate !== 'string' || typeof stageId !== 'string' || !stageId.trim()
+                    || typeof source.TaskId !== 'string' || (source.TaskId && !source.TaskId.trim())) throw new Error();
+                const requestUrl = new URL(actionUrl, saveScope.origin);
+                const declaredUrl = new URL(saveScope.stagePageTemplate.replace('__stageId__', encodeURIComponent(stageId)), saveScope.origin);
+                declaredUrl.searchParams.set('handler', 'CreateTask');
+                if (requestUrl.origin !== saveScope.origin || requestUrl.href !== declaredUrl.href) throw new Error();
+                const body = new FormData(form);
+                const single = (name, expected) => {
+                    const values = body.getAll(name);
+                    return values.length === 1 && typeof values[0] === 'string' && values[0] === expected;
+                };
+                if (!single('taskId', source.TaskId) || !single('NewTask.TaskId', source.TaskId)
+                    || !single('NewTask.StageId', stageId) || !token || !single('__RequestVerificationToken', token)) throw new Error();
                 editorOperation.beforeWrite(permit);
-                const response = await fetch(actionUrl, {
+                const response = await fetch(requestUrl.href, {
                     method: 'POST',
+                    redirect: 'error',
                     headers: { ...(token ? { RequestVerificationToken: token } : {}), Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-                    body: new FormData(form)
+                    body
                 });
-                if (!response.ok) throw new Error();
+                if (response.ok !== true || response.redirected === true) throw new Error();
+                const result = await response.json();
+                if (!current() || result?.success !== true || typeof result.id !== 'string' || !result.id.trim()
+                    || (source.TaskId && result.id !== source.TaskId)) throw new Error();
+                return { id: result.id };
             }, project: () => refreshRoadmap('forward') });
             save.disabled = editorOperation.pending || editorOperation.requiresReload;
             if (saved && editorBody.firstElementChild === form && !editorDrawer.hidden) {

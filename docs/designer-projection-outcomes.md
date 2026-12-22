@@ -33,7 +33,8 @@ Boolean outcome while retaining static failure feedback; they gain no save ack.
 Actual-script controlled ports exercise the queue, controller fragments, context
 changes, failed/legacy results and the joined caught-error/owned-operation path.
 They are not real HTTP/browser/assistive/provider or host QA/UAT evidence. Task
-save response JSON/identity and the complete persisted-field scopes remain to
+save response JSON/identity is now qualified separately in
+designer-task-save-response.md. Complete persisted-field scopes remain to
 qualify, as do captured-persistence clean acknowledgements, session baselines and
 idle dirty-close. Matching server, host, Shell and Roadmaps assets and independent
 complete-cohort review are required before adoption.

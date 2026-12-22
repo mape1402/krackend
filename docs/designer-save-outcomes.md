@@ -28,12 +28,15 @@ Explicit task availability now participates in the existing create/update comman
 omitted native edits preserve current state and omitted creates default to true.
 See task-availability-input.md for presence-aware binding and modern confirmation.
 
-Consumers must still validate HTTP status, literal JSON success:true, matching
+Consumers must validate HTTP status, literal JSON success:true, matching
 nonblank returned identity and the exact current owner/request/persistence scope.
 HTTP 200 or roadmap refresh completion alone cannot acknowledge a draft. The
 modern custom drawer's pending/dirty/newer-editor/uncertainty lifecycle remains
 separate work in designer-feedback-lifecycle.md. The server response correction
 does not fix that lifecycle or authorize cross-page/native retries.
+
+Modern task FormData response/request identity qualification is now documented in
+designer-task-save-response.md. That gate is not a complete field persistence ack.
 
 PageModel tests cover false update/availability, blank create identities, JSON
 validation/missing records, positive task identities and existing native behavior.
