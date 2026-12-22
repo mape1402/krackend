@@ -79,6 +79,7 @@
 <script src="/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestrator-catalog.js" asp-append-version="true"></script>
 <script src="/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-node-wizard-requests.js" asp-append-version="true"></script>
 <script src="/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-node-wizard-persistence.js" asp-append-version="true"></script>
+<script src="/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-copy-feedback.js" asp-append-version="true"></script>
 <script>
 (() => {
     const basicModalElement = document.getElementById('runtimeNodeModal');
@@ -622,27 +623,20 @@
         });
     };
 
-    const copyGeneratedCredentials = async () => {
+    const generatedCredentialCopy = (() => {
         const output = document.getElementById('generatedCredentialsJsonOutput');
         const button = document.getElementById('copyGeneratedCredentialsButton');
-        const text = output?.value || '';
-        if (!text) return;
-
-        if (navigator.clipboard?.writeText) {
-            await navigator.clipboard.writeText(text);
-        } else {
-            output.select();
-            document.execCommand('copy');
-            output.setSelectionRange(0, 0);
+        const status = document.getElementById('generatedCredentialsCopyStatus');
+        if (!output || !button || !status || !generatedCredentialsModal || typeof window.OrchestratorCopyFeedback !== 'function') {
+            if (button) button.disabled = true;
+            if (status) status.textContent = 'Copy is unavailable. Select the text and copy it manually.';
+            return null;
         }
-
-        if (!button) return;
-        const previousText = button.textContent;
-        button.textContent = 'Copied';
-        window.setTimeout(() => {
-            button.textContent = previousText;
-        }, 1200);
-    };
+        return new window.OrchestratorCopyFeedback({ output, button, status, dialog: generatedCredentialsModal,
+            clipboard: navigator.clipboard, document, readContext: () => ({ owner: currentNode, id: currentNode?.dataset.id || '' }),
+            schedule: (callback, delay) => window.setTimeout(callback, delay), cancelScheduled: handle => window.clearTimeout(handle) });
+    })();
+    const copyGeneratedCredentials = () => generatedCredentialCopy?.copy();
 
     const handleNext = async () => {
         try {

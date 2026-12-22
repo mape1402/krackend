@@ -48,7 +48,7 @@ function editor(file, updateEnd) {
         slice('const updateCurrentNode = node => {', updateEnd),
         slice('const fillSetupFields = (node, initialize = true) => {', 'const applySetupPolicy ='),
         slice('const handleBasicNext = async () => {', 'const handleRuntimeCredentialsNext ='),
-        slice('const validateConnection = async () => {', 'const copyGeneratedCredentials ='),
+        slice('const validateConnection = async () => {', 'const generatedCredentialCopy ='),
         slice('const completeSetup = async () => {', 'const moveNextOrClose ='),
         'this.api = { open: populateSetupModal, view: populateViewModal, update: updateCurrentNode, basic: handleBasicNext, policy: handlePolicyNext, probe: validateConnection, complete: completeSetup, node: () => currentNode };'
     ].join('\n');
