@@ -50,6 +50,9 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
                 } : factory === 'createTriggerForm' ? {
                     contract: 'forward-trigger-overview-v1', id: savedId, versionId: new URL(url).searchParams.get('versionId'),
                     key: sent.Key.trim(), triggerType: sent.TriggerType, description: sent.Description, isEnabled: sent.IsEnabled
+                } : factory === 'createCompensationTaskForm' ? {
+                    contract: 'compensation-task-overview-v1', id: savedId, stageId: sent.stageId, versionId: sent.versionId,
+                    key: sent.key.trim(), name: sent.name.trim() || sent.key.trim(), notes: sent.notes.trim(), taskKind: sent.taskKind, isEnabled: sent.isEnabled
                 } : factory === 'createForwardStageForm' || factory === 'createCompensationStageForm' ? {
                     contract: factory === 'createForwardStageForm' ? 'forward-stage-fields-v1' : 'compensation-stage-fields-v1', id: savedId, versionId: sent.versionId,
                     key: sent.key.trim(), name: sent.name.trim() || (factory === 'createCompensationStageForm' ? sent.key.trim() : ''), description: sent.description.trim(), isEnabled: sent.isEnabled,
@@ -63,12 +66,37 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
     context.editorOperation = gate;
     if (context.joinPolicy) context.joinPolicy.value = 'WaitAll';
     if (context.triggerType) context.triggerType.value = 'Event';
+    if (context.taskKind) context.taskKind.value = 'Messaging';
     if (factory === 'createTriggerForm') context.version.value = '1.0.0';
     vm.runInContext(source.slice(source.indexOf('const postJson ='), source.indexOf('const readClipboard ='))
         + '\nthis.saveCallback = ' + code + ';', context);
     return { requests, reports, gate, context,
         run: () => gate.run({ owner, operation: context.saveCallback, project: async () => true }) };
 }
+
+for (const field of ['contract', 'id', 'stageId', 'versionId', 'key', 'name', 'notes', 'taskKind', 'isEnabled']) {
+    test(`compensation task rejects a different overview field ${field}`, async () => {
+        const applied = { contract: 'compensation-task-overview-v1', id: 'task-A', stageId: 'stage-A', versionId: 'version-A', key: '1', name: '1', notes: '1', taskKind: 'Messaging', isEnabled: false };
+        applied[field] = field === 'isEnabled' ? true : 'different';
+        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', applied }) });
+        assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
+    });
+}
+
+test('compensation task rejects an older success and id without overview fields', async () => {
+    const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A' }) });
+    assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
+});
+
+test('compensation task verifies name fallback and trimmed overview text', async () => {
+    const ui = callback(cases[5]); ui.context.key.value = ' recovery.key '; ui.context.name.value = ' '; ui.context.notes.value = ' Notes ';
+    assert.ok(await ui.run()); assert.equal(ui.requests.length, 1);
+});
+
+test('compensation task denies an unsupported kind before transport', async () => {
+    const ui = callback(cases[5]); ui.context.taskKind.value = 'Http';
+    assert.equal(await ui.run(), null); assert.equal(ui.requests.length, 0); assert.equal(ui.gate.requiresReload, false);
+});
 
 function triggerEventReceipt() {
     return { contract: 'forward-trigger-event-v1', id: 'trigger-A', versionId: 'version-A', topic: '1', eventVersion: '1.0.0',

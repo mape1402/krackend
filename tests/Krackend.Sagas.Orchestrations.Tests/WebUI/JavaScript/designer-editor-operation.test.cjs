@@ -419,6 +419,7 @@ for (const [factory, terminator, view] of [
         for (const match of callback.matchAll(/\b(\w+)\.value\(\)/g)) values[match[1]].value = () => 'CODE';
         if (values.joinPolicy) values.joinPolicy.value = 'WaitAll';
         if (values.triggerType) values.triggerType.value = 'Event';
+        if (values.taskKind) values.taskKind.value = 'Messaging';
         if (factory === 'createTriggerForm') values.version.value = '1.0.0';
         let writes = 0, gate;
         const owner = {}, window = { location: { origin: 'https://test.invalid' } };

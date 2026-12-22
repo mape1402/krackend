@@ -1796,16 +1796,22 @@ public sealed class DetailsModel : PageModel
         }
         if (!string.Equals(request.TaskKind, TaskKind.Messaging.ToString(), StringComparison.OrdinalIgnoreCase))
             return BadRequest("Explicit compensation tasks currently support Messaging only.");
+        var overview = new
+        {
+            request.StageId, request.TaskId, Key = request.Key.Trim(),
+            Name = string.IsNullOrWhiteSpace(request.Name) ? request.Key.Trim() : request.Name.Trim(),
+            Notes = request.Notes?.Trim() ?? string.Empty, request.IsEnabled
+        };
         var plan = await GetEditableCompensationPlanAsync(request.OrchestrationId, request.VersionId, cancellationToken);
-        var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == ParseId(request.StageId));
+        var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == ParseId(overview.StageId));
         if (stage is null) return NotFound();
-        var id = ParseOptionalId(request.TaskId);
+        var id = ParseOptionalId(overview.TaskId);
         var task = id.HasValue
             ? plan.StageDefinitions.SelectMany(candidate => candidate.TaskDefinitions)
                 .SingleOrDefault(candidate => candidate.Id == id.Value)
             : null;
         if (id.HasValue && task is null) return NotFound();
-        var key = request.Key.Trim();
+        var key = overview.Key;
         if (stage.TaskDefinitions.Any(candidate => candidate.Id != id &&
                 string.Equals(candidate.Key, key, StringComparison.OrdinalIgnoreCase)))
         {
@@ -1835,8 +1841,8 @@ public sealed class DetailsModel : PageModel
         if (selectedGroup.HasValue && stage.ParallelGroups.All(group => group.Id != selectedGroup.Value))
             return BadRequest("Select a parallel group that belongs to this stage.");
         task.Key = key;
-        task.Name = string.IsNullOrWhiteSpace(request.Name) ? key : request.Name.Trim();
-        task.Notes = request.Notes?.Trim() ?? string.Empty;
+        task.Name = overview.Name;
+        task.Notes = overview.Notes;
         if (plan.Relations.All(relation => relation.CompensationTaskId != task.Id))
             task.InsertBeforeForwardTaskId = ParseOptionalId(request.InsertBeforeForwardTaskId);
         else
@@ -1853,7 +1859,7 @@ public sealed class DetailsModel : PageModel
         task.ParallelGroupId = selectedGroup;
         task.ExecutionMode = selectedGroup.HasValue ? TaskExecutionMode.Parallel : TaskExecutionMode.Sequential;
         task.OnErrorPolicy = ParseEnum(request.OnErrorPolicy, OnErrorPolicy.Stop);
-        task.IsEnabled = request.IsEnabled;
+        task.IsEnabled = overview.IsEnabled;
         task.HasExecutionCondition = request.HasExecutionCondition;
         task.ExecutionCondition = request.HasExecutionCondition ? BuildExecutionCondition(request.ConditionExpression) : null;
         task.HasTransformation = request.HasTransformation;
@@ -1884,8 +1890,14 @@ public sealed class DetailsModel : PageModel
             });
         }
         NormalizeCompensationTaskOrder(stage);
+        var applied = new
+        {
+            contract = "compensation-task-overview-v1", id = task.Id.ToString(), stageId = stage.Id.ToString(),
+            versionId = plan.OrchestrationVersionId.ToString(), key = task.Key, name = task.Name, notes = task.Notes,
+            taskKind = task.Kind.ToString(), isEnabled = task.IsEnabled
+        };
         await _compensationPlanRepository.Upsert(plan, cancellationToken);
-        return new JsonResult(new { success = true, id = task.Id.ToString() });
+        return new JsonResult(new { success = true, id = applied.id, applied });
     }
 
     /// <summary>Creates a parallel lane in one compensation stage.</summary>

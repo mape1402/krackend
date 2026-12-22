@@ -27,6 +27,70 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task CompensationTaskDeclaresItsAppliedOverview(bool editing, bool enabled)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = editing ? CreateCompensationTask(stage, "old") : null;
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), TaskId = task?.Id.ToString() ?? "",
+            Key = " recovery.key ", Name = enabled ? " " : " Recovery ", Notes = " Notes ", IsEnabled = enabled, Topic = "commands.recover"
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("applied");
+        Assert.Equal("compensation-task-overview-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(Assert.Single(stage.TaskDefinitions).Id.ToString(), applied.GetProperty("id").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.Equal("recovery.key", applied.GetProperty("key").GetString());
+        Assert.Equal(enabled ? "recovery.key" : "Recovery", applied.GetProperty("name").GetString());
+        Assert.Equal("Notes", applied.GetProperty("notes").GetString());
+        Assert.Equal("Messaging", applied.GetProperty("taskKind").GetString());
+        Assert.Equal(enabled, applied.GetProperty("isEnabled").GetBoolean());
+        await context.CompensationPlanRepository.Received(1).Upsert(plan, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task CompensationTaskOverviewSurvivesRequestAndRepositoryMutationAcrossAwaits()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        { OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), Key = " original.key ", Name = " Original ", Notes = " Notes ", Topic = "commands.recover" };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            request.StageId = "wrong-stage"; request.TaskId = "wrong-task"; request.Key = "later.key";
+            request.Name = "Later"; request.Notes = "Later notes"; request.IsEnabled = false; return Task.FromResult(plan);
+        });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        { Assert.Single(stage.TaskDefinitions).Name = "Later repository model"; return Task.CompletedTask; });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("applied");
+        Assert.Equal("original.key", applied.GetProperty("key").GetString());
+        Assert.Equal("Original", applied.GetProperty("name").GetString());
+        Assert.Equal("Notes", applied.GetProperty("notes").GetString());
+        Assert.True(applied.GetProperty("isEnabled").GetBoolean());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+    }
+
+    [Fact]
+    public async Task CompensationTaskUpsertFailureCannotReturnASuccessReceipt()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(Task.FromException(new InvalidOperationException("failure")));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        { OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), Key = "recovery.key", Topic = "commands.recover" }));
+    }
+
+    [Theory]
     [InlineData(false, false, "")]
     [InlineData(false, true, "001.02.3")]
     [InlineData(true, false, "2.0.1")]

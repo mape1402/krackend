@@ -1541,6 +1541,7 @@
         ]));
 
         form.append(editorFooter(taskId ? 'Save task' : 'Create task', async permit => {
+            if (taskKind.value !== 'Messaging') throw new Error('Select a supported compensation task kind.');
             if (!key.value.trim()) throw new Error('Capture the task key.');
             if (taskKind.value === 'Messaging' && !topic.value.trim()) throw new Error('Capture the messaging destination.');
             if (taskKind.value === 'Http' && (!httpBase.value.trim() || !httpPath.value.trim())) throw new Error('Capture the HTTP base URL variable and relative path.');
@@ -1573,7 +1574,14 @@
                 timeoutWaitSeconds: Number(timeoutWait.value || 15), timeoutAction: timeoutAction.value,
                 timeoutReconcileRetryStrategyType: reconcileStrategy.value, timeoutReconcileRetries: Number(reconcileRetries.value || 0), timeoutReconcileDelaySeconds: Number(reconcileDelay.value || 0), timeoutReconcileRetryableErrorCodes: reconcileCodes.value(),
                 relations: [...selectedRelations], activationPolicy: activation.value
-            }, permit, taskId);
+            }, permit, taskId, (result, sent) => {
+                const applied = result.applied;
+                return applied?.contract === 'compensation-task-overview-v1'
+                    && applied.id === result.id && applied.stageId === sent.stageId && applied.versionId === sent.versionId
+                    && applied.key === sent.key.trim() && applied.name === (sent.name.trim() || sent.key.trim())
+                    && applied.notes === sent.notes.trim() && applied.taskKind === sent.taskKind
+                    && applied.isEnabled === sent.isEnabled;
+            });
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);
         return form;

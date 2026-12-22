@@ -40,6 +40,10 @@ The additional event-source/DSL receipt is documented in
 designer-trigger-event-fields.md. Both trigger receipts are required by the
 current client; schema and compensation configuration remain separate scopes.
 
+Compensation tasks require the bounded overview receipt documented in
+designer-compensation-task-overview.md. Configuration, policies, relationships
+and placement remain separate scopes; the receipt does not clean the whole form.
+
 Each footer captures page origin/location and its endpoint configuration when
 constructed. Changes before its callback deny transport; changes while the save
 is awaited prevent the old result from starting projection. Existing attached
