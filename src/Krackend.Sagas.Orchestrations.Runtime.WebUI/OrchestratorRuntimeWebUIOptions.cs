@@ -18,6 +18,9 @@ public sealed class OrchestratorRuntimeWebUIOptions
     /// <summary>Host policy for internal health diagnostics. Empty denies detailed access.</summary>
     public string DiagnosticsPolicy { get; set; } = string.Empty;
 
+    /// <summary>Host policy for node setup, credentials and internal connection details. Empty denies access.</summary>
+    public string ConnectionManagementPolicy { get; set; } = string.Empty;
+
     /// <summary>
     /// Gets the visual theme and branding options used by the Runtime Web UI.
     /// </summary>
@@ -37,6 +40,7 @@ public sealed class OrchestratorRuntimeWebUIOptions
         RoutePrefix = source.RoutePrefix;
         ManagePolicy = source.ManagePolicy;
         DiagnosticsPolicy = source.DiagnosticsPolicy;
+        ConnectionManagementPolicy = source.ConnectionManagementPolicy;
         Theme.ApplyFrom(source.Theme);
     }
 }

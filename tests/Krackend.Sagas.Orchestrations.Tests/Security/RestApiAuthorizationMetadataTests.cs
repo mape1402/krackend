@@ -46,12 +46,16 @@ public sealed class RestApiAuthorizationMetadataTests
             options.Authorization.ReadPolicy = "runtime-read";
             options.Authorization.ArtifactApplyPolicy = "runtime-artifacts-apply";
             options.Authorization.ManagePolicy = "runtime-manage";
+            options.Authorization.ConnectionManagementPolicy = "runtime-connections";
         });
 
         AssertEndpointPolicy(app, "/api/v1/runtime/instances/summary", "GET", "runtime-instances-read");
         AssertEndpointPolicy(app, "/api/v1/runtime/artifacts", "GET", "runtime-read");
         AssertEndpointPolicy(app, "/api/v1/runtime/artifacts/{artifactId}/standup", "POST", "runtime-artifacts-apply");
         AssertEndpointPolicy(app, "/api/v1/runtime/design-nodes", "POST", "runtime-manage");
+        AssertEndpointPolicy(app, "/api/v1/runtime/design-nodes", "GET", "runtime-read");
+        AssertEndpointPolicy(app, "/api/v1/runtime/design-nodes", "GET", "runtime-connections");
+        AssertEndpointPolicy(app, "/api/v1/runtime/design-nodes", "POST", "runtime-connections");
     }
 
     private static void AssertEndpointPolicy(WebApplication app, string pattern, string method, string expectedPolicy)

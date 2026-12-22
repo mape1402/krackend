@@ -3,6 +3,10 @@ using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.Runtime.Distribution;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.Options;
+using Krackend.Sagas.Orchestrations.WebUI.Shell.Authentication;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.DesignNodes;
 
@@ -14,6 +18,8 @@ public sealed class IndexModel : PageModel
     private readonly IRuntimeDesignNodeRepository _repository;
     private readonly IControlPlaneArtifactPullService _pullService;
     private readonly IRuntimeDesignNodeConnectionService _connectionService;
+    private readonly IAuthorizationService _authorization;
+    private readonly IOptions<OrchestratorRuntimeWebUIOptions> _options;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="IndexModel"/> class.
@@ -21,11 +27,43 @@ public sealed class IndexModel : PageModel
     public IndexModel(
         IRuntimeDesignNodeRepository repository,
         IControlPlaneArtifactPullService pullService,
-        IRuntimeDesignNodeConnectionService connectionService)
+        IRuntimeDesignNodeConnectionService connectionService,
+        IAuthorizationService authorization = null,
+        IOptions<OrchestratorRuntimeWebUIOptions> options = null)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _pullService = pullService ?? throw new ArgumentNullException(nameof(pullService));
         _connectionService = connectionService ?? throw new ArgumentNullException(nameof(connectionService));
+        _authorization = authorization;
+        _options = options;
+    }
+
+    /// <summary>Separates privileged connection management from authorized release operations before service calls.</summary>
+    public override async Task OnPageHandlerExecutionAsync(PageHandlerExecutingContext context, PageHandlerExecutionDelegate next)
+    {
+        var releaseOperation = context.HandlerMethod?.MethodInfo.Name is
+            nameof(OnPostCheckPendingAsync) or nameof(OnGetPendingPageAsync) or
+            nameof(OnPostApplyReleaseAsync) or nameof(OnPostApplyReleaseJsonAsync) or nameof(OnPostRetryAcknowledgementAsync);
+        var policy = releaseOperation ? _options?.Value.ManagePolicy : _options?.Value.ConnectionManagementPolicy;
+        if (!await _authorization.CanReadSensitiveDetailsAsync(User, policy))
+        {
+            context.Result = StatusCode(403);
+            return;
+        }
+
+        var executed = await next();
+        if (releaseOperation && (executed.Result is PageResult ||
+            executed.Result is RedirectToPageResult { PageName: null or "" }))
+        {
+            // Legacy posts must not render or redirect an operator into the management page.
+            var failed = !string.IsNullOrWhiteSpace(ErrorMessage) ||
+                string.Equals(TempData.Peek("OrchestratorMessage.Type")?.ToString(), "error", StringComparison.Ordinal);
+            SetMessage("Release request", failed
+                ? "The request could not complete. Check pending releases and runtime history."
+                : "Check pending releases and runtime history for the result.", failed ? "error" : "info");
+            var sourceKey = context.HandlerArguments.TryGetValue("sourceKey", out var value) ? value as string : SourceKey;
+            executed.Result = RedirectToPage("/DesignNodes/PendingReleases", new { area = "OrchestratorRuntime", sourceKey });
+        }
     }
 
     /// <summary>
@@ -263,12 +301,12 @@ public sealed class IndexModel : PageModel
 
         try
         {
-            var result = await _pullService.ApplyAsync(sourceKey, releaseTargetId, cancellationToken);
+            var result = (await _pullService.ApplyAsync(sourceKey, releaseTargetId, cancellationToken)).ToPublicResult();
             return new JsonResult(new { result.Accepted, result.Status, result.Message, result.RuntimeArtifactId, acknowledgementPending = false });
         }
         catch (ArtifactPullAcknowledgementException exception)
         {
-            var result = exception.Deployment;
+            var result = exception.Deployment.ToPublicResult(acknowledgementPending: true);
             return new JsonResult(new { result.Accepted, result.Status, result.Message, result.RuntimeArtifactId, acknowledgementPending = true });
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -284,7 +322,7 @@ public sealed class IndexModel : PageModel
             return BadRequest(new { message = "A release and installed artifact are required." });
         try
         {
-            var result = await _pullService.RetryAcknowledgementAsync(sourceKey, releaseTargetId, runtimeArtifactId, cancellationToken);
+            var result = (await _pullService.RetryAcknowledgementAsync(sourceKey, releaseTargetId, runtimeArtifactId, cancellationToken)).ToPublicResult();
             return new JsonResult(new { result.Accepted, result.Status, result.Message, result.RuntimeArtifactId });
         }
         catch (Exception exception) when (exception is not OperationCanceledException)

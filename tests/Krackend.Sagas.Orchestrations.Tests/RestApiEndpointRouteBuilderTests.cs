@@ -899,6 +899,11 @@ public sealed class RestApiEndpointRouteBuilderTests
         Assert.Equal(StatusCodes.Status204NoContent, imported.StatusCode);
         Assert.Equal(StatusCodes.Status200OK, validation.StatusCode);
         Assert.Equal(StatusCodes.Status200OK, sources.StatusCode);
+        using var sourceJson = JsonDocument.Parse(sources.Body);
+        Assert.Equal(3, sourceJson.RootElement[0].EnumerateObject().Count());
+        Assert.DoesNotContain("protectedSecret", sources.Body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("clientId", sources.Body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("endpointBaseUri", sources.Body, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(StatusCodes.Status200OK, pending.StatusCode);
         Assert.Equal(StatusCodes.Status200OK, applied.StatusCode);
         Assert.NotNull(createdNode);
@@ -916,7 +921,9 @@ public sealed class RestApiEndpointRouteBuilderTests
         Assert.Contains("Connected", validation.Body, StringComparison.Ordinal);
         Assert.Contains("Control Plane", sources.Body, StringComparison.Ordinal);
         Assert.Contains("sales.sale.created", pending.Body, StringComparison.Ordinal);
-        Assert.Contains("Applied", applied.Body, StringComparison.Ordinal);
+        using var appliedJson = JsonDocument.Parse(applied.Body);
+        Assert.True(appliedJson.RootElement.GetProperty("accepted").GetBoolean());
+        Assert.Equal("Release request accepted.", appliedJson.RootElement.GetProperty("message").GetString());
 
         await designNodeRepository.Received(1).SetStatusAsync(designNodeId, RuntimeDesignNodeStatus.Enabled, Arg.Any<CancellationToken>());
         await designNodeRepository.Received(1).SetEnabledAsync(designNodeId, false, Arg.Any<CancellationToken>());

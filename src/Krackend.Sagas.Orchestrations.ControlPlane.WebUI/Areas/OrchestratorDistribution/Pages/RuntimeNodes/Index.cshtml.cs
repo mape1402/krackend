@@ -37,7 +37,7 @@ public sealed class IndexModel : PageModel
     {
         if (!await _authorization.CanReadSensitiveDetailsAsync(User, _options?.Value.ConnectionManagementPolicy))
         {
-            context.Result = Forbid();
+            context.Result = StatusCode(403);
             return;
         }
 

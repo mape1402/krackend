@@ -43,7 +43,7 @@ public sealed class IndexModel(
     /// <summary>Returns the latest snapshot with resource capacity aggregated across active replicas.</summary>
     public async Task<IActionResult> OnGetSnapshotAsync(CancellationToken cancellationToken = default)
     {
-        if (!await CanReadDiagnostics()) return Forbid();
+        if (!await CanReadDiagnostics()) return StatusCode(403);
         var snapshot = health.Current;
         if (replicaResources is null || replicaIdentity is null)
             return new JsonResult(snapshot);
@@ -102,7 +102,7 @@ public sealed class IndexModel(
         string? search = null,
         CancellationToken cancellationToken = default)
     {
-        if (!await CanReadDiagnostics()) return Forbid();
+        if (!await CanReadDiagnostics()) return StatusCode(403);
         var normalizedHours = NormalizeHours(hours);
         var toUtc = clock.GetUtcNow().UtcDateTime;
         var fromUtc = toUtc.AddHours(-normalizedHours);
@@ -142,7 +142,7 @@ public sealed class IndexModel(
         int hours = 1,
         CancellationToken cancellationToken = default)
     {
-        if (!await CanReadDiagnostics()) return Forbid();
+        if (!await CanReadDiagnostics()) return StatusCode(403);
         var normalizedHours = NormalizeHours(hours);
         var bucketMinutes = BucketMinutes(normalizedHours);
         var toUtc = clock.GetUtcNow().UtcDateTime;
