@@ -34,8 +34,14 @@ physical input or assistive technology, and does not prove all catalog variants.
 Zoorce source already incorporates EC-114 reusable feedback plus EC-116 changes.
 Published Foundation/Layout 1.4.0 references have not been upgraded here. Shared
 dirty guarding and exact persisted-step acknowledgements still need adoption and
-qualification. Runtime artifact/design-node card loaders and broader view-switch,
-count, paging, search and failure semantics remain separate audit work.
+qualification. Runtime artifact and design-node card loaders now reuse the same
+feedback API: visible progress, distinct unfiltered empty/search-no-match/error
+copy, immediate search invalidation, stale success/failure fences and one empty
+message owner. Counts show a numeric zero rather than duplicating empty copy.
+An empty later page retains already loaded cards. Client-port cases execute both
+artifact group/version modes and design nodes; this is not native browser proof
+for those Runtime screens. Broader view-switch/count/paging behavior and remaining
+destructive/editor paths still require audit.
 
 An immutable source/dependency/package/image cohort, renewed independent review,
 host qualification, QA, separate UAT and explicit human acceptance remain gates.
