@@ -32,6 +32,10 @@ Compensation stages additionally require the editable-field receipt documented
 in designer-compensation-stage-fields.md. Placement, linkage and ordering remain
 outside that receipt; it is not a whole-form clean acknowledgement.
 
+Forward triggers additionally require designer-trigger-overview.md. Its receipt
+qualifies the overview fields only; event source/schema/validation/compensation
+configuration and whole-form clean acknowledgement remain separate work.
+
 Each footer captures page origin/location and its endpoint configuration when
 constructed. Changes before its callback deny transport; changes while the save
 is awaited prevent the old result from starting projection. Existing attached

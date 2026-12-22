@@ -1053,6 +1053,7 @@
 
         form.append(editorFooter(model.TriggerId ? 'Save trigger' : 'Create trigger', async permit => {
             if (!key.value.trim()) throw new Error('Capture the trigger key.');
+            if (triggerType.value !== 'Event') throw new Error('Select a supported trigger type.');
             if (triggerType.value === 'Event' && !topic.value.trim()) throw new Error('Capture the event topic.');
             model.Key = key.value; model.TriggerType = triggerType.value;
             model.EventTopic = topic.value; model.EventVersion = version.value;
@@ -1061,7 +1062,13 @@
             model.EventSchemaContractVersion = contractVersion.value;
             const url = new URL(workspace.dataset.saveTriggerUrl, window.location.origin);
             url.searchParams.set('orchestrationId', orchestrationId); url.searchParams.set('versionId', versionId);
-            await postEditorJson(url, model, permit, model.TriggerId);
+            await postEditorJson(url, model, permit, model.TriggerId, (result, sent) => {
+                const applied = result.applied;
+                return applied?.contract === 'forward-trigger-overview-v1'
+                    && applied.id === result.id && applied.versionId === url.searchParams.get('versionId')
+                    && applied.key === sent.Key.trim() && applied.triggerType === sent.TriggerType
+                    && applied.description === sent.Description && applied.isEnabled === sent.IsEnabled;
+            });
             const savedModel = { ...model };
             return model.TriggerId ? {
                 label: 'trigger edit',

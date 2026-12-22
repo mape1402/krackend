@@ -27,6 +27,75 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task TriggerEditorDeclaresItsAppliedOverviewScope(bool editing, bool enabled)
+    {
+        var context = CreateContext();
+        context.TriggerService.Create(Arg.Any<CreateTriggerBindingCommand>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult("created-trigger"));
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveTriggerAsync("orch-1", "version-1", new VersionDetailsModel.UpsertTriggerInput
+        {
+            TriggerId = editing ? "trigger-1" : "", Key = "sales.created", TriggerType = "Event",
+            Description = " Description ", IsEnabled = enabled, EventTopic = "events.sales.created", EventVersion = "1.0.0"
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("applied");
+        Assert.Equal("forward-trigger-overview-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(editing ? "trigger-1" : "created-trigger", applied.GetProperty("id").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal("version-1", applied.GetProperty("versionId").GetString());
+        Assert.Equal("sales.created", applied.GetProperty("key").GetString());
+        Assert.Equal("Event", applied.GetProperty("triggerType").GetString());
+        Assert.Equal(" Description ", applied.GetProperty("description").GetString());
+        Assert.Equal(enabled, applied.GetProperty("isEnabled").GetBoolean());
+        if (editing)
+            await context.TriggerService.Received(1).Update(Arg.Is<UpdateTriggerBindingCommand>(command =>
+                command.Key == "sales.created" && command.Description == " Description " && command.IsEnabled == enabled), Arg.Any<CancellationToken>());
+        else
+            await context.TriggerService.Received(1).Create(Arg.Is<CreateTriggerBindingCommand>(command =>
+                command.Key == "sales.created" && command.Description == " Description " && command.IsEnabled == enabled), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task TriggerEditorCapturesOverviewBeforeLookupAndUpdateAwaits()
+    {
+        var context = CreateContext(); var existing = CreateTrigger();
+        var request = new VersionDetailsModel.UpsertTriggerInput
+        { TriggerId = "trigger-1", Key = "original.key", Description = " Original ", EventTopic = "events.original" };
+        context.TriggerService.GetById(Arg.Any<GetTriggerBindingByIdQuery>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            request.TriggerId = "later-trigger"; request.Key = "later.key"; request.Description = "Later";
+            request.IsEnabled = false; request.TriggerType = "Unknown"; return Task.FromResult(existing);
+        });
+        context.TriggerService.Update(Arg.Any<UpdateTriggerBindingCommand>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        { existing.Id = "later-model-id"; return Task.FromResult(true); });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveTriggerAsync("orch-1", "version-1", request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("applied");
+        Assert.Equal("trigger-1", applied.GetProperty("id").GetString());
+        Assert.Equal("original.key", applied.GetProperty("key").GetString());
+        Assert.Equal(" Original ", applied.GetProperty("description").GetString());
+        Assert.True(applied.GetProperty("isEnabled").GetBoolean());
+        Assert.Equal("Event", applied.GetProperty("triggerType").GetString());
+        await context.TriggerService.Received(1).Update(Arg.Is<UpdateTriggerBindingCommand>(command =>
+            command.Id == "trigger-1" && command.Key == "original.key" && command.Description == " Original "
+            && command.IsEnabled && command.TriggerType == TriggerType.Event), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task TriggerEditorRejectsAnEditedRecordFromAnotherVersionBeforeMutation()
+    {
+        var context = CreateContext(); var existing = CreateTrigger(); existing.OrchestrationVersionId = "other-version";
+        context.TriggerService.GetById(Arg.Any<GetTriggerBindingByIdQuery>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult(existing));
+        Assert.IsType<NotFoundResult>(await context.Page.OnPostSaveTriggerAsync("orch-1", "version-1", new VersionDetailsModel.UpsertTriggerInput
+        { TriggerId = "trigger-1", Key = "sales.created", EventTopic = "events.sales.created" }));
+        await context.TriggerService.DidNotReceive().Update(Arg.Any<UpdateTriggerBindingCommand>(), Arg.Any<CancellationToken>());
+        await context.TriggerService.DidNotReceive().Create(Arg.Any<CreateTriggerBindingCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
     [InlineData(false, false, " ignored ")]
     [InlineData(false, true, " ")]
     [InlineData(true, false, " ignored ")]
@@ -264,6 +333,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
 
         var conflict = Assert.IsType<ConflictObjectResult>(result);
         Assert.False(JsonSerializer.SerializeToDocument(conflict.Value).RootElement.GetProperty("success").GetBoolean());
+        Assert.False(JsonSerializer.SerializeToDocument(conflict.Value).RootElement.TryGetProperty("applied", out _));
     }
 
     [Theory]

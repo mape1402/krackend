@@ -738,15 +738,19 @@ public sealed class DetailsModel : PageModel
             return BadRequest(message);
         }
 
-        TriggerBindingModel existing = null;
-        if (!string.IsNullOrWhiteSpace(request.TriggerId))
-        {
-            existing = await _triggerBindingService.GetById(
-                new GetTriggerBindingByIdQuery(request.TriggerId), cancellationToken);
-            if (existing is null) return NotFound();
-        }
+        var requestedTriggerId = request.TriggerId;
         var key = request.Key.Trim();
         var triggerType = ResolveTriggerType(ParseEnum(request.TriggerType, TriggerType.Event));
+        var description = request.Description ?? string.Empty;
+        var isEnabled = request.IsEnabled;
+        TriggerBindingModel existing = null;
+        if (!string.IsNullOrWhiteSpace(requestedTriggerId))
+        {
+            existing = await _triggerBindingService.GetById(
+                new GetTriggerBindingByIdQuery(requestedTriggerId), cancellationToken);
+            if (existing is null || !string.Equals(existing.OrchestrationVersionId, versionId, StringComparison.Ordinal))
+                return NotFound();
+        }
         var channel = BuildTriggerChannel(triggerType, request, orchestrationId, _defaultSchemaRegistryProviderKey);
         var compensation = BuildTriggerCompensationDefinition(
             request, orchestrationId, _defaultSchemaRegistryProviderKey, existing?.CompensationDefinition);
@@ -754,19 +758,23 @@ public sealed class DetailsModel : PageModel
         if (existing is null)
         {
             id = await _triggerBindingService.Create(new CreateTriggerBindingCommand(
-                versionId, key, triggerType, channel, request.IsEnabled,
-                request.Description ?? string.Empty, compensation), cancellationToken);
+                versionId, key, triggerType, channel, isEnabled,
+                description, compensation), cancellationToken);
         }
         else
         {
             id = existing.Id;
             var updated = await _triggerBindingService.Update(new UpdateTriggerBindingCommand(
-                existing.Id, key, triggerType, channel, request.IsEnabled,
-                request.Description ?? string.Empty, compensation), cancellationToken);
+                id, key, triggerType, channel, isEnabled,
+                description, compensation), cancellationToken);
             if (!updated) return new ConflictObjectResult(new { success = false, message = "The trigger save could not be confirmed. Reload and reconcile before retrying." });
         }
         if (string.IsNullOrWhiteSpace(id)) return new ConflictObjectResult(new { success = false, message = "The trigger save could not be confirmed. Reload and reconcile before retrying." });
-        return new JsonResult(new { success = true, id });
+        return new JsonResult(new
+        {
+            success = true, id,
+            applied = new { contract = "forward-trigger-overview-v1", id, versionId, key, triggerType = triggerType.ToString(), description, isEnabled }
+        });
     }
 
     /// <summary>

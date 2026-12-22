@@ -42,6 +42,9 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
                     contract: 'forward-group-fields-v1', id: sent.groupId, stageId: sent.stageId,
                     name: sent.name.trim().slice(0, 128), joinPolicy: sent.joinPolicy,
                     maxParallelAgents: sent.maxParallelAgents > 0 ? sent.maxParallelAgents : null
+                } : factory === 'createTriggerForm' ? {
+                    contract: 'forward-trigger-overview-v1', id: savedId, versionId: new URL(url).searchParams.get('versionId'),
+                    key: sent.Key.trim(), triggerType: sent.TriggerType, description: sent.Description, isEnabled: sent.IsEnabled
                 } : factory === 'createForwardStageForm' || factory === 'createCompensationStageForm' ? {
                     contract: factory === 'createForwardStageForm' ? 'forward-stage-fields-v1' : 'compensation-stage-fields-v1', id: savedId, versionId: sent.versionId,
                     key: sent.key.trim(), name: sent.name.trim() || (factory === 'createCompensationStageForm' ? sent.key.trim() : ''), description: sent.description.trim(), isEnabled: sent.isEnabled,
@@ -54,11 +57,38 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
         createCheckpoint: () => () => true, report: message => reports.push(message) });
     context.editorOperation = gate;
     if (context.joinPolicy) context.joinPolicy.value = 'WaitAll';
+    if (context.triggerType) context.triggerType.value = 'Event';
     vm.runInContext(source.slice(source.indexOf('const postJson ='), source.indexOf('const readClipboard ='))
         + '\nthis.saveCallback = ' + code + ';', context);
     return { requests, reports, gate, context,
         run: () => gate.run({ owner, operation: context.saveCallback, project: async () => true }) };
 }
+
+for (const field of ['contract', 'id', 'versionId', 'key', 'triggerType', 'description', 'isEnabled']) {
+    test(`forward trigger rejects a different overview field ${field}`, async () => {
+        const applied = { contract: 'forward-trigger-overview-v1', id: 'trigger-A', versionId: 'version-A', key: '1',
+            triggerType: 'Event', description: '1', isEnabled: false };
+        applied[field] = field === 'isEnabled' ? true : 'different';
+        const ui = callback(cases[1], { json: async () => ({ success: true, id: 'trigger-A', applied }) });
+        assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
+    });
+}
+
+test('forward trigger rejects an older success and id without overview fields', async () => {
+    const ui = callback(cases[1], { json: async () => ({ success: true, id: 'trigger-A' }) });
+    assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
+});
+
+test('forward trigger denies an unsupported type before transport', async () => {
+    const ui = callback(cases[1]); ui.context.triggerType.value = 'Unknown';
+    assert.equal(await ui.run(), null); assert.equal(ui.requests.length, 0); assert.equal(ui.gate.requiresReload, false);
+});
+
+test('forward trigger preserves the declared untrimmed description contract', async () => {
+    const ui = callback(cases[1]); ui.context.description.value = ' Description ';
+    assert.ok(await ui.run()); assert.equal(ui.requests.length, 1);
+    assert.equal(JSON.parse(ui.requests[0].options.body).Description, ' Description ');
+});
 
 for (const field of ['contract', 'id', 'versionId', 'key', 'name', 'description', 'isEnabled', 'hasExecutionCondition', 'conditionExpression']) {
     test(`compensation stage rejects a different applied field ${field}`, async () => {
