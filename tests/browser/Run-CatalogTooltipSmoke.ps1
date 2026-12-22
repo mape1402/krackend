@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Verifies actual catalog and AG Grid tooltip consumers against explicit Foundation source in isolated headless Edge.
+Verifies actual catalog and AG Grid tooltip consumers against explicit Foundation source in an isolated headless Chromium browser.
 #>
 [CmdletBinding()]
 param(

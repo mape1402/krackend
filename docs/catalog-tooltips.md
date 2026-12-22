@@ -15,14 +15,18 @@ copy with an explicit empty title, so a managed popup cannot restore a stale
 native label. Values remain text rather than tooltip HTML. No backend mutation,
 policy, actor, anti-forgery or package reference is changed by this wiring.
 
-The dynamic popup requires the matched Foundation/Layout tooltip source. The
-currently pinned 1.4.0 application packages do not gain that API automatically;
+The dynamic popup requires the matched Foundation/Layout tooltip source. Shared
+catalog UI annotates static view controls from their existing accessible
+names, retaining explicitly authored tooltip copy and native titles. Late-added
+controls use the same mutation decoration lifecycle as other catalog content.
+The currently pinned 1.4.0 application packages do not gain that API automatically;
 native titles remain fallback until a qualified dependency cohort is adopted.
 This source does not publish or install that cohort.
 
 `tests/browser/Run-CatalogTooltipSmoke.ps1` accepts explicit Zoorce source and a
 retained AG Grid Community 36.3.0 bundle. It verifies the recorded bundle hash,
-starts a new isolated headless Edge profile and retains DOM/stderr/result evidence
+starts a new isolated headless Chromium profile (Edge by default, or an explicit
+Chrome BrowserPath) and retains DOM/stderr/result evidence
 with hashes of the consumed scripts, styles and fixture. The fixture executes
 the complete actual catalog/grid controllers, Foundation tooltip controller,
 real AG engine, Bootstrap/base/catalog styles and a synthetic paged transport.
@@ -31,6 +35,6 @@ and refreshed copy. It is a source integration fixture, not a packaged host,
 real backend, physical-input, assistive-technology, remote QA or UAT test.
 
 Keep generated profiles and unsuccessful fixture evidence for review before
-cleanup. Static toolbar/global icon coverage, other catalog variants, paging/
+cleanup. Other global icon coverage, catalog variants, paging/
 search failure/count semantics and the complete feature qualification remain
 separate inventory work.

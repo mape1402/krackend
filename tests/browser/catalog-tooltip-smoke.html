@@ -71,6 +71,10 @@ body { margin:20px; font:14px sans-serif; }
       check(tip() && !tip().hidden && tip().textContent===button.getAttribute('aria-label'),`Action focus did not update tooltip: ${JSON.stringify({ active:document.activeElement.tagName, text:tip()?.textContent, hidden:tip()?.hidden, rect:button.getBoundingClientRect().toJSON() })}`);
       check(tip().textContent.includes(longName),'Action label lost selected item');
     });
+    await run('static view control has the same real focus explanation', () => {
+      const button=root.querySelector('[data-catalog-view="cards"]'); button.focus();
+      check(tip() && !tip().hidden && tip().textContent===button.getAttribute('aria-label'),'Static view control did not reveal its label');
+    });
     await run('switching to cards keeps the same single count owner and labels real card actions', async () => {
       root.querySelector('[data-catalog-view="cards"]').click();
       await until(()=>root.querySelector('[data-catalog-card-items] button[aria-label]'));
