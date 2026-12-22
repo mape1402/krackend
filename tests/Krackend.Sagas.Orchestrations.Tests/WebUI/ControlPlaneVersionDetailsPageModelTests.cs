@@ -27,6 +27,87 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
     [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    public async Task CompensationTaskDeclaresItsAppliedRetryControls(bool enabled, bool stop, bool editing)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = editing ? CreateCompensationTask(stage, "old") : null;
+        if (task is not null) task.RetryPolicy = new RetryPolicy { StrategyType = RetryStrategyType.Fixed, MaxRetries = 9, StopOnNonRetryableError = true };
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), TaskId = task?.Id.ToString() ?? "",
+            Key = "recovery.key", Topic = "commands.recover", HasRetryPolicy = enabled, RetryMaxRetries = 3, RetryStopOnNonRetryableError = stop
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("retryApplied");
+        Assert.Equal("compensation-task-retry-controls-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.Equal(enabled, applied.GetProperty("hasRetryPolicy").GetBoolean());
+        Assert.Equal(enabled ? "Fixed" : "", applied.GetProperty("strategyType").GetString());
+        if (enabled)
+        {
+            Assert.Equal(3, applied.GetProperty("maxRetries").GetInt32());
+            Assert.Equal(stop, applied.GetProperty("stopOnNonRetryableError").GetBoolean());
+        }
+        else
+        {
+            Assert.Equal(JsonValueKind.Null, applied.GetProperty("maxRetries").ValueKind);
+            Assert.Equal(JsonValueKind.Null, applied.GetProperty("stopOnNonRetryableError").ValueKind);
+            Assert.Null(Assert.Single(stage.TaskDefinitions).RetryPolicy);
+        }
+    }
+
+    [Fact]
+    public async Task CompensationTaskRetryControlsReceiptRetainsTheNonnegativeRetryCount()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasRetryPolicy = true, RetryMaxRetries = -5
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        Assert.Equal(0, document.RootElement.GetProperty("retryApplied").GetProperty("maxRetries").GetInt32());
+    }
+
+    [Fact]
+    public async Task CompensationTaskRetryControlsReceiptRetainsItsCapturedScopeAcrossAwaits()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasRetryPolicy = true, RetryMaxRetries = 3, RetryStopOnNonRetryableError = true
+        };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            request.HasRetryPolicy = false; request.RetryMaxRetries = 8; request.RetryStopOnNonRetryableError = false;
+            return Task.FromResult(plan);
+        });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            var retry = Assert.Single(stage.TaskDefinitions).RetryPolicy!;
+            retry.MaxRetries = 99; retry.StopOnNonRetryableError = false; retry.StrategyType = (RetryStrategyType)99;
+            return Task.CompletedTask;
+        });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("retryApplied");
+        Assert.True(applied.GetProperty("hasRetryPolicy").GetBoolean());
+        Assert.Equal(3, applied.GetProperty("maxRetries").GetInt32());
+        Assert.Equal("Fixed", applied.GetProperty("strategyType").GetString());
+        Assert.True(applied.GetProperty("stopOnNonRetryableError").GetBoolean());
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task CompensationTaskDeclaresItsEffectiveMessagingDestination(bool editing)

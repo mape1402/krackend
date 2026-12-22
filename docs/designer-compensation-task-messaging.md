@@ -1,5 +1,9 @@
 # Compensation task messaging destination receipt
 
+The current callback additionally requires the bounded retry control receipt in
+designer-compensation-task-retry-controls.md. The messaging contract below is
+unchanged, and delay/error-code selection remains outside those retry controls.
+
 SaveCompensationTask adds messagingApplied with contract
 compensation-task-messaging-v1 beside its existing overview, gate, execution and
 payload validation receipts. Seven members bind actual task/stage/plan-version
@@ -20,8 +24,8 @@ provider, subscription, exchange, schema binding, runtime destination or deliver
 The modern editor accepts an empty version or three nonnegative decimal integer
 parts within the existing32-bit range before transport. It compares the default
 or canonical numeric version, trimmed topic and exact nullable routing scope
-against its single serialized request. All five bounded receipts and every
-messaging member must match. Older four-receipt servers or mismatches retain
+against its single serialized request. All six bounded receipts are required,
+and every messaging member must match. Older four-receipt servers or mismatches retain
 draft/possible-write reconciliation without projection, close or success.
 Every negative receipt test supplies the other four valid contracts. The client
 does not reread newer controls, rewrite normalized fields or clean a whole-form

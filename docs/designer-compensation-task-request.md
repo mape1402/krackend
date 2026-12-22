@@ -8,6 +8,10 @@ The separate built topic/routing-scope/version receipt is documented in
 designer-compensation-task-messaging.md; schema/provider resolution stays outside
 that bounded contract.
 
+The separate policy-presence/count/strategy/stop receipt is documented in
+designer-compensation-task-retry-controls.md. Delay/error-code fields are not
+qualified by that bounded receipt or by the existing complete input snapshot.
+
 SaveCompensationTask now copies its complete input object after existing
 required-field/Messaging validation and before the first plan lookup await. All
 57 scalar properties retain their exact submitted values; the Relations list is

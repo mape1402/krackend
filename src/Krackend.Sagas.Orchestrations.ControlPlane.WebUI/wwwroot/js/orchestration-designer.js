@@ -1544,6 +1544,7 @@
             if (taskKind.value !== 'Messaging') throw new Error('Select a supported compensation task kind.');
             if (!['FireAndForget', 'FireAndWaitCallback'].includes(dispatch.value)) throw new Error('Select a supported dispatch type.');
             if (!['Stop', 'Continue'].includes(onError.value)) throw new Error('Select a supported compensation error policy.');
+            if (retry.state.value && retryStrategy.value !== 'Fixed') throw new Error('Select the supported fixed retry strategy.');
             if (version.value !== '' && (!/^\d+\.\d+\.\d+$/.test(version.value)
                 || version.value.split('.').some(part => !Number.isSafeInteger(Number(part)) || Number(part) > 2147483647)))
                 throw new Error('Capture a messaging version with three whole-number parts between 0 and 2147483647.');
@@ -1612,7 +1613,14 @@
                     && result.messagingApplied.versionId === applied.versionId
                     && result.messagingApplied.topic === sent.topic.trim()
                     && result.messagingApplied.routingScope === (sent.routingScope.trim() || null)
-                    && result.messagingApplied.messagingVersion === (sent.messagingVersion === '' ? '1.0.0' : sent.messagingVersion.split('.').map(Number).join('.'));
+                    && result.messagingApplied.messagingVersion === (sent.messagingVersion === '' ? '1.0.0' : sent.messagingVersion.split('.').map(Number).join('.'))
+                    && result.retryApplied?.contract === 'compensation-task-retry-controls-v1'
+                    && result.retryApplied.id === result.id && result.retryApplied.stageId === applied.stageId
+                    && result.retryApplied.versionId === applied.versionId
+                    && result.retryApplied.hasRetryPolicy === sent.hasRetryPolicy
+                    && result.retryApplied.maxRetries === (sent.hasRetryPolicy ? Math.max(0, sent.retryMaxRetries) : null)
+                    && result.retryApplied.strategyType === (sent.hasRetryPolicy ? 'Fixed' : '')
+                    && result.retryApplied.stopOnNonRetryableError === (sent.hasRetryPolicy ? sent.retryStopOnNonRetryableError : null);
             });
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);

@@ -10,6 +10,10 @@ designer-compensation-task-messaging.md. It additionally confirms built topic,
 nullable routing scope and semantic version, without qualifying schema/provider
 resolution or actual message dispatch. All five task receipts are required.
 
+The additional bounded retry controls are documented in
+designer-compensation-task-retry-controls.md. All six task receipts are required;
+retry delay/error-code selection and runtime retry execution remain separate.
+
 The five footer factories (six forward/compensation paths) now use a dedicated
 postEditorJson response gate. It sends one serialized JSON body to a same-origin
 endpoint with the existing anti-forgery header and rejects redirects. HTTP ok and
