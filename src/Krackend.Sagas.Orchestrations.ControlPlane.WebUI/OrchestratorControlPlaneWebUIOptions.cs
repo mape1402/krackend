@@ -7,6 +7,9 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI;
 /// </summary>
 public sealed class OrchestratorControlPlaneWebUIOptions
 {
+    /// <summary>Host policy for runtime-node management and internal connection details. Empty denies access.</summary>
+    public string ConnectionManagementPolicy { get; set; } = string.Empty;
+
     /// <summary>
     /// Gets or sets the route prefix used by the design area.
     /// </summary>

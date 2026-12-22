@@ -370,6 +370,10 @@ public static class EndpointRouteBuilderExtensions
     {
         var readGroup = RequirePolicy(group.MapGroup(string.Empty), options.Authorization.ReadPolicy);
         var executeGroup = RequirePolicy(group.MapGroup(string.Empty), options.Authorization.ReleaseExecutePolicy);
+        var nodeReadGroup = RequireConnectionPolicy(
+            RequirePolicy(group.MapGroup(string.Empty), options.Authorization.ReadPolicy), options.Authorization.ConnectionManagementPolicy);
+        var nodeWriteGroup = RequireConnectionPolicy(
+            RequirePolicy(group.MapGroup(string.Empty), options.Authorization.ReleaseExecutePolicy), options.Authorization.ConnectionManagementPolicy);
 
         readGroup.MapGet("/distribution/environments", async ([FromServices] CPDistribution.IDistributionEnvironmentApplicationService service, int pageNumber, int pageSize, CancellationToken cancellationToken)
             => Results.Ok(await service.GetAll(DistributionPaged(options, pageNumber, pageSize), cancellationToken)));
@@ -378,13 +382,13 @@ public static class EndpointRouteBuilderExtensions
         executeGroup.MapPut("/distribution/environments/{environmentId}", async (string environmentId, CPDistribution.UpsertDistributionEnvironmentInput input, [FromServices] CPDistribution.IDistributionEnvironmentApplicationService service, CancellationToken cancellationToken)
             => ApiEndpointResults.Created(await service.Upsert(input with { EnvironmentId = string.IsNullOrWhiteSpace(input.EnvironmentId) ? environmentId : input.EnvironmentId }, cancellationToken)));
 
-        readGroup.MapGet("/distribution/runtime-nodes", async ([FromServices] CPDistribution.IRuntimeNodeApplicationService service, int pageNumber, int pageSize, CancellationToken cancellationToken)
+        nodeReadGroup.MapGet("/distribution/runtime-nodes", async ([FromServices] CPDistribution.IRuntimeNodeApplicationService service, int pageNumber, int pageSize, CancellationToken cancellationToken)
             => Results.Ok(await service.GetAll(DistributionPaged(options, pageNumber, pageSize), cancellationToken)));
-        executeGroup.MapPost("/distribution/runtime-nodes", async (CPDistribution.UpsertRuntimeNodeInput input, [FromServices] CPDistribution.IRuntimeNodeApplicationService service, CancellationToken cancellationToken)
+        nodeWriteGroup.MapPost("/distribution/runtime-nodes", async (CPDistribution.UpsertRuntimeNodeInput input, [FromServices] CPDistribution.IRuntimeNodeApplicationService service, CancellationToken cancellationToken)
             => ApiEndpointResults.Created(await service.Upsert(input, cancellationToken)));
-        executeGroup.MapPut("/distribution/runtime-nodes/{runtimeNodeId}", async (string runtimeNodeId, CPDistribution.UpsertRuntimeNodeInput input, [FromServices] CPDistribution.IRuntimeNodeApplicationService service, CancellationToken cancellationToken)
+        nodeWriteGroup.MapPut("/distribution/runtime-nodes/{runtimeNodeId}", async (string runtimeNodeId, CPDistribution.UpsertRuntimeNodeInput input, [FromServices] CPDistribution.IRuntimeNodeApplicationService service, CancellationToken cancellationToken)
             => ApiEndpointResults.Created(await service.Upsert(input with { RuntimeNodeId = string.IsNullOrWhiteSpace(input.RuntimeNodeId) ? runtimeNodeId : input.RuntimeNodeId }, cancellationToken)));
-        executeGroup.MapPost("/distribution/runtime-nodes/{runtimeNodeId}/status", async (string runtimeNodeId, [FromBody] RuntimeNodeStatusRequest request, [FromServices] CPDistribution.IRuntimeNodeApplicationService service, CancellationToken cancellationToken)
+        nodeWriteGroup.MapPost("/distribution/runtime-nodes/{runtimeNodeId}/status", async (string runtimeNodeId, [FromBody] RuntimeNodeStatusRequest request, [FromServices] CPDistribution.IRuntimeNodeApplicationService service, CancellationToken cancellationToken)
             =>
             {
                 if (request is null)
@@ -395,13 +399,13 @@ public static class EndpointRouteBuilderExtensions
                 await service.SetStatus(runtimeNodeId, request.Status, cancellationToken);
                 return Results.NoContent();
             });
-        executeGroup.MapDelete("/distribution/runtime-nodes/{runtimeNodeId}", async (string runtimeNodeId, [FromServices] CPDistribution.IRuntimeNodeApplicationService service, CancellationToken cancellationToken)
+        nodeWriteGroup.MapDelete("/distribution/runtime-nodes/{runtimeNodeId}", async (string runtimeNodeId, [FromServices] CPDistribution.IRuntimeNodeApplicationService service, CancellationToken cancellationToken)
             => { await service.Delete(runtimeNodeId, cancellationToken); return Results.NoContent(); });
-        executeGroup.MapPost("/distribution/runtime-nodes/{runtimeNodeId}/credentials/generate", async (string runtimeNodeId, CredentialIssuerRequest request, [FromServices] CPDistribution.IRuntimeNodeConnectionApplicationService service, CancellationToken cancellationToken)
+        nodeWriteGroup.MapPost("/distribution/runtime-nodes/{runtimeNodeId}/credentials/generate", async (string runtimeNodeId, CredentialIssuerRequest request, [FromServices] CPDistribution.IRuntimeNodeConnectionApplicationService service, CancellationToken cancellationToken)
             => Results.Ok(await service.GenerateCredentialPackage(runtimeNodeId, request.IssuerBaseUrl, cancellationToken)));
-        executeGroup.MapPost("/distribution/runtime-nodes/credentials/import", async (CPDistribution.ImportRuntimeNodeCredentialPackageInput input, [FromServices] CPDistribution.IRuntimeNodeConnectionApplicationService service, CancellationToken cancellationToken)
+        nodeWriteGroup.MapPost("/distribution/runtime-nodes/credentials/import", async (CPDistribution.ImportRuntimeNodeCredentialPackageInput input, [FromServices] CPDistribution.IRuntimeNodeConnectionApplicationService service, CancellationToken cancellationToken)
             => { await service.ImportCredentialPackage(input, cancellationToken); return Results.NoContent(); });
-        executeGroup.MapPost("/distribution/runtime-nodes/{runtimeNodeId}/validate", async (string runtimeNodeId, [FromServices] CPDistribution.IRuntimeNodeConnectionApplicationService service, CancellationToken cancellationToken)
+        nodeWriteGroup.MapPost("/distribution/runtime-nodes/{runtimeNodeId}/validate", async (string runtimeNodeId, [FromServices] CPDistribution.IRuntimeNodeConnectionApplicationService service, CancellationToken cancellationToken)
             => Results.Ok(await service.ValidateConnection(runtimeNodeId, cancellationToken)));
 
         readGroup.MapGet("/distribution/artifacts", async ([FromServices] CPDistribution.IArtifactApplicationService service, int pageNumber, int pageSize, CancellationToken cancellationToken)
@@ -438,6 +442,13 @@ public static class EndpointRouteBuilderExtensions
             PageNumber = NormalizePageNumber(pageNumber),
             PageSize = NormalizePageSize(options, pageSize)
         };
+
+    private static RouteGroupBuilder RequireConnectionPolicy(RouteGroupBuilder group, string policy)
+    {
+        if (string.IsNullOrWhiteSpace(policy))
+            return group.RequireAuthorization(builder => builder.RequireAuthenticatedUser().RequireAssertion(_ => false));
+        return group.RequireAuthorization(policy).RequireAuthorization(builder => builder.RequireAuthenticatedUser());
+    }
 
     private static int NormalizePageNumber(int pageNumber) => pageNumber <= 0 ? 1 : pageNumber;
 

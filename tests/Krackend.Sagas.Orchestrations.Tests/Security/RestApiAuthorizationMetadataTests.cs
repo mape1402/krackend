@@ -21,12 +21,17 @@ public sealed class RestApiAuthorizationMetadataTests
             options.Authorization.DesignWritePolicy = "control-plane-design-write";
             options.Authorization.ReleaseExecutePolicy = "control-plane-release-execute";
             options.Authorization.SecurityManagePolicy = "control-plane-security-manage";
+            options.Authorization.ConnectionManagementPolicy = "control-plane-connections";
         });
 
         AssertEndpointPolicy(app, "/api/v1/control-plane/design/orchestrations", "GET", "control-plane-read");
         AssertEndpointPolicy(app, "/api/v1/control-plane/design/orchestrations", "POST", "control-plane-design-write");
         AssertEndpointPolicy(app, "/api/v1/control-plane/design/reviews/{reviewId}/apply", "POST", "control-plane-release-execute");
         AssertEndpointPolicy(app, "/api/v1/control-plane/security/teams", "POST", "control-plane-security-manage");
+        AssertEndpointPolicy(app, "/api/v1/control-plane/distribution/runtime-nodes", "GET", "control-plane-read");
+        AssertEndpointPolicy(app, "/api/v1/control-plane/distribution/runtime-nodes", "GET", "control-plane-connections");
+        AssertEndpointPolicy(app, "/api/v1/control-plane/distribution/runtime-nodes/{runtimeNodeId}/credentials/generate", "POST", "control-plane-release-execute");
+        AssertEndpointPolicy(app, "/api/v1/control-plane/distribution/runtime-nodes/{runtimeNodeId}/credentials/generate", "POST", "control-plane-connections");
     }
 
     [Fact]

@@ -2,23 +2,46 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Distribution;
 using Krackend.Sagas.Orchestrations.ControlPlane.Distribution.Enums;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.Options;
+using Krackend.Sagas.Orchestrations.WebUI.Shell.Authentication;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Distribution.Areas.OrchestratorDistribution.Pages.RuntimeNodes;
 
+/// <summary>Manages runtime-node configuration and credentials under an explicit host policy.</summary>
 public sealed class IndexModel : PageModel
 {
     private readonly IRuntimeNodeApplicationService _service;
     private readonly IRuntimeNodeConnectionApplicationService _connectionService;
     private readonly IDistributionEnvironmentApplicationService _environmentService;
+    private readonly IAuthorizationService _authorization;
+    private readonly IOptions<OrchestratorDistributionWebUIOptions> _options;
 
     public IndexModel(
         IRuntimeNodeApplicationService service,
         IRuntimeNodeConnectionApplicationService connectionService,
-        IDistributionEnvironmentApplicationService environmentService)
+        IDistributionEnvironmentApplicationService environmentService,
+        IAuthorizationService authorization = null,
+        IOptions<OrchestratorDistributionWebUIOptions> options = null)
     {
         _service = service;
         _connectionService = connectionService;
         _environmentService = environmentService;
+        _authorization = authorization;
+        _options = options;
+    }
+
+    /// <summary>Authorizes every page handler before any node-management service is invoked.</summary>
+    public override async Task OnPageHandlerExecutionAsync(PageHandlerExecutingContext context, PageHandlerExecutionDelegate next)
+    {
+        if (!await _authorization.CanReadSensitiveDetailsAsync(User, _options?.Value.ConnectionManagementPolicy))
+        {
+            context.Result = Forbid();
+            return;
+        }
+
+        await next();
     }
 
     [BindProperty] public RuntimeNodeInput Input { get; set; } = new();
