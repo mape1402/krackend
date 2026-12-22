@@ -67,10 +67,12 @@ public sealed class ArtifactDeliveryApplicationService : IArtifactDeliveryApplic
 
             if (node.DistributionMode == DistributionMode.RuntimeFetchesFromDesign)
             {
-                target.Status = ReleaseTargetStatus.AvailableForPull;
-                target.AvailableAtUtc ??= DateTime.UtcNow;
-                await _releaseTargetRepository.Update(target, cancellationToken);
-                await AddAttempt(target.Id, "MakeAvailableForPull", initiatedBy, startedAtUtc, true, null, null, cancellationToken);
+                target = await _releaseTargetRepository.MakeAvailableForPull(target.Id, new ReleaseAttempt
+                {
+                    Id = Id.New(), ReleaseTargetId = target.Id, Action = "MakeAvailableForPull",
+                    InitiatedBy = initiatedBy, StartedAtUtc = startedAtUtc, FinishedAtUtc = DateTime.UtcNow,
+                    Succeeded = true, ErrorCode = string.Empty, ErrorMessage = string.Empty, ExternalReference = string.Empty
+                }, cancellationToken);
                 return CreateResult(target, true, "AvailableForPull", "Runtime node is configured for pull.");
             }
 
@@ -127,7 +129,7 @@ public sealed class ArtifactDeliveryApplicationService : IArtifactDeliveryApplic
 
             return CreateResult(target, true, "Delivered", "Runtime artifact pushed and accepted for activation.", body.RuntimeArtifactId);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (node.DistributionMode != DistributionMode.RuntimeFetchesFromDesign)
         {
             target.Status = ReleaseTargetStatus.Failed;
             target.ActivationStatus = ActivationStatus.ActivationFailed;
