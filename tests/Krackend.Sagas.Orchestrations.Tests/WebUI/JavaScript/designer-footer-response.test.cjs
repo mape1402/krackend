@@ -42,9 +42,9 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
                     contract: 'forward-group-fields-v1', id: sent.groupId, stageId: sent.stageId,
                     name: sent.name.trim().slice(0, 128), joinPolicy: sent.joinPolicy,
                     maxParallelAgents: sent.maxParallelAgents > 0 ? sent.maxParallelAgents : null
-                } : factory === 'createForwardStageForm' ? {
-                    contract: 'forward-stage-fields-v1', id: savedId, versionId: sent.versionId,
-                    key: sent.key.trim(), name: sent.name.trim(), description: sent.description.trim(), isEnabled: sent.isEnabled,
+                } : factory === 'createForwardStageForm' || factory === 'createCompensationStageForm' ? {
+                    contract: factory === 'createForwardStageForm' ? 'forward-stage-fields-v1' : 'compensation-stage-fields-v1', id: savedId, versionId: sent.versionId,
+                    key: sent.key.trim(), name: sent.name.trim() || (factory === 'createCompensationStageForm' ? sent.key.trim() : ''), description: sent.description.trim(), isEnabled: sent.isEnabled,
                     hasExecutionCondition: sent.hasExecutionCondition,
                     conditionExpression: sent.hasExecutionCondition ? sent.conditionExpression.trim() ? sent.conditionExpression : 'true' : ''
                 } : undefined };
@@ -58,6 +58,29 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
         + '\nthis.saveCallback = ' + code + ';', context);
     return { requests, reports, gate, context,
         run: () => gate.run({ owner, operation: context.saveCallback, project: async () => true }) };
+}
+
+for (const field of ['contract', 'id', 'versionId', 'key', 'name', 'description', 'isEnabled', 'hasExecutionCondition', 'conditionExpression']) {
+    test(`compensation stage rejects a different applied field ${field}`, async () => {
+        const applied = { contract: 'compensation-stage-fields-v1', id: 'stage-A', versionId: 'version-A', key: '1', name: '1',
+            description: '1', isEnabled: false, hasExecutionCondition: false, conditionExpression: '' };
+        applied[field] = typeof applied[field] === 'boolean' ? true : 'different';
+        const ui = callback(cases[4], { json: async () => ({ success: true, id: 'stage-A', applied }) });
+        assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
+    });
+}
+
+test('compensation stage rejects an older success and id without applied fields', async () => {
+    const ui = callback(cases[4], { json: async () => ({ success: true, id: 'stage-A' }) });
+    assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
+});
+
+for (const expression of [' ', ' payload.ok ']) {
+    test(`compensation stage validates name fallback and condition normalization for ${JSON.stringify(expression)}`, async () => {
+        const ui = callback(cases[4]); ui.context.key.value = ' recovery.key '; ui.context.name.value = ' ';
+        ui.context.description.value = ' Description '; ui.context.condition.state.value = true; ui.context.conditionDsl.value = expression;
+        assert.ok(await ui.run()); assert.equal(ui.requests.length, 1);
+    });
 }
 
 for (const field of ['contract', 'id', 'stageId', 'versionId', 'name', 'joinPolicy', 'maxParallelAgents']) {

@@ -1308,7 +1308,16 @@
                 insertBeforeForwardStageId: value(payload, 'insertBeforeForwardStageId', ''),
                 hasExecutionCondition: condition.state.value, conditionExpression: conditionDsl.value
             };
-            await postEditorJson(workspace.dataset.saveCompensationStageUrl, after, permit, stageId);
+            await postEditorJson(workspace.dataset.saveCompensationStageUrl, after, permit, stageId, (result, sent) => {
+                const applied = result.applied;
+                return applied?.contract === 'compensation-stage-fields-v1'
+                    && applied.id === result.id && applied.versionId === sent.versionId
+                    && applied.key === sent.key.trim() && applied.name === (sent.name.trim() || sent.key.trim())
+                    && applied.description === sent.description.trim() && applied.isEnabled === sent.isEnabled
+                    && applied.hasExecutionCondition === sent.hasExecutionCondition
+                    && applied.conditionExpression === (sent.hasExecutionCondition
+                        ? sent.conditionExpression.trim() ? sent.conditionExpression : 'true' : '');
+            });
             return stageId ? {
                 label: 'recovery stage edit',
                 undo: async () => { await postJson(workspace.dataset.saveCompensationStageUrl, before); await refreshRoadmap('compensation'); },

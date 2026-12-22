@@ -1697,6 +1697,13 @@ public sealed class DetailsModel : PageModel
         CancellationToken cancellationToken = default)
     {
         if (request is null || string.IsNullOrWhiteSpace(request.Key)) return BadRequest("Capture a stage key.");
+        request = new SaveCompensationStageRequest
+        {
+            OrchestrationId = request.OrchestrationId, VersionId = request.VersionId, StageId = request.StageId,
+            Key = request.Key, Name = request.Name, Description = request.Description,
+            InsertBeforeForwardStageId = request.InsertBeforeForwardStageId, IsEnabled = request.IsEnabled,
+            HasExecutionCondition = request.HasExecutionCondition, ConditionExpression = request.ConditionExpression
+        };
         var plan = await GetEditableCompensationPlanAsync(request.OrchestrationId, request.VersionId, cancellationToken);
         var id = ParseOptionalId(request.StageId);
         var stage = id.HasValue
@@ -1733,8 +1740,20 @@ public sealed class DetailsModel : PageModel
             ? BuildExecutionCondition(request.ConditionExpression)
             : null;
         NormalizeCompensationStageOrder(plan);
+        var applied = new
+        {
+            contract = "compensation-stage-fields-v1",
+            id = stage.Id.ToString(),
+            versionId = plan.OrchestrationVersionId.ToString(),
+            key = stage.Key,
+            name = stage.Name,
+            description = stage.Description,
+            isEnabled = stage.IsEnabled,
+            hasExecutionCondition = stage.HasExecutionCondition,
+            conditionExpression = ConditionExpression(stage.ExecutionCondition)
+        };
         await _compensationPlanRepository.Upsert(plan, cancellationToken);
-        return new JsonResult(new { success = true, id = stage.Id.ToString() });
+        return new JsonResult(new { success = true, id = applied.id, applied });
     }
 
     /// <summary>Creates or updates a compensation task and its forward relations.</summary>

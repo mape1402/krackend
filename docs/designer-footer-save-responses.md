@@ -28,6 +28,10 @@ Compensation groups additionally use designer-compensation-group-fields.md for
 their editable-field receipt. That does not qualify placement/topology or the
 other compensation editor families.
 
+Compensation stages additionally require the editable-field receipt documented
+in designer-compensation-stage-fields.md. Placement, linkage and ordering remain
+outside that receipt; it is not a whole-form clean acknowledgement.
+
 Each footer captures page origin/location and its endpoint configuration when
 constructed. Changes before its callback deny transport; changes while the save
 is awaited prevent the old result from starting projection. Existing attached
