@@ -89,7 +89,7 @@ function editor({ canEdit = true, native = false, helper = true, stateAvailable 
         save: form.querySelector('.z-button-primary'), status: form.querySelector('.od-item-meta'), open: context.open, close: context.close,
         json: () => context.json('/competing', {}), post: () => context.post('/competing', {}),
         submit() { return native ? form.listeners.submit({ preventDefault() {} }) : form.querySelector('.z-button-primary').listeners.click(); },
-        respond(ok = true) { requests.at(-1).resolve({ ok }); }, project() { projections.at(-1).resolve(); },
+        respond(ok = true) { requests.at(-1).resolve({ ok }); }, project(result = true) { projections.at(-1).resolve(result); },
         other() { const other = new ElementPort('other'); context.open('Task', 'B', other); return other; } };
 }
 
@@ -209,6 +209,15 @@ for (const native of [false, true]) {
         assert.equal(ui.reports.filter(item => item.tone === 'success').length, 0);
     });
 
+    for (const result of [false, undefined]) {
+        test(`${label} a fulfilled unconfirmed projection ${result} cannot close the editor`, async () => {
+            const ui = editor({ native }); const saving = ui.submit(); ui.respond(); await settle();
+            ui.projections[0].resolve(result); await saving;
+            assert.equal(ui.gate.requiresReload, true); assert.equal(ui.drawer.hidden, false); assert.equal(ui.save.disabled, true);
+            assert.equal(ui.reports.filter(item => item.tone === 'success').length, 0);
+        });
+    }
+
     test(`${label} competing writes are rejected before transport`, async () => {
         const ui = editor({ native }); const saving = ui.submit(); await assert.rejects(ui.json()); await assert.rejects(ui.post());
         assert.equal(ui.requests.length, 1); ui.respond(); await settle(); ui.project(); await saving;
@@ -326,7 +335,7 @@ for (const [factory, terminator, view] of [
         gate = new window.OrchestratorEditorOperation({ canWrite: () => true, isCurrent: current => current === owner,
             createCheckpoint: () => () => true, report() {} });
         vm.runInContext('this.saveCallback = ' + callback + ';', context);
-        const result = await gate.run({ owner, operation: context.saveCallback, project: async () => {} });
+        const result = await gate.run({ owner, operation: context.saveCallback, project: async () => true });
         assert.ok(result); assert.equal(writes, 1); assert.equal(gate.requiresReload, false);
     });
 }

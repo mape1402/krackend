@@ -25,9 +25,12 @@ command ordering remain in force. Direct callers still use the server contract.
 MVC binder/service-double and actual-script controlled DOM tests do not establish
 real HTTP persistence, provider behavior, native browser/assistive or host QA/UAT.
 No full-form persistence acknowledgement is introduced: exact save JSON/identity/
-persisted-field scopes, caught refresh outcomes, session baselines and idle dirty
+persisted-field scopes, session baselines and idle dirty
 close remain separate qualification work. No automatic retry, compensating write,
 transaction, idempotency or absence-of-effects guarantee is added.
+
+The subsequent explicit projection result contract is documented separately in
+designer-projection-outcomes.md and does not establish full-form persistence.
 
 Rollback must match the input handler and modern confirmation/gate, retain user
 drafts, task state, audit and evidence, and reconcile writes already performed.

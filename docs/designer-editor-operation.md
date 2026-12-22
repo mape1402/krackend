@@ -3,7 +3,7 @@
 The modern custom drawer now uses the shared explicit-DI
 OrchestratorEditorOperation for both its native task submit and editorFooter
 save paths. One operation retains its pending gate through transport and the
-existing awaited roadmap refresh callback. Close buttons, backdrop and Escape
+awaited literal-true roadmap refresh result. Close buttons, backdrop and Escape
 cannot clear the drawer during that operation. openEditor focuses a visible
 editor instead of replacing it, including when another async loader completes.
 The exact content owner, attached drawer and orchestration/version context are
@@ -47,10 +47,10 @@ failures. It does not implement the complete drawer lifecycle:
   in designer-newer-field-fence.md; that conservative checkpoint is not a clean ack.
 - Async read generations across close/reopen are now covered separately in
   designer-editor-load.md; this operation gate still owns only writes.
-- Native task submit still needs literal JSON/returned-ID validation. The existing
-  refreshRoadmap catches failures internally, so its fulfilled Promise does not
-  establish a refreshed projection. Callback response/field scopes remain to
-  qualify before clean acknowledgement or complete success claims.
+- Native task submit still needs literal JSON/returned-ID validation. Actual
+  refresh results now require confirmed controller projection as documented in
+  designer-projection-outcomes.md. Save response/field scopes remain to qualify
+  before clean acknowledgement or complete success claims.
 - Task availability now distinguishes explicit input from legacy omission and
   confirms the modern changed choice; see task-availability-input.md. That
   prerequisite does not acknowledge the whole form as persisted.
@@ -59,6 +59,6 @@ No page-wide/server execution lock, idempotency, cross-page retry, absent-effect
 database/provider, host QA, UAT or human acceptance proof is implied. Tests execute
 the actual drawer/footer/task handlers, post wrappers, history callback and all
 six view-specific footer callback paths with controlled DOM/transport/projection
-ports. A thrown projection test qualifies the gate, not refreshRoadmap's currently
-caught failure behavior. Matched helper/host/post/permit/history rollback preserves
+ports. Actual caught refresh and controller-result ports are documented separately;
+none establish durable persistence. Matched helper/host/post/permit/history rollback preserves
 user drafts, data/audit/evidence and possible server effects; it cannot undo them.

@@ -33,8 +33,8 @@ before transport. They do not establish actual HTTP, browser, schema, provider,
 assistive, host QA, UAT or human acceptance behavior.
 
 No baseline is marked clean or captured persistence acknowledged by this change.
-It does not yet guard an idle dirty close, validate all save JSON/returned IDs or
-fix refreshRoadmap's internally caught failures. Task availability's explicit and
+It does not yet guard an idle dirty close or validate all save JSON/returned IDs.
+Confirmed refresh outcomes are in designer-projection-outcomes.md. Task availability's explicit and
 omitted input semantics plus captured confirmation are in task-availability-input.md;
 they do not establish a whole-form persistence acknowledgement.
 Unchanged-state successful auto-close retains its existing outcome limitations.

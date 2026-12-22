@@ -36,7 +36,7 @@
             try { (report || this.#report)(message); } catch { /* Rendering cannot undo or retry a write. */ }
         }
 
-        /** Runs one current-owner operation and projection without releasing its gate between awaits. */
+        /** Runs one current-owner operation and literal-success projection without releasing its gate between awaits. */
         async run({ owner, confirm, operation, project, report }) {
             if (this.#pending || this.#requiresReload) {
                 this.#feedback(this.#requiresReload ? 'Reload and reconcile the previous save before making another change.'
@@ -61,7 +61,7 @@
                 }
                 const value = await operation(this.#permit);
                 if (this.#isCurrent(owner) !== true) throw new Error();
-                await project();
+                if (await project() !== true) throw new Error();
                 if (this.#isCurrent(owner) !== true) throw new Error();
                 if (this.#submitted && this.#unchanged() !== true) {
                     this.#requiresReload = true;

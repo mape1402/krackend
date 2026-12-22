@@ -469,19 +469,22 @@
             applyTransform();
         }, 0);
         const state = () => ({ scale, translateX, translateY, selectedNodeId });
+        /** Applies a complete matched fragment and confirms synchronous projection with literal true. */
         const refreshFrom = nextRoot => {
-            if (!nextRoot) return;
+            if (!nextRoot) return false;
             const saved = state();
             const nextPayload = nextRoot.querySelector('[data-roadmap-payload]');
-            const nextNodes = nextPayload ? JSON.parse(nextPayload.textContent || '[]') : [];
+            const nextNodes = nextPayload ? JSON.parse(nextPayload.textContent) : null;
+            const nextViewport = nextRoot.querySelector('[data-roadmap-viewport]');
+            if (!Array.isArray(nextNodes) || !nextNodes.every(node => node && typeof (node.id ?? node.Id) === 'string'
+                && (node.id ?? node.Id).trim()) || new Set(nextNodes.map(node => node.id ?? node.Id)).size !== nextNodes.length
+                || !nextViewport?.querySelector('[data-roadmap-canvas]')) return false;
             nodes.clear();
             nextNodes.forEach(node => nodes.set(node.id ?? node.Id, node));
 
-            const nextViewport = nextRoot.querySelector('[data-roadmap-viewport]');
-            if (nextViewport) {
-                viewport.replaceChildren(...[...nextViewport.childNodes].map(child => child.cloneNode(true)));
-                canvas = viewport.querySelector('[data-roadmap-canvas]');
-            }
+            viewport.replaceChildren(...[...nextViewport.childNodes].map(child => child.cloneNode(true)));
+            canvas = viewport.querySelector('[data-roadmap-canvas]');
+            if (!canvas) return false;
             const nextCounts = nextRoot.querySelector('.ko-roadmap-counts');
             const counts = root.querySelector('.ko-roadmap-counts');
             if (counts && nextCounts) counts.replaceChildren(...[...nextCounts.childNodes].map(child => child.cloneNode(true)));
@@ -492,6 +495,7 @@
             applyTransform();
             if (saved.selectedNodeId && nodes.has(saved.selectedNodeId)) openNode(saved.selectedNodeId);
             else if (saved.selectedNodeId) closeDrawer();
+            return true;
         };
         root.roadmapController = { openNode, fit, reset, closeDrawer, nodes, state, refreshFrom };
     };

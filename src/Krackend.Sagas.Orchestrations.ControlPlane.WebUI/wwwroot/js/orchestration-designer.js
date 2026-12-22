@@ -202,7 +202,11 @@
     const refreshRoadmap = (view = 'forward', focusNodeId = '') => {
         roadmapRefresh = roadmapRefresh.then(async () => {
             const currentSet = workspace.querySelector('[data-roadmap-set]');
-            if (!currentSet) return;
+            const location = window.location.href;
+            const current = () => workspace.isConnected && workspace.querySelector('[data-roadmap-set]') === currentSet
+                && workspace.dataset.orchestrationId === orchestrationId && workspace.dataset.versionId === versionId
+                && window.location.href === location;
+            if (!currentSet || !current()) throw new Error();
             const currentUrl = new URL(window.location.href);
             if (view === 'compensation') currentUrl.searchParams.set('designView', 'compensation');
             else currentUrl.searchParams.delete('designView');
@@ -210,22 +214,38 @@
             const response = await fetch(currentUrl, { cache: 'no-store', headers: { 'X-Roadmap-Refresh': 'true' } });
             if (!response.ok) throw new Error('The roadmap could not be refreshed.');
             const documentCopy = new DOMParser().parseFromString(await response.text(), 'text/html');
-            const replacement = documentCopy.querySelector('[data-orchestration-designer] [data-roadmap-set]');
-            if (!replacement) throw new Error('The refreshed roadmap was not returned.');
-            ['forward', 'compensation'].forEach(roadmapView => {
+            const returnedWorkspace = documentCopy.querySelector('[data-orchestration-designer]');
+            const replacement = returnedWorkspace?.querySelector('[data-roadmap-set]');
+            if (!current() || !replacement || returnedWorkspace.dataset.orchestrationId !== orchestrationId
+                || returnedWorkspace.dataset.versionId !== versionId) throw new Error();
+            const projections = [];
+            for (const roadmapView of ['forward', 'compensation']) {
                 const currentRoot = currentSet.querySelector(`[data-roadmap-view-panel="${roadmapView}"] [data-orchestration-roadmap]`);
                 const nextRoot = replacement.querySelector(`[data-roadmap-view-panel="${roadmapView}"] [data-orchestration-roadmap]`);
-                currentRoot?.roadmapController?.refreshFrom(nextRoot);
-            });
+                if (!currentRoot && !nextRoot) continue;
+                if (!currentRoot || !nextRoot || typeof currentRoot.roadmapController?.refreshFrom !== 'function') throw new Error();
+                projections.push({ controller: currentRoot.roadmapController, nextRoot });
+            }
             const relationsPayload = replacement.querySelector('[data-roadmap-relations]');
-            currentSet.roadmapRelations = relationsPayload ? JSON.parse(relationsPayload.textContent || '[]') : [];
+            const relations = relationsPayload ? JSON.parse(relationsPayload.textContent) : null;
             const panel = currentSet.querySelector(`[data-roadmap-view-panel="${view}"]`);
-            if (panel?.hidden) currentSet.querySelector(`[data-roadmap-show-view="${view}"]`)?.click();
+            if (!panel || !projections.length || !Array.isArray(relations)) throw new Error();
+            for (const projection of projections) {
+                if (!current() || projection.controller.refreshFrom(projection.nextRoot) !== true) throw new Error();
+            }
+            currentSet.roadmapRelations = relations;
+            if (panel.hidden) currentSet.querySelector(`[data-roadmap-show-view="${view}"]`)?.click();
+            if (!current() || panel.hidden) throw new Error();
             const controller = panel?.querySelector('[data-orchestration-roadmap]')?.roadmapController;
             if (focusNodeId) window.setTimeout(() => controller?.openNode(focusNodeId), 0);
             currentUrl.searchParams.delete('_roadmap');
             window.history.replaceState(window.history.state, '', currentUrl);
-        }).catch(error => notify(error.message || 'The roadmap could not be refreshed.', 'danger'));
+            return true;
+        }).catch(() => {
+            try { notify('The roadmap could not be refreshed. Reload and reconcile before another change.', 'danger'); }
+            catch { /* Feedback cannot change an unconfirmed projection outcome. */ }
+            return false;
+        });
         return roadmapRefresh;
     };
     const showViewAfterReload = view => refreshRoadmap(view);
