@@ -59,7 +59,47 @@
         icon.setAttribute('aria-hidden', 'true');
         return icon;
     };
-    window.KrackendCatalogUI = { badge, status, cardIcon };
+    /** Creates persistent loading, empty and error feedback for one catalog region. */
+    const createFeedback = ({ region, status, empty, more, label = 'records', progressTemplate, progressHost }) => {
+        const progress = progressTemplate?.cloneNode(true);
+        if (progress) {
+            progress.removeAttribute('data-grid-loading');
+            progress.removeAttribute('id');
+            progress.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
+            progress.hidden = true;
+            if (progressHost) progressHost.append(progress);
+            else status.before(progress);
+        }
+        status.setAttribute('role', 'status');
+        status.hidden = false;
+        if (empty) empty.hidden = true;
+        const finish = () => {
+            region.setAttribute('aria-busy', 'false');
+            if (progress) progress.hidden = true;
+        };
+        return Object.freeze({
+            pending(query = '') {
+                region.setAttribute('aria-busy', 'true');
+                if (progress) progress.hidden = false;
+                if (empty) empty.hidden = true;
+                if (more) more.hidden = true;
+                status.textContent = query.trim() ? 'Searching…' : `Loading ${label}…`;
+            },
+            complete(query, count) {
+                finish();
+                if (empty) empty.hidden = true;
+                status.textContent = count > 0 ? '' : query.trim()
+                    ? `No matching ${label}. Try another search.` : `No ${label} yet.`;
+            },
+            fail(message) {
+                finish();
+                if (empty) empty.hidden = true;
+                status.textContent = message;
+            },
+            finish
+        });
+    };
+    window.KrackendCatalogUI = { badge, status, cardIcon, createFeedback };
     const start = () => {
         const roots = document.querySelectorAll('[data-catalog], [data-version-catalog], [data-runtime-catalog], [data-artifact-catalog], [data-design-node-catalog]');
         let frame = 0;
