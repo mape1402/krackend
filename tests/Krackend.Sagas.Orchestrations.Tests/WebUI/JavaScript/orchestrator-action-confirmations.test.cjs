@@ -133,3 +133,59 @@ test('connection probes remain outside the state-change confirmation path', () =
     assert.equal(form.dataset.confirm, undefined);
     assert.equal(form.action, '/check');
 });
+
+function versionActions(action) {
+    const source = fs.readFileSync(path.join(root, 'src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/wwwroot/js/orchestrator-versions.js'), 'utf8');
+    const start = source.indexOf('const actionLabels = '), end = source.indexOf('if (gridToolbar)', start);
+    const context = { make(tag, className, text) { const node = element(tag); node.className = className; node.textContent = text; return node; },
+        root: { dataset: { orchestrationId: 'orchestration-A', actionUrl: '/action', exportUrl: '/export' } },
+        roadmapUrl: id => `/roadmap/${id}`, document: { createElement: element, querySelector() {
+            return { name: '__RequestVerificationToken', value: 'fixture-only', cloneNode() { return { name: this.name, value: this.value }; } };
+        } } };
+    vm.runInNewContext(`${source.slice(start, end)}; this.render = actions;`, context);
+    return find(context.render({ id: 'version-A', version: '<selected version>', actions: [action] }), node => node.tagName === 'FORM');
+}
+
+for (const action of ['RequestDeployment', 'RequestDeprecation', 'RequestArchive', 'Abandon']) {
+    test(`version ${action} requires confirmation for the exact submitted candidate`, () => {
+        const form = versionActions(action);
+        assert.equal(form.dataset.confirm, 'true');
+        assert.ok(form.dataset.confirmMessage.includes('"<selected version>"'));
+        assert.equal(form.dataset.confirmAccept, form.children.find(node => node.tagName === 'BUTTON').textContent);
+        assert.equal(form.children.find(node => node.name === 'versionId').value, 'version-A');
+        assert.equal(form.children.find(node => node.name === 'action').value, action);
+        assert.equal(form.children.find(node => node.name === '__RequestVerificationToken').value, 'fixture-only');
+        assert.equal(form.action, '/action');
+    });
+}
+
+for (const action of ['OpenReview', 'ExportVersion']) {
+    test(`version ${action} does not acquire mutation-confirmation copy`, () => {
+        assert.equal(versionActions(action).dataset.confirm, undefined);
+    });
+}
+
+function artifactActions(status, lifecycleStatus) {
+    const form = { dataset: { orchestratorBusy: 'true' }, elements: { artifactId: { value: '' } }, requestSubmit() { this.requested = true; } };
+    const source = fs.readFileSync(path.join(root, 'src/Krackend.Sagas.Orchestrations.Runtime.WebUI/wwwroot/js/orchestrator-runtime-artifacts.js'), 'utf8');
+    const start = source.indexOf('const make = (tag, className, text) => {'), end = source.indexOf('const catalogGrid = ', start);
+    const context = { kind: 'versions', root: { dataset: {} }, document: { createElement: element, getElementById() { return form; } } };
+    vm.runInNewContext(`${source.slice(start, end)}; this.render = cardActions;`, context);
+    return { form, tree: context.render({ id: 'artifact-A', version: '<selected version>', isActive: true, status, lifecycleStatus, totalTriggerCount: 1 }) };
+}
+
+for (const [status, lifecycle, label, title] of [
+    ['Ready', 'Deployed', 'Request standup', 'Request standup'],
+    ['Draining', 'Deprecated', 'Rollback to this version', 'Request rollback']
+]) {
+    test(`artifact ${title} confirms the selected version before its existing busy POST`, () => {
+        const page = artifactActions(status, lifecycle);
+        find(page.tree, node => node.textContent === label).listeners.click();
+        assert.equal(page.form.dataset.confirm, 'true');
+        assert.equal(page.form.dataset.confirmTitle, title);
+        assert.ok(page.form.dataset.confirmMessage.includes('"<selected version>"'));
+        assert.equal(page.form.elements.artifactId.value, 'artifact-A');
+        assert.equal(page.form.dataset.orchestratorBusy, 'true');
+        assert.equal(page.form.requested, true);
+    });
+}

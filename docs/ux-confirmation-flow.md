@@ -7,6 +7,14 @@ Control Plane/Runtime node status changes use this path. Metadata/node deletion
 keeps its existing preservation explanation. Connection probes keep their
 existing separate behavior.
 
+Version catalog deployment, deprecation, archive and abandon requests now use
+the same adapter with the selected version name and existing action/identity
+fields. Open review and export retain their existing behavior. Runtime artifact
+standup and rollback actions also bind the selected version and artifact ID to
+the existing busy POST forms. The shared adapter still checks its private
+approval snapshot before native resubmission, including when a reused form's
+selected artifact changes while confirmation is open.
+
 Confirmation focuses Cancel first, traps Tab between its two actions, accepts
 Escape as cancellation and restores the previous connected focus target. Display
 copy is encoded by the existing message renderer. A success toast cannot accept
@@ -38,3 +46,12 @@ The source tests execute the complete shared message script, actual published
 Layout 1.4.0 toast integration and extracted actual catalog action controllers in
 DOM ports. They establish source behavior, not actual browser, screen-reader,
 deployed-host QA, UAT or acceptance.
+
+The lifecycle-action regression tests first reproduced six missing confirmation
+bindings. The final source suite passes 241 JavaScript cases, including eight
+new version/artifact action cases. These exercise the actual action factories
+and retained shared-adapter contracts through DOM ports; no deployment,
+deprecation, archive, abandon, standup or rollback request reaches a real host.
+Reverting these action attributes restores the previous confirmation behavior
+and does not undo any server mutation. Unsaved editor close and persisted-step
+dirty acknowledgement remain separate source/dependency work.
