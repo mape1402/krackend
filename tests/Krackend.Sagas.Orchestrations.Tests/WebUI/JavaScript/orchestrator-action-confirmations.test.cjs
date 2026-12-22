@@ -48,6 +48,8 @@ for (const kind of ['teams', 'domains', 'orchestrations']) {
         test(`${kind}: ${active ? 'deactivation' : 'activation'} names the actual item and action before submission`, () => {
             const page = catalog(kind);
             const tree = page.render({ id: 'item-A', displayName: '<literal item>', isActive: active, tags: [] });
+            const labelled = find(tree, node => node.attributes?.['aria-label']);
+            assert.equal(labelled.dataset.zTooltipText, labelled.attributes['aria-label']);
             const action = find(tree, node => node.listeners?.click);
             assert.ok(action);
             action.listeners.click();
@@ -68,6 +70,8 @@ for (const [status, action, expected] of [
     test(`runtime node ${action} confirms the exact state and identity`, () => {
         const page = catalog('runtime-nodes');
         const tree = page.render({ id: 'runtime-A', displayName: 'Runtime A', node: { status } });
+        const labelled = find(tree, node => node.attributes?.['aria-label']);
+        assert.equal(labelled.dataset.zTooltipText, labelled.attributes['aria-label']);
         find(tree, node => node.textContent === action).listeners.click();
         assert.equal(page.form.dataset.confirmTitle, action);
         assert.ok(page.form.dataset.confirmMessage.includes('"Runtime A"'));

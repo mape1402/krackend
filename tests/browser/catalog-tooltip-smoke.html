@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Actual catalog tooltip integration fixture</title>
+<style>
+:root { --z-primary:#087a57; --z-surface:#fff; --z-elevated:#fff; --z-text:#15251f; --z-border:#ccd; --z-shadow:#000; }
+body { margin:20px; font:14px sans-serif; }
+[data-grid-host] { width:690px; height:320px; }
+</style>
+<section class="od-catalog" data-catalog="domains" data-label="domains" data-source="https://fixture.invalid/catalog">
+  <div class="od-catalog-controls"><button data-catalog-view="grid" aria-label="Grid view">Grid</button><button data-catalog-view="cards" aria-label="Card view">Cards</button></div>
+  <div data-catalog-grid><section id="fixture-grid" class="krackend-catalog-grid" data-krackend-grid>
+    <script type="application/json" data-krackend-grid-config>{"binding":{"source":"https://fixture.invalid/catalog"},"pageSize":25,"columns":[{"field":"displayName","title":"Name","sortable":true},{"field":"key","title":"Key","sortable":true},{"field":"status","title":"Status","sortable":true},{"field":"actions","title":"Actions","sortable":false}]}</script>
+    <div class="z-toolbar" data-grid-toolbar><label class="z-search-field"><input data-grid-search aria-label="Search" /></label><span data-grid-state role="status"></span></div>
+    <div data-grid-host></div>
+  </section></div>
+  <div data-catalog-cards hidden><div class="od-catalog-filters"><input data-catalog-search /><select data-catalog-sort><option value="displayName">Name</option></select></div>
+    <div class="od-grid" data-catalog-card-items></div><p data-catalog-empty hidden>Empty</p><p data-catalog-status></p><div data-catalog-sentinel></div><button data-catalog-more hidden>More</button>
+  </div>
+  <form data-catalog-action-form><input type="hidden" name="domainId" /><input type="hidden" name="isActive" /></form>
+</section>
+<pre id="result">Running</pre>
+<script>
+(async () => {
+  const passed = [], failed = [];
+  const check = (condition, message) => { if (!condition) throw new Error(message); };
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const errors = [];
+  window.addEventListener('error',event=>errors.push(event.message));
+  const until = async predicate => { for (let i=0;i<100;i++) { if (predicate()) return; await pause(30); } throw new Error('Fixture condition timed out '+JSON.stringify({ errors,status:document.querySelector('[data-catalog-status]')?.textContent })); };
+  const report = completed => { document.getElementById('result').textContent=JSON.stringify({ passed,failed,completed }); };
+  const run = async (name, body) => { try { await body(); passed.push(name); } catch(error) { failed.push({ name, message:error.message }); } report(false); };
+  const script = url => new Promise((resolve,reject) => { const node=document.createElement('script');node.src=url;node.onload=resolve;node.onerror=()=>reject(new Error('Script did not load'));document.head.append(node); });
+  const css = url => { const node=document.createElement('link');node.rel='stylesheet';node.href=url;document.head.append(node); };
+  try {
+    const query = new URLSearchParams(location.search), krackend=query.get('krackendRoot'), zoorce=query.get('zoorceRoot');
+    const longName = ('A complete deliberately long catalog name ' + 'with preserved full text '.repeat(9)).trim();
+    const items = Array.from({length:30},(_,i)=>({ id:`domain-${i}`, displayName:i ? `Domain ${i}` : longName, key:`domain${i}`, status:'Active', isActive:true, description:'Fixture description' }));
+    window.fetch = async url => {
+      const request = new URL(url);
+      if (request.origin !== 'https://fixture.invalid') throw new Error('Unexpected application transport');
+      const start = (Number(request.searchParams.get('page') || 1)-1)*25;
+      return { ok:true, json:async()=>({ items:items.slice(start,start+25), totalCount:items.length, hasMore:start+25<items.length }) };
+    };
+    css(new URL('src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/vendor/bootstrap/bootstrap.min.css',krackend));
+    css(new URL('src/Zoorce.Web.UI/wwwroot/css/zoorce.css',zoorce));
+    css(new URL('src/Zoorce.Web.UI.Foundation/wwwroot/css/zoorce-foundation-tooltip.css',zoorce));
+    css(new URL('src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/css/orchestrator-catalog.css',krackend));
+    await script(query.get('gridAsset'));
+    await script(new URL('src/Zoorce.Web.UI.Foundation/wwwroot/js/zoorce-foundation-tooltips.js',zoorce));
+    await script(new URL('src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/js/orchestrator-catalog-ui.js',krackend));
+    await script(new URL('src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/js/orchestrator-ag-grid.js',krackend));
+    await script(new URL('src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/wwwroot/js/orchestrator-catalog.js',krackend));
+    const root=document.querySelector('[data-catalog]'), grid=document.getElementById('fixture-grid');
+    const cell = () => grid.querySelector('[row-index="0"] [col-id="displayName"]');
+    const tip = () => document.querySelector('[data-z-tooltip-floating]');
+    await until(()=>cell()?.dataset.zTooltipText===longName);
+    const count = root.querySelector('.od-catalog-loaded-count');
+    await run('actual AG cell receives native focus and reveals complete clipped text', async () => {
+      grid.krackendGrid.api.setFocusedCell(0,'displayName');
+      await until(()=>document.activeElement===cell() && tip() && !tip().hidden);
+      check(tip().textContent===longName,'Focused cell lost full text');
+      check(cell().getAttribute('aria-describedby').includes(tip().id),'Actual cell lacks owned description');
+      check([cell(),...cell().querySelectorAll('*')].some(node=>node.scrollWidth>node.clientWidth),'Fixture did not produce clipped text');
+    });
+    await run('actual grid action button has its own hover/focus explanation', async () => {
+      const button=grid.querySelector('[row-index="0"] [col-id="actions"] button[aria-label]');
+      check(button.dataset.zTooltipText===button.getAttribute('aria-label'),'Action contract differs from accessible name');
+      button.focus(); await pause(0);
+      check(document.activeElement===button,'AG redirected native action-button focus');
+      check(tip() && !tip().hidden && tip().textContent===button.getAttribute('aria-label'),`Action focus did not update tooltip: ${JSON.stringify({ active:document.activeElement.tagName, text:tip()?.textContent, hidden:tip()?.hidden, rect:button.getBoundingClientRect().toJSON() })}`);
+      check(tip().textContent.includes(longName),'Action label lost selected item');
+    });
+    await run('switching to cards keeps the same single count owner and labels real card actions', async () => {
+      root.querySelector('[data-catalog-view="cards"]').click();
+      await until(()=>root.querySelector('[data-catalog-card-items] button[aria-label]'));
+      check(root.querySelectorAll('.od-catalog-loaded-count').length===1,'Count was duplicated');
+      check(root.querySelector('.od-catalog-loaded-count')===count,'Count owner was replaced');
+      const button=root.querySelector('[data-catalog-card-items] button[aria-label]');
+      button.focus(); await pause(0);
+      check(document.activeElement===button,'Native card button focus was not retained');
+      check(tip() && !tip().hidden && tip().textContent===button.getAttribute('aria-label'),`Card focus did not update tooltip: ${JSON.stringify({ active:document.activeElement.tagName,text:tip()?.textContent,hidden:tip()?.hidden })}`);
+    });
+    await run('switching back to grid preserves one counter and a working cell tooltip', async () => {
+      root.querySelector('[data-catalog-view="grid"]').click();
+      await until(()=>cell()?.dataset.zTooltipText===longName);
+      grid.krackendGrid.api.setFocusedCell(0,'displayName');
+      await until(()=>tip() && !tip().hidden && tip().textContent===longName);
+      check(root.querySelectorAll('.od-catalog-loaded-count').length===1 && root.querySelector('.od-catalog-loaded-count')===count,'Counter ownership changed');
+    });
+    await run('refreshing actual rows replaces the focused-cell copy and native fallback', async () => {
+      items[0].displayName='Replacement row copy'; grid.krackendGrid.refresh();
+      await until(()=>cell()?.dataset.zTooltipText==='Replacement row copy');
+      cell().blur(); grid.krackendGrid.api.setFocusedCell(0,'displayName');
+      await until(()=>tip() && !tip().hidden && tip().textContent==='Replacement row copy');
+      window.ZoorceTooltips.hide();
+      check(cell().getAttribute('title')==='Replacement row copy','Recycled native title stayed stale');
+    });
+    grid.krackendGrid.api.destroy(); window.ZoorceTooltips.dispose();
+  } catch(error) { failed.push({ name:'fixture startup', message:error.message }); }
+  report(true);
+  document.documentElement.dataset.smoke=failed.length?'failed':'passed';
+})();
+</script>
+</html>
