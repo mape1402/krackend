@@ -83,7 +83,8 @@
         if (!text || /<\/?(?:html|body|head)(?:\s|>)/i.test(text)) return fallback;
         return text.length > 240 ? `${text.slice(0, 237)}...` : text;
     };
-    const postJson = async (url, body) => {
+    const postJson = async (url, body, permit) => {
+        editorOperation?.beforeWrite(permit);
         const response = await fetch(url, {
             method: 'POST',
             headers: {
@@ -96,6 +97,7 @@
         return response;
     };
     const postForm = async (url, fields, json = false) => {
+        editorOperation?.beforeWrite();
         const body = new FormData();
         if (token) body.set('__RequestVerificationToken', token);
         Object.entries(fields).forEach(([name, fieldValue]) => body.set(name, fieldValue ?? ''));
@@ -257,7 +259,7 @@
         replayingHistory = true;
         syncHistoryButtons();
         try {
-            await command[direction]();
+            if (await command[direction]() === false) { source.push(command); return; }
             target.push(command);
             notify(`${direction === 'undo' ? 'Undid' : 'Redid'} ${command.label}.`, 'success');
         } catch (error) {
@@ -283,8 +285,18 @@
     document.querySelectorAll('[data-close-version-settings]').forEach(button => button.addEventListener('click', closeSettings));
     settingsBackdrop?.addEventListener('click', closeSettings);
 
+    const editorOperation = typeof window.OrchestratorEditorOperation === 'function' ? new window.OrchestratorEditorOperation({
+        canWrite: () => canEdit,
+        isCurrent: owner => editorDrawer?.hidden === false && editorDrawer.isConnected && editorBody?.firstElementChild === owner
+            && workspace.dataset.orchestrationId === orchestrationId && workspace.dataset.versionId === versionId,
+        report: message => notify(message, 'danger')
+    }) : null;
     const openEditor = (kind, title, content) => {
-        if (!editorDrawer || !editorBody) return;
+        if (!editorDrawer || !editorBody) return false;
+        if (editorOperation?.pending || !editorDrawer.hidden) {
+            editorBody.querySelector('input:not([type="hidden"]), select, textarea, button')?.focus({ preventScroll: true });
+            return false;
+        }
         editorKind.textContent = kind;
         editorTitle.textContent = title || 'Configuration';
         editorActions?.replaceChildren();
@@ -312,13 +324,16 @@
         editorDrawer.hidden = false;
         if (editorBackdrop) editorBackdrop.hidden = false;
         editorBody.querySelector('input:not([type="hidden"]), select, textarea, button')?.focus({ preventScroll: true });
+        return true;
     };
     const closeEditor = () => {
+        if (editorOperation?.pending) return false;
         if (editorDrawer) editorDrawer.hidden = true;
         if (editorBackdrop) editorBackdrop.hidden = true;
         editorBody?.replaceChildren();
         editorActions?.replaceChildren();
         if (editorStatus) editorStatus.textContent = '';
+        return true;
     };
     document.querySelectorAll('[data-close-element-editor]').forEach(button => button.addEventListener('click', closeEditor));
     editorBackdrop?.addEventListener('click', closeEditor);
@@ -747,22 +762,24 @@
 
         form.addEventListener('submit', async event => {
             event.preventDefault();
+            if (!canEdit) return;
+            if (!editorOperation) { status.textContent = 'Reload with matched editor components before saving.'; return; }
             syncSchemaBindings();
             save.disabled = true; status.textContent = 'Saving…';
-            try {
+            const saved = await editorOperation.run({ owner: form, report: message => { status.textContent = message; }, operation: async permit => {
+                editorOperation.beforeWrite(permit);
                 const response = await fetch(actionUrl, {
                     method: 'POST',
                     headers: { ...(token ? { RequestVerificationToken: token } : {}), Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
                     body: new FormData(form)
                 });
-                if (!response.ok) throw new Error((await response.text()) || 'The task could not be saved.');
+                if (!response.ok) throw new Error();
+            }, project: () => refreshRoadmap('forward') });
+            save.disabled = editorOperation.pending || editorOperation.requiresReload;
+            if (saved && editorBody.firstElementChild === form && !editorDrawer.hidden) {
                 status.textContent = 'Saved';
-                await refreshRoadmap('forward');
                 closeEditor();
                 notify('Task saved.', 'success');
-            } catch (error) {
-                status.textContent = error.message || 'The task could not be saved.';
-                save.disabled = false;
             }
         });
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);
@@ -806,7 +823,7 @@
         overview.append(grid); form.append(overview);
         const conditionDsl = setControlValue(document.createElement('textarea'), value(payload, 'conditionExpression', 'true'));
         const condition = { state: { value: Boolean(value(payload, 'hasExecutionCondition', false)) } };
-        form.append(editorFooter(stageId ? 'Save stage' : 'Create stage', async () => {
+        form.append(editorFooter(stageId ? 'Save stage' : 'Create stage', async permit => {
             if (!key.value.trim() || !name.value.trim()) throw new Error('Capture the stage key and name.');
             const before = {
                 versionId, stageId, key: value(payload, 'key', ''), name: value(payload, 'name', ''),
@@ -818,7 +835,7 @@
                 versionId, stageId, key: key.value, name: name.value, description: description.value,
                 isEnabled: enabled.checked, hasExecutionCondition: condition.state.value, conditionExpression: conditionDsl.value
             };
-            await postJson(workspace.dataset.saveStageUrl, after);
+            await postJson(workspace.dataset.saveStageUrl, after, permit);
             return stageId ? {
                 label: 'stage edit',
                 undo: async () => { await postJson(workspace.dataset.saveStageUrl, before); await refreshRoadmap('forward'); },
@@ -919,7 +936,7 @@
         triggerType.addEventListener('change', refreshTriggerType);
         refreshTriggerType();
 
-        form.append(editorFooter(model.TriggerId ? 'Save trigger' : 'Create trigger', async () => {
+        form.append(editorFooter(model.TriggerId ? 'Save trigger' : 'Create trigger', async permit => {
             if (!key.value.trim()) throw new Error('Capture the trigger key.');
             if (triggerType.value === 'Event' && !topic.value.trim()) throw new Error('Capture the event topic.');
             model.Key = key.value; model.TriggerType = triggerType.value;
@@ -929,7 +946,7 @@
             model.EventSchemaContractVersion = contractVersion.value;
             const url = new URL(workspace.dataset.saveTriggerUrl, window.location.origin);
             url.searchParams.set('orchestrationId', orchestrationId); url.searchParams.set('versionId', versionId);
-            await postJson(url, model);
+            await postJson(url, model, permit);
             const savedModel = { ...model };
             return model.TriggerId ? {
                 label: 'trigger edit',
@@ -1018,16 +1035,19 @@
         const buttons = el('div');
         const save = el('button', 'z-button z-button-primary', saveLabel); save.type = 'button';
         save.addEventListener('click', async () => {
+            if (!canEdit) return;
+            if (!editorOperation) { status.textContent = 'Reload with matched editor components before saving.'; return; }
+            const owner = footer.parentElement;
             save.disabled = true; status.textContent = 'Saving…';
-            try {
-                const command = await onSave();
-                if (command) remember(command);
+            const saved = await editorOperation.run({ owner, operation: permit => onSave(permit),
+                project: () => refreshRoadmap(view), report: message => { status.textContent = message; } });
+            save.disabled = editorOperation.pending || editorOperation.requiresReload;
+            if (saved && editorBody.firstElementChild === owner && !editorDrawer.hidden) {
+                if (saved.value) remember(saved.value);
                 status.textContent = 'Saved';
-                await refreshRoadmap(view);
                 closeEditor();
                 notify('Changes saved.', 'success');
             }
-            catch (error) { status.textContent = error.message || 'The element could not be saved.'; save.disabled = false; }
         });
         buttons.append(save); footer.append(status, buttons);
         return footer;
@@ -1044,7 +1064,7 @@
         grid.append(field('Name', name, true), field('Join policy', joinPolicy), field('Maximum agents', maxAgents));
         overview.append(grid);
         form.append(overview);
-        form.append(editorFooter('Save group', async () => {
+        form.append(editorFooter('Save group', async permit => {
             if (!name.value.trim()) throw new Error('Capture a group name.');
             const next = {
                 orchestrationId, versionId, stageId, groupId,
@@ -1053,10 +1073,10 @@
                 insertBeforeForwardTaskId: value(payload, 'insertBeforeForwardTaskId', ''),
                 maxParallelAgents: maxAgents.value ? Number(maxAgents.value) : null
             };
-            if (view === 'compensation') await postJson(workspace.dataset.saveCompensationGroupUrl, next);
+            if (view === 'compensation') await postJson(workspace.dataset.saveCompensationGroupUrl, next, permit);
             else {
                 const stageUrl = workspace.dataset.stagePageTemplate.replace('__stageId__', encodeURIComponent(stageId));
-                await postJson(handlerUrl(stageUrl, 'UpdateParallelGroup'), next);
+                await postJson(handlerUrl(stageUrl, 'UpdateParallelGroup'), next, permit);
             }
             return null;
         }, view));
@@ -1123,7 +1143,7 @@
 
         const stageId = value(payload, 'id', '');
 
-        form.append(editorFooter(stageId ? 'Save stage' : 'Create stage', async () => {
+        form.append(editorFooter(stageId ? 'Save stage' : 'Create stage', async permit => {
             if (!key.value.trim()) throw new Error('Capture a stage key.');
             const before = {
                 orchestrationId, versionId, stageId, key: value(payload, 'key', ''), name: value(payload, 'name', ''),
@@ -1138,7 +1158,7 @@
                 insertBeforeForwardStageId: value(payload, 'insertBeforeForwardStageId', ''),
                 hasExecutionCondition: condition.state.value, conditionExpression: conditionDsl.value
             };
-            await postJson(workspace.dataset.saveCompensationStageUrl, after);
+            await postJson(workspace.dataset.saveCompensationStageUrl, after, permit);
             return stageId ? {
                 label: 'recovery stage edit',
                 undo: async () => { await postJson(workspace.dataset.saveCompensationStageUrl, before); await refreshRoadmap('compensation'); },
@@ -1336,7 +1356,7 @@
             { title: 'Timeout policy', element: timeout.element, status: () => timeout.state.value ? 'Configured' : 'Optional', onStatusChanged: timeout.onStateChanged }
         ]));
 
-        form.append(editorFooter(taskId ? 'Save task' : 'Create task', async () => {
+        form.append(editorFooter(taskId ? 'Save task' : 'Create task', async permit => {
             if (!key.value.trim()) throw new Error('Capture the task key.');
             if (taskKind.value === 'Messaging' && !topic.value.trim()) throw new Error('Capture the messaging destination.');
             if (taskKind.value === 'Http' && (!httpBase.value.trim() || !httpPath.value.trim())) throw new Error('Capture the HTTP base URL variable and relative path.');
@@ -1369,7 +1389,7 @@
                 timeoutWaitSeconds: Number(timeoutWait.value || 15), timeoutAction: timeoutAction.value,
                 timeoutReconcileRetryStrategyType: reconcileStrategy.value, timeoutReconcileRetries: Number(reconcileRetries.value || 0), timeoutReconcileDelaySeconds: Number(reconcileDelay.value || 0), timeoutReconcileRetryableErrorCodes: reconcileCodes.value(),
                 relations: [...selectedRelations], activationPolicy: activation.value
-            });
+            }, permit);
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);
         return form;
@@ -2301,7 +2321,7 @@
             await create();
             remember({
                 label: 'new stage',
-                undo: async () => { closeEditor(); await remove(); await refreshRoadmap(view); },
+                undo: async () => { if (!closeEditor()) return false; await remove(); await refreshRoadmap(view); },
                 redo: async () => { await create(); await refreshRoadmap(view); }
             });
             await refreshRoadmap(view);
@@ -2327,7 +2347,7 @@
             await create();
             remember({
                 label: 'new trigger',
-                undo: async () => { closeEditor(); await remove(); model.TriggerId = ''; await refreshRoadmap('forward'); },
+                undo: async () => { if (!closeEditor()) return false; await remove(); model.TriggerId = ''; await refreshRoadmap('forward'); },
                 redo: async () => { await create(); await refreshRoadmap('forward'); }
             });
             await refreshRoadmap('forward');
@@ -2435,7 +2455,7 @@
             await create();
             remember({
                 label: 'new task',
-                undo: async () => { closeEditor(); await remove(); await refreshRoadmap(view); },
+                undo: async () => { if (!closeEditor()) return false; await remove(); await refreshRoadmap(view); },
                 redo: async () => { await create(); await refreshRoadmap(view); }
             });
             await refreshRoadmap(view);

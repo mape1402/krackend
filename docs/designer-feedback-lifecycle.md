@@ -15,8 +15,9 @@ nonblocking feedback, focus preservation, legacy fallback and failure isolation.
 These controlled DOM ports do not establish browser/assistive/host qualification.
 
 The modern custom element drawer is separate from the guarded native stage task
-modal and version properties drawer. Its actual openEditor, closeEditor and two
-save paths need lifecycle work before the complete cohort can be qualified:
+modal and version properties drawer. Its pending-operation ownership slice is
+implemented in designer-editor-operation.md; full lifecycle work remains before
+the complete cohort can be qualified:
 
 - Forward task uses a native form constructed in createTaskForm and an async
   submit handler. Stage/trigger/group and compensation editors use editorFooter

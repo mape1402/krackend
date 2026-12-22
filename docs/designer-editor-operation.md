@@ -1,0 +1,60 @@
+# Owned modern editor operations
+
+The modern custom drawer now uses the shared explicit-DI
+OrchestratorEditorOperation for both its native task submit and editorFooter
+save paths. One operation retains its pending gate through transport and the
+existing awaited roadmap refresh callback. Close buttons, backdrop and Escape
+cannot clear the drawer during that operation. openEditor focuses a visible
+editor instead of replacing it, including when another async loader completes.
+The exact content owner, attached drawer and orchestration/version context are
+checked before the operation and after its awaits.
+
+The gate issues a private transient permit to the owned callback. All five
+editorFooter factories forward it to their JSON write; task submit uses it before
+its existing FormData transport. Competing modern postJson/postForm calls are
+rejected before transport while an owned save runs. The permit is neither a
+credential nor authorization, and it is not serialized, stored or exposed in
+feedback. Server authorization and CSRF remain authoritative.
+
+An owned transport attempt followed by a transport/HTTP error, thrown projection
+or lost owner/context retains requiresReload. Later wrapped saves and modern
+JSON/FormData writes are denied until page reload and deliberate reconciliation.
+Only preflight validation failures before any attempted transport permit a later
+save on this page without that uncertainty flag. No automatic retry, timeout
+unlock, fallback write or compensating mutation is introduced. Errors use static
+copy without response/exception echo. Rendering failures cannot undo or retry a
+write. Missing shared assets deny save; read-only inspection retains its disabled
+controls and cannot submit. Controls used to construct payloads are not disabled
+or rewritten by the gate.
+
+The three creation-undo callbacks check the current synchronous close result
+before mutation. runHistory retains a cancelled command on its original stack
+without success feedback. Other history writes also pass through the competing
+write check. A future asynchronous dirty-close guard must deliberately await all
+such callers; these Boolean checks alone are not that future contract.
+
+This checkpoint addresses the reproduced pending-close/foreign-editor-clear
+failures. It does not implement the complete drawer lifecycle:
+
+- It does not create or acknowledge a FormState baseline, guard an idle dirty
+  close, or preserve newer field edits against the existing successful auto-close.
+- Async reads do not yet own read leases across close/reopen. A late read may
+  still open a closed drawer; it cannot replace an already visible editor.
+- Native task submit still needs literal JSON/returned-ID validation. The existing
+  refreshRoadmap catches failures internally, so its fulfilled Promise does not
+  establish a refreshed projection. Callback response/field scopes remain to
+  qualify before clean acknowledgement or complete success claims.
+- Forward task's displayed availability is included in its hidden payload, but
+  the existing CreateTask command path preserves current availability on edit
+  and uses true on create. A future correction must distinguish explicit input
+  from the legacy native task form, which does not post that field, to avoid
+  silently reactivating an inactive task. State-change confirmation must accompany
+  that corrected write flow. Do not acknowledge the toggle as persisted now.
+
+No page-wide/server execution lock, idempotency, cross-page retry, absent-effect,
+database/provider, host QA, UAT or human acceptance proof is implied. Tests execute
+the actual drawer/footer/task handlers, post wrappers, history callback and all
+six view-specific footer callback paths with controlled DOM/transport/projection
+ports. A thrown projection test qualifies the gate, not refreshRoadmap's currently
+caught failure behavior. Matched helper/host/post/permit/history rollback preserves
+user drafts, data/audit/evidence and possible server effects; it cannot undo them.
