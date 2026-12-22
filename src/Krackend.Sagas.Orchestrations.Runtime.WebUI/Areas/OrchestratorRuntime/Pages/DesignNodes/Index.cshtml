@@ -202,6 +202,7 @@
 
 @section Scripts {
     <script src="~/_content/Krackend.Sagas.Orchestrations.Runtime.WebUI/js/orchestrator-runtime-design-nodes.js" asp-append-version="true"></script>
+    <script src="~/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-node-wizard-requests.js" asp-append-version="true"></script>
     <script>
         (() => {
             const setupModalElement = document.getElementById('designNodeSetupModal');
@@ -274,38 +275,18 @@
                 currentNode?.dataset.distributionMode ||
                 'HybridSync';
 
-            const postWizardForm = async (form, busyTitle, busyMessage) => {
-                if (!form) throw new Error('Wizard form is not available.');
-                const hideBusy = showBusy({ title: busyTitle, message: busyMessage });
-                try {
-                    const response = await fetch(form.action, {
-                        method: 'POST',
-                        body: new FormData(form),
-                        headers: {
-                            'X-Requested-With': 'XMLHttpRequest'
-                        }
-                    });
-                    const responseText = await response.text();
-                    let payload = {};
-                    if (responseText) {
-                        try {
-                            payload = JSON.parse(responseText);
-                        } catch {
-                            payload = { message: responseText };
-                        }
-                    }
+            const wizardRequests = new window.OrchestratorNodeWizardRequests({
+                fetch: (url, options) => fetch(url, options), createFormData: form => new FormData(form),
+                readNodeId: () => currentNode?.dataset.id, showBusy
+            });
+            const postWizardForm = (form, busyTitle, busyMessage) => wizardRequests.post(form, busyTitle, busyMessage);
+            setupModalElement?.addEventListener('zoorce:dialog:close', event => {
+                if (event.target !== setupModalElement) return;
+                wizardRequests.invalidate();
+                if (currentNode && !currentNode.isConnected) window.location.reload();
+            });
 
-                    if (!response.ok) {
-                        throw new Error(payload.message || 'The wizard operation failed.');
-                    }
-
-                    return payload;
-                } finally {
-                    hideBusy();
-                }
-            };
-
-            const showWizardError = error => notify({
+            const showWizardError = error => error?.name === 'StaleWizardResponseError' ? Promise.resolve() : notify({
                 title: 'Review the configuration',
                 message: error?.message || 'The wizard operation failed.',
                 type: 'error'
@@ -356,7 +337,7 @@
 
                 updateCardChrome();
                 fillReadOnlyFields(currentNode);
-                fillSetupFields(currentNode);
+                fillSetupFields(currentNode, false);
             };
 
             const applyCredentialVisibility = node => {
@@ -406,14 +387,16 @@
                 setValue('designNodeDescriptionInput', node?.dataset.description);
             };
 
-            const fillSetupFields = node => {
+            const fillSetupFields = (node, initialize = true) => {
                 const isNew = !node;
                 setText('designNodeSetupModal-title', isNew ? 'Create design node' : 'Configure design node');
                 setText('designNodeSetupSubtitle', isNew ? 'New Runtime-side Design node' : `${node.dataset.name || '-'} | ${node.dataset.key || '-'}`);
                 setValue('setupDesignNodeId', node?.dataset.id);
-                setValue('setupDesignNodeKey', node?.dataset.key);
-                setValue('setupDesignNodeName', node?.dataset.name);
-                setValue('setupDesignNodeDescription', node?.dataset.description);
+                if (initialize) {
+                    setValue('setupDesignNodeKey', node?.dataset.key);
+                    setValue('setupDesignNodeName', node?.dataset.name);
+                    setValue('setupDesignNodeDescription', node?.dataset.description);
+                }
                 setValue('setupPolicyDesignNodeId', node?.dataset.id);
                 setValue('setupGenerateDesignNodeId', node?.dataset.id);
                 setValue('credentialDesignNodeIdInput', node?.dataset.id);
@@ -422,7 +405,7 @@
                 setValue('setupStatusValue', 'Enabled');
 
                 const mode = node?.dataset.distributionMode || 'HybridSync';
-                document.querySelectorAll('#designNodeSetupModal input[name="Policy.DistributionMode"]').forEach(input => {
+                if (initialize) document.querySelectorAll('#designNodeSetupModal input[name="Policy.DistributionMode"]').forEach(input => {
                     input.checked = input.value === mode;
                 });
 
@@ -440,11 +423,13 @@
                 setText('setupOutboundKeyId', node?.dataset.outboundKeyId);
                 setText('setupOutboundCredentialImportedAt', node?.dataset.outboundCredentialImportedAt);
 
-                applySetupPolicy(mode);
+                applySetupPolicy(initialize ? mode : getSelectedMode());
             };
 
             const populateViewModal = node => {
                 if (!viewModal || !node) return;
+                if (setupModal && !setupModal.hidden) { setupModal.open?.(); return; }
+                wizardRequests.invalidate();
                 currentNode = node;
                 setText('designNodeViewModal-title', node.dataset.name);
                 setText('designNodeViewSubtitle', `${node.dataset.key || '-'} | ${node.dataset.distributionModeLabel || '-'}`);
@@ -454,6 +439,8 @@
 
             const populateSetupModal = node => {
                 if (!setupModal) return;
+                if (!setupModal.hidden) { setupModal.open?.(); return; }
+                wizardRequests.invalidate();
                 currentNode = node || null;
                 fillSetupFields(currentNode);
                 showSetupStep('basic');
@@ -533,10 +520,7 @@
 
             const completeSetup = async () => {
                 await enablePendingNodeIfReady();
-                setupModal?.close?.();
-                if (currentNode && !currentNode.isConnected) {
-                    window.location.reload();
-                }
+                await setupModal?.close?.();
             };
 
             const moveNextOrClose = async () => {

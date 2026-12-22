@@ -28,11 +28,11 @@ mutation ordering remain authoritative and are unchanged by this client code.
 
 The separate Foundation dirty-dialog source is not adopted by these changes.
 Current published Foundation 1.4.0 does not expose its new guard API. Actual node
-wizard integration must preserve dirty edits across per-step server responses:
-both current wizard `updateCurrentNode` functions refill the complete setup form,
-including during connection probes and credential updates. A close warning alone
-cannot protect edits already overwritten by that refill. Inspect and address
-this before marking individual panels saved or qualifying the matched cohort.
+wizard updates now retain editable values and policy choices across per-step
+responses, updating server metadata and hidden identities separately. The shared
+request coordinator rejects overlapping posts and stale editor responses. See
+`node-wizard-state.md` for the remaining persisted-step acknowledgement and
+matched Foundation integration boundaries.
 
 The source tests execute the complete shared message script, actual published
 Layout 1.4.0 toast integration and extracted actual catalog action controllers in
