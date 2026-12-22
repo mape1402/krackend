@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Krackend.Sagas.Orchestrations.WebUI.Shell.Feedback;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
 using DesignPagedSettings = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design.ApplicationPagedSettings;
@@ -67,6 +68,7 @@ public sealed class CreateModel : PageModel
                     Input.CreatedBy.Trim()),
                 cancellationToken);
 
+            if (!string.IsNullOrWhiteSpace(orchestrationId)) TempData.SetOrchestratorSuccess("Orchestration saved", "The orchestration was saved.");
             return RedirectToPage("/Orchestrations/Details", new { area = "OrchestratorDesign", orchestrationId });
         }
         catch (Exception ex)
