@@ -66,6 +66,10 @@
         element.append(glyph);
         return element;
     };
+    const configureConfirmation = (target, action, subject, consequence = '') => Object.assign(target.dataset, {
+        confirm: 'true', confirmTitle: action, confirmMessage: `${action} "${subject}"?${consequence ? ` ${consequence}` : ''}`,
+        confirmAccept: action, confirmType: 'warning'
+    });
     const actions = item => {
         if (kind === 'releases') {
             const details = button('bi-eye', `Details for release ${item.id}`);
@@ -113,6 +117,8 @@
                     const target = document.getElementById(formId);
                     target.elements.runtimeNodeId.value = item.id;
                     Object.entries(fields).forEach(([key, value]) => { target.elements[key].value = value; });
+                    if (fields.status || danger) configureConfirmation(target, text, item.displayName,
+                        danger ? 'Existing release references will be preserved.' : '');
                     target.requestSubmit();
                 });
                 li.append(action);
@@ -147,6 +153,7 @@
                 const statusForm = document.getElementById('team-status-form');
                 statusForm.elements.teamId.value = item.id;
                 statusForm.elements.isActive.value = String(!item.isActive);
+                configureConfirmation(statusForm, item.isActive ? 'Disable team' : 'Enable team', item.displayName);
                 statusForm.requestSubmit();
             });
             group.append(edit, members, change);
@@ -207,6 +214,7 @@
             change.addEventListener('click', () => {
                 form.elements.orchestrationId.value = item.id;
                 form.action = item.isActive ? form.dataset.inactiveUrl : form.dataset.activeUrl;
+                configureConfirmation(form, item.isActive ? 'Set orchestration inactive' : 'Set orchestration active', item.displayName);
                 form.requestSubmit();
             });
             entry(change);
@@ -235,6 +243,7 @@
             remove.textContent = 'Delete metadata';
             remove.addEventListener('click', () => {
                 form.elements.metadataDescriptorId.value = item.id;
+                configureConfirmation(form, 'Delete metadata', item.displayName, 'Existing orchestration snapshots keep their copied schema.');
                 form.requestSubmit();
             });
             deleteItem.append(remove);
@@ -253,6 +262,7 @@
         toggle.addEventListener('click', () => {
             form.elements.domainId.value = item.id;
             form.elements.isActive.value = String(!item.isActive);
+            configureConfirmation(form, item.isActive ? 'Disable domain' : 'Enable domain', item.displayName);
             form.requestSubmit();
         });
         group.append(edit, toggle);
