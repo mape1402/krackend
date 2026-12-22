@@ -5,11 +5,54 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Application.Distribution;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.Distribution.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Distribution.Storage;
+using NSubstitute;
 
 namespace Krackend.Sagas.Orchestrations.Tests.Distribution;
 
 public sealed class ArtifactPublicationApplicationServiceTests
 {
+    [Fact]
+    public async Task EventActorIsAuthoritativeWhileCustomBuilderMetadataIsPreserved()
+    {
+        var repository = new RecordingArtifactRepository();
+        var integrationEvent = DeploymentEvent();
+        var candidate = ArtifactFor(integrationEvent, integrationEvent.Checksum);
+        candidate.Metadata = """{"actor":"incorrect","custom":{"tracking":42}}""";
+        var builder = Substitute.For<IArtifactBuilder<OrchestrationVersionDeployedEvent>>();
+        builder.Build(integrationEvent).Returns(candidate);
+        var factory = new ArtifactFactory();
+        var service = new ArtifactPublicationApplicationService(builder,
+            new DeprecatedArtifactBuilder(factory), new ArchivedArtifactBuilder(factory), [], repository);
+
+        await service.PublishDeployment(integrationEvent);
+
+        using var metadata = JsonDocument.Parse(Assert.Single(repository.CreatedArtifacts).Metadata);
+        Assert.Equal("tester", metadata.RootElement.GetProperty("actor").GetString());
+        Assert.Equal(42, metadata.RootElement.GetProperty("custom").GetProperty("tracking").GetInt32());
+        Assert.Equal(integrationEvent.ArtifactPayloadJson, candidate.Payload);
+        Assert.Equal(integrationEvent.Checksum, candidate.Checksum);
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("not-json")]
+    public async Task InvalidBuilderMetadataCannotBePersistedWithoutAuditProvenance(string metadata)
+    {
+        var repository = new RecordingArtifactRepository();
+        var integrationEvent = DeploymentEvent();
+        var candidate = ArtifactFor(integrationEvent, integrationEvent.Checksum);
+        candidate.Metadata = metadata;
+        var builder = Substitute.For<IArtifactBuilder<OrchestrationVersionDeployedEvent>>();
+        builder.Build(integrationEvent).Returns(candidate);
+        var factory = new ArtifactFactory();
+        var service = new ArtifactPublicationApplicationService(builder,
+            new DeprecatedArtifactBuilder(factory), new ArchivedArtifactBuilder(factory), [], repository);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => service.PublishDeployment(integrationEvent));
+
+        Assert.Empty(repository.CreatedArtifacts);
+    }
+
     [Fact]
     public async Task PublishDeploymentCreatesValidatedArtifactWithLifecycleMetadata()
     {
@@ -38,6 +81,7 @@ public sealed class ArtifactPublicationApplicationServiceTests
         using var metadata = JsonDocument.Parse(artifact.Metadata);
         Assert.Equal(nameof(OrchestrationVersionDeployedEvent), metadata.RootElement.GetProperty("sourceEvent").GetString());
         Assert.Equal(occurredAtUtc, metadata.RootElement.GetProperty("occurredAtUtc").GetDateTime());
+        Assert.Equal(integrationEvent.Actor, metadata.RootElement.GetProperty("actor").GetString());
     }
 
     [Fact]
@@ -47,11 +91,13 @@ public sealed class ArtifactPublicationApplicationServiceTests
         var service = CreateService(repository);
         var integrationEvent = DeploymentEvent(checksum: "same-checksum");
         var existing = ArtifactFor(integrationEvent, checksum: "same-checksum");
+        existing.Metadata = """{"actor":"original-operator","custom":"preserved"}""";
         repository.LatestArtifacts[(integrationEvent.OrchestrationVersionId, "orchestration-version.new")] = existing;
 
         await service.PublishDeployment(integrationEvent);
 
         Assert.Empty(repository.CreatedArtifacts);
+        Assert.Equal("""{"actor":"original-operator","custom":"preserved"}""", existing.Metadata);
     }
 
     [Fact]
@@ -102,6 +148,8 @@ public sealed class ArtifactPublicationApplicationServiceTests
         Assert.Equal("orchestration-version-lifecycle", payload.RootElement.GetProperty("artifactKind").GetString());
         Assert.Equal(lifecycle == "deprecated" ? "deprecate" : "archive", payload.RootElement.GetProperty("operation").GetString());
         Assert.False(payload.RootElement.TryGetProperty("stageDefinitions", out _));
+        using var metadata = JsonDocument.Parse(artifact.Metadata);
+        Assert.Equal("tester", metadata.RootElement.GetProperty("actor").GetString());
     }
 
     [Theory]
