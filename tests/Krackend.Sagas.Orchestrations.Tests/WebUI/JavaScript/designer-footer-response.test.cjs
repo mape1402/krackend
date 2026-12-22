@@ -26,7 +26,7 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
     const context = vm.createContext({ ...values, window, URL, Number,
         stageId: creating && factory.includes('Stage') ? '' : 'stage-A', taskId: creating ? '' : 'task-A', groupId: creating ? '' : 'group-A',
         orchestrationId: 'orch-A', versionId: 'version-A', parallelGroupId: '', view, payload: {}, token: 'fixture-only',
-        model: { TriggerId: creating ? '' : 'trigger-A' }, originalModel: {}, selectedRelations: new Set(['stage-B']),
+        model: { TriggerId: creating ? '' : 'trigger-A', HasEventValidation: false, EventValidationDsl: '', EventValidationErrorCode: 'TriggerValidationFailed' }, originalModel: {}, selectedRelations: new Set(['stage-B']),
         value: (payload, key, fallback) => payload[key] ?? fallback,
         workspace: { dataset: { saveStageUrl: '/stage', saveTriggerUrl: '/trigger', saveCompensationStageUrl: '/compensation-stage',
             saveCompensationTaskUrl: '/compensation-task', saveCompensationGroupUrl: '/compensation-group', stagePageTemplate: '/stage/__stageId__' } },
@@ -35,7 +35,12 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
         fetch: async (url, options) => { requests.push({ url, options }); return { ok: true, redirected: false,
             json: async () => {
                 const sent = JSON.parse(options.body), savedId = creating ? 'created-A' : id;
-                return { success: true, id: savedId, applied: factory === 'createParallelGroupForm' && view === 'compensation' ? {
+                return { success: true, id: savedId, eventApplied: factory === 'createTriggerForm' ? {
+                    contract: 'forward-trigger-event-v1', id: savedId, versionId: new URL(url).searchParams.get('versionId'),
+                    topic: sent.EventTopic.trim(), eventVersion: sent.EventVersion === '' ? '1.0.0' : sent.EventVersion.split('.').map(Number).join('.'),
+                    hasValidation: sent.HasEventValidation, validationDsl: sent.HasEventValidation ? sent.EventValidationDsl : '',
+                    validationErrorCode: sent.HasEventValidation ? sent.EventValidationErrorCode.trim() || 'TriggerValidationFailed' : ''
+                } : undefined, applied: factory === 'createParallelGroupForm' && view === 'compensation' ? {
                     contract: 'compensation-group-fields-v1', id: savedId, stageId: sent.stageId, versionId: sent.versionId,
                     name: sent.name.trim(), joinPolicy: sent.joinPolicy, maxParallelAgents: sent.maxParallelAgents
                 } : factory === 'createParallelGroupForm' && view === 'forward' ? {
@@ -58,10 +63,54 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
     context.editorOperation = gate;
     if (context.joinPolicy) context.joinPolicy.value = 'WaitAll';
     if (context.triggerType) context.triggerType.value = 'Event';
+    if (factory === 'createTriggerForm') context.version.value = '1.0.0';
     vm.runInContext(source.slice(source.indexOf('const postJson ='), source.indexOf('const readClipboard ='))
         + '\nthis.saveCallback = ' + code + ';', context);
     return { requests, reports, gate, context,
         run: () => gate.run({ owner, operation: context.saveCallback, project: async () => true }) };
+}
+
+function triggerEventReceipt() {
+    return { contract: 'forward-trigger-event-v1', id: 'trigger-A', versionId: 'version-A', topic: '1', eventVersion: '1.0.0',
+        hasValidation: false, validationDsl: '', validationErrorCode: '' };
+}
+
+function triggerOverviewReceipt() {
+    return { contract: 'forward-trigger-overview-v1', id: 'trigger-A', versionId: 'version-A', key: '1', triggerType: 'Event', description: '1', isEnabled: false };
+}
+
+for (const field of ['contract', 'id', 'versionId', 'topic', 'eventVersion', 'hasValidation', 'validationDsl', 'validationErrorCode']) {
+    test(`forward trigger rejects a different event field ${field}`, async () => {
+        const eventApplied = triggerEventReceipt(); eventApplied[field] = field === 'hasValidation' ? true : 'different';
+        const ui = callback(cases[1], { json: async () => ({ success: true, id: 'trigger-A', applied: triggerOverviewReceipt(), eventApplied }) });
+        assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
+    });
+}
+
+test('forward trigger rejects an older overview-only receipt without event fields', async () => {
+    const ui = callback(cases[1], { json: async () => ({ success: true, id: 'trigger-A', applied: triggerOverviewReceipt() }) });
+    assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
+});
+
+for (const enabled of [false, true]) {
+    test(`forward trigger qualifies effective event validation when enabled=${enabled}`, async () => {
+        const ui = callback(cases[1]); ui.context.model.HasEventValidation = enabled;
+        ui.context.model.EventValidationDsl = ' payload.ok '; ui.context.model.EventValidationErrorCode = ' ';
+        ui.context.topic.value = ' events.original '; ui.context.version.value = '001.02.3';
+        assert.ok(await ui.run()); assert.equal(ui.requests.length, 1);
+    });
+}
+
+test('forward trigger qualifies the existing empty event version fallback', async () => {
+    const ui = callback(cases[1]); ui.context.version.value = '';
+    assert.ok(await ui.run()); assert.equal(ui.requests.length, 1);
+});
+
+for (const version of ['1', '1.0', '-1.0.0', '2147483648.0.0']) {
+    test(`forward trigger rejects unsupported event version ${version} before transport`, async () => {
+        const ui = callback(cases[1]); ui.context.version.value = version;
+        assert.equal(await ui.run(), null); assert.equal(ui.requests.length, 0); assert.equal(ui.gate.requiresReload, false);
+    });
 }
 
 for (const field of ['contract', 'id', 'versionId', 'key', 'triggerType', 'description', 'isEnabled']) {
@@ -69,13 +118,13 @@ for (const field of ['contract', 'id', 'versionId', 'key', 'triggerType', 'descr
         const applied = { contract: 'forward-trigger-overview-v1', id: 'trigger-A', versionId: 'version-A', key: '1',
             triggerType: 'Event', description: '1', isEnabled: false };
         applied[field] = field === 'isEnabled' ? true : 'different';
-        const ui = callback(cases[1], { json: async () => ({ success: true, id: 'trigger-A', applied }) });
+        const ui = callback(cases[1], { json: async () => ({ success: true, id: 'trigger-A', applied, eventApplied: triggerEventReceipt() }) });
         assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
     });
 }
 
 test('forward trigger rejects an older success and id without overview fields', async () => {
-    const ui = callback(cases[1], { json: async () => ({ success: true, id: 'trigger-A' }) });
+    const ui = callback(cases[1], { json: async () => ({ success: true, id: 'trigger-A', eventApplied: triggerEventReceipt() }) });
     assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
 });
 

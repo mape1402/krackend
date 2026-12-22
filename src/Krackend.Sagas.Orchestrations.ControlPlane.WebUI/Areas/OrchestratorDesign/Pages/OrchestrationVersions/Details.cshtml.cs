@@ -743,6 +743,15 @@ public sealed class DetailsModel : PageModel
         var triggerType = ResolveTriggerType(ParseEnum(request.TriggerType, TriggerType.Event));
         var description = request.Description ?? string.Empty;
         var isEnabled = request.IsEnabled;
+        var channelInput = new UpsertTriggerInput
+        {
+            EventTopic = request.EventTopic, EventVersion = request.EventVersion,
+            HasEventSchemaValidation = request.HasEventSchemaValidation,
+            EventSchemaContractKey = request.EventSchemaContractKey, EventSchemaContractVersion = request.EventSchemaContractVersion,
+            EventSchemaRegistryProviderId = request.EventSchemaRegistryProviderId, EventSchemaStrictMode = request.EventSchemaStrictMode,
+            HasEventValidation = request.HasEventValidation, EventValidationDsl = request.EventValidationDsl,
+            EventValidationErrorCode = request.EventValidationErrorCode
+        };
         TriggerBindingModel existing = null;
         if (!string.IsNullOrWhiteSpace(requestedTriggerId))
         {
@@ -751,7 +760,13 @@ public sealed class DetailsModel : PageModel
             if (existing is null || !string.Equals(existing.OrchestrationVersionId, versionId, StringComparison.Ordinal))
                 return NotFound();
         }
-        var channel = BuildTriggerChannel(triggerType, request, orchestrationId, _defaultSchemaRegistryProviderKey);
+        var channel = BuildTriggerChannel(triggerType, channelInput, orchestrationId, _defaultSchemaRegistryProviderKey);
+        var sourceFields = channel is EventTriggerChannel eventSource ? new
+        {
+            topic = eventSource.Topic, eventVersion = eventSource.Version.ToString(), hasValidation = eventSource.HasValidation,
+            validationDsl = eventSource.Validation?.Configuration is DslValidationConfiguration dsl ? dsl.Dsl ?? string.Empty : string.Empty,
+            validationErrorCode = eventSource.Validation?.ErrorCode ?? string.Empty
+        } : null;
         var compensation = BuildTriggerCompensationDefinition(
             request, orchestrationId, _defaultSchemaRegistryProviderKey, existing?.CompensationDefinition);
         string id;
@@ -773,7 +788,12 @@ public sealed class DetailsModel : PageModel
         return new JsonResult(new
         {
             success = true, id,
-            applied = new { contract = "forward-trigger-overview-v1", id, versionId, key, triggerType = triggerType.ToString(), description, isEnabled }
+            applied = new { contract = "forward-trigger-overview-v1", id, versionId, key, triggerType = triggerType.ToString(), description, isEnabled },
+            eventApplied = sourceFields is null ? null : new
+            {
+                contract = "forward-trigger-event-v1", id, versionId, sourceFields.topic, sourceFields.eventVersion,
+                sourceFields.hasValidation, sourceFields.validationDsl, sourceFields.validationErrorCode
+            }
         });
     }
 

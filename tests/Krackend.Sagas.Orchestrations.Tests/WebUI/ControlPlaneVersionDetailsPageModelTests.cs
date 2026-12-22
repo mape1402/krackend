@@ -27,6 +27,58 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
     [Theory]
+    [InlineData(false, false, "")]
+    [InlineData(false, true, "001.02.3")]
+    [InlineData(true, false, "2.0.1")]
+    [InlineData(true, true, "1.0.0")]
+    public async Task TriggerEditorDeclaresItsAppliedEventSource(bool editing, bool validation, string version)
+    {
+        var context = CreateContext();
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveTriggerAsync("orch-1", "version-1", new VersionDetailsModel.UpsertTriggerInput
+        {
+            TriggerId = editing ? "trigger-1" : "", Key = "sales.created", EventTopic = " events.sales.created ", EventVersion = version,
+            HasEventValidation = validation, EventValidationDsl = " payload.ok ", EventValidationErrorCode = " Rejected "
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("eventApplied");
+        Assert.Equal("forward-trigger-event-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal("version-1", applied.GetProperty("versionId").GetString());
+        Assert.Equal("events.sales.created", applied.GetProperty("topic").GetString());
+        Assert.Equal(version == "" ? "1.0.0" : version == "001.02.3" ? "1.2.3" : version, applied.GetProperty("eventVersion").GetString());
+        Assert.Equal(validation, applied.GetProperty("hasValidation").GetBoolean());
+        Assert.Equal(validation ? " payload.ok " : "", applied.GetProperty("validationDsl").GetString());
+        Assert.Equal(validation ? "Rejected" : "", applied.GetProperty("validationErrorCode").GetString());
+    }
+
+    [Fact]
+    public async Task TriggerEventReceiptUsesCapturedChannelValuesAcrossServiceAwaits()
+    {
+        var context = CreateContext(); var existing = CreateTrigger();
+        var request = new VersionDetailsModel.UpsertTriggerInput
+        { TriggerId = "trigger-1", Key = "original.key", EventTopic = " events.original ", EventVersion = "2.0.0", HasEventValidation = true, EventValidationDsl = " payload.ok ", EventValidationErrorCode = " " };
+        context.TriggerService.GetById(Arg.Any<GetTriggerBindingByIdQuery>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        { request.EventTopic = "later"; request.EventVersion = "3.0.0"; request.HasEventValidation = false; request.EventValidationDsl = "false"; return Task.FromResult(existing); });
+        context.TriggerService.Update(Arg.Any<UpdateTriggerBindingCommand>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            var channel = Assert.IsType<EventTriggerChannel>(call.Arg<UpdateTriggerBindingCommand>().TriggerChannel);
+            Assert.Equal("events.original", channel.Topic); Assert.Equal("2.0.0", channel.Version.ToString()); Assert.True(channel.HasValidation);
+            channel.Topic = "later-model"; channel.Version = new SemanticVersion(4, 0, 0);
+            channel.Validation.ErrorCode = "Later";
+            Assert.IsType<DslValidationConfiguration>(channel.Validation.Configuration).Dsl = "false";
+            return Task.FromResult(true);
+        });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveTriggerAsync("orch-1", "version-1", request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("eventApplied");
+        Assert.Equal("events.original", applied.GetProperty("topic").GetString());
+        Assert.Equal("2.0.0", applied.GetProperty("eventVersion").GetString());
+        Assert.True(applied.GetProperty("hasValidation").GetBoolean());
+        Assert.Equal(" payload.ok ", applied.GetProperty("validationDsl").GetString());
+        Assert.Equal("TriggerValidationFailed", applied.GetProperty("validationErrorCode").GetString());
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -334,6 +386,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         var conflict = Assert.IsType<ConflictObjectResult>(result);
         Assert.False(JsonSerializer.SerializeToDocument(conflict.Value).RootElement.GetProperty("success").GetBoolean());
         Assert.False(JsonSerializer.SerializeToDocument(conflict.Value).RootElement.TryGetProperty("applied", out _));
+        Assert.False(JsonSerializer.SerializeToDocument(conflict.Value).RootElement.TryGetProperty("eventApplied", out _));
     }
 
     [Theory]

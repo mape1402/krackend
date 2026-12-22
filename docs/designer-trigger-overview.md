@@ -7,6 +7,10 @@ its existing trim after validation. Description retains its exact text, includin
 whitespace; null still becomes empty. This overview scope does not include event
 topic/version, schema binding, validation or compensation configuration.
 
+The modern callback now additionally requires the separate event-source/DSL
+receipt in designer-trigger-event-fields.md. The overview contract itself is
+unchanged; schema and compensation scopes remain separate.
+
 The handler captures overview values and the requested trigger ID after existing
 validation and before lookup is awaited. Edits require the returned record's
 version to match the declared version before any update. The captured values

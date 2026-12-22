@@ -114,6 +114,18 @@
         if (acceptApplied && acceptApplied(result, JSON.parse(serialized)) !== true) throw new Error();
         return result;
     };
+    /** Checks effective event fields against the single serialized trigger request. */
+    const acceptsTriggerEventFields = (result, sent, versionId) => {
+        const applied = result.eventApplied;
+        return applied?.contract === 'forward-trigger-event-v1'
+            && applied.id === result.id && applied.versionId === versionId
+            && applied.topic === sent.EventTopic.trim()
+            && applied.eventVersion === (sent.EventVersion === '' ? '1.0.0' : sent.EventVersion.split('.').map(Number).join('.'))
+            && applied.hasValidation === sent.HasEventValidation
+            && applied.validationDsl === (sent.HasEventValidation ? sent.EventValidationDsl : '')
+            && applied.validationErrorCode === (sent.HasEventValidation
+                ? sent.EventValidationErrorCode.trim() || 'TriggerValidationFailed' : '');
+    };
     const postForm = async (url, fields, json = false) => {
         editorOperation?.beforeWrite();
         const body = new FormData();
@@ -1055,6 +1067,9 @@
             if (!key.value.trim()) throw new Error('Capture the trigger key.');
             if (triggerType.value !== 'Event') throw new Error('Select a supported trigger type.');
             if (triggerType.value === 'Event' && !topic.value.trim()) throw new Error('Capture the event topic.');
+            if (version.value !== '' && (!/^\d+\.\d+\.\d+$/.test(version.value)
+                || version.value.split('.').some(part => !Number.isSafeInteger(Number(part)) || Number(part) > 2147483647)))
+                throw new Error('Capture an event version with three whole-number parts between 0 and 2147483647.');
             model.Key = key.value; model.TriggerType = triggerType.value;
             model.EventTopic = topic.value; model.EventVersion = version.value;
             model.Description = description.value; model.IsEnabled = enabled.checked;
@@ -1067,7 +1082,8 @@
                 return applied?.contract === 'forward-trigger-overview-v1'
                     && applied.id === result.id && applied.versionId === url.searchParams.get('versionId')
                     && applied.key === sent.Key.trim() && applied.triggerType === sent.TriggerType
-                    && applied.description === sent.Description && applied.isEnabled === sent.IsEnabled;
+                    && applied.description === sent.Description && applied.isEnabled === sent.IsEnabled
+                    && acceptsTriggerEventFields(result, sent, applied.versionId);
             });
             const savedModel = { ...model };
             return model.TriggerId ? {

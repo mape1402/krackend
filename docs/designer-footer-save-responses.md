@@ -36,6 +36,10 @@ Forward triggers additionally require designer-trigger-overview.md. Its receipt
 qualifies the overview fields only; event source/schema/validation/compensation
 configuration and whole-form clean acknowledgement remain separate work.
 
+The additional event-source/DSL receipt is documented in
+designer-trigger-event-fields.md. Both trigger receipts are required by the
+current client; schema and compensation configuration remain separate scopes.
+
 Each footer captures page origin/location and its endpoint configuration when
 constructed. Changes before its callback deny transport; changes while the save
 is awaited prevent the old result from starting projection. Existing attached
