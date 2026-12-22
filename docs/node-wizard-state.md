@@ -34,6 +34,16 @@ option cannot upgrade it. Pending operations veto both before-close and final
 post-confirmation dismissal. Existing shared confirmation, focus and Escape
 handling are reused; no host-specific dirty algorithm is introduced.
 
+The read-only node view's Edit basic action now enters this same guarded setup
+on its Basic step. It preflights the matched components before closing the view,
+awaits a literal true dismissal and retains the selected node identity across
+that wait. Cancelled/unconfirmed close or a changed selection opens no editor.
+This removes a user-facing route around the shared persistence and dirty-state
+contract. The legacy compact form/partial and server handlers remain for
+compatibility; this routing change does not qualify their native POST validation
+or response behavior. Saving Basic does not automatically finish or enable the
+node; the existing later steps and Finish gates remain authoritative.
+
 `OrchestratorNodeWizardPersistence` declares contracts for the exact Basic and
 Policy form elements and handlers. The request coordinator constructs one actual
 FormData body, passes that same object to capture immediately before transport

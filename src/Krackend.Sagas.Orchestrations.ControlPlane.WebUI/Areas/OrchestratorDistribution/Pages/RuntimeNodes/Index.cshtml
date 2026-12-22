@@ -698,9 +698,15 @@
         }
     });
 
-    document.querySelector('.js-view-edit-basic')?.addEventListener('click', () => {
-        viewModal?.close?.();
-        populateBasicModal(currentNode, 'edit');
+    document.querySelector('.js-view-edit-basic')?.addEventListener('click', async () => {
+        const node = currentNode;
+        const nodeId = node?.dataset?.id;
+        if (!nodeId?.trim()) return;
+        try {
+            wizardPersistence.prepare();
+            if (await viewModal?.close?.() !== true || currentNode !== node || node.dataset.id !== nodeId) return;
+            populateSetupModal(node);
+        } catch (error) { await showWizardError(error); }
     });
 
     document.getElementById('runtimeNodeCredentialForm')?.addEventListener('submit', async event => {
