@@ -52,6 +52,10 @@ Compensation-task dispatch/error choices additionally require
 designer-compensation-task-execution.md. All three bounded task receipts are
 required; none represents complete configuration or runtime delivery proof.
 
+The compensation-task handler's complete input snapshot across repository awaits
+is documented in designer-compensation-task-request.md. It adds no new response
+receipt or whole-form acknowledgement for the remaining field scopes.
+
 Each footer captures page origin/location and its endpoint configuration when
 constructed. Changes before its callback deny transport; changes while the save
 is awaited prevent the old result from starting projection. Existing attached

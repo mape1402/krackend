@@ -26,6 +26,53 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    [Fact]
+    public async Task CompensationTaskConfigurationRetainsTheRequestCapturedBeforeLookup()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        { OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), Key = "recovery.key", Topic = " commands.original ", RoutingScope = " original-scope ", MessagingVersion = "2.0.0" };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        { request.Topic = "commands.later"; request.RoutingScope = "later-scope"; request.MessagingVersion = "3.0.0"; return Task.FromResult(plan); });
+        Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        var configuration = Assert.IsType<MessagingTaskConfiguration>(Assert.Single(stage.TaskDefinitions).Configuration);
+        Assert.Equal("commands.original", configuration.Topic);
+        Assert.Equal("original-scope", configuration.RoutingScope);
+        Assert.Equal(new SemanticVersion(2, 0, 0), configuration.Version);
+    }
+
+    [Fact]
+    public async Task CompensationTaskRelationsRetainTheCopiedSelectionAcrossLookup()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var original = Id.New(); var later = Id.New();
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        { OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), Key = "recovery.key", Topic = "commands.recover", Relations = [$"Task:{original}"] };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        { request.Relations.Clear(); request.Relations.Add($"Stage:{later}"); return Task.FromResult(plan); });
+        Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        var relation = Assert.Single(plan.Relations);
+        Assert.Equal(ForwardElementType.Task, relation.ForwardElementType);
+        Assert.Equal(original, relation.ForwardElementId);
+        Assert.Equal($"Stage:{later}", Assert.Single(request.Relations));
+    }
+
+    [Fact]
+    public async Task CompensationTaskRetryPolicyRetainsItsCapturedInputAcrossLookup()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        { OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), Key = "recovery.key", Topic = "commands.recover", HasRetryPolicy = true, RetryMaxRetries = 2, RetryStopOnNonRetryableError = true };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        { request.HasRetryPolicy = false; request.RetryMaxRetries = 9; request.RetryStopOnNonRetryableError = false; return Task.FromResult(plan); });
+        Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        var retry = Assert.Single(stage.TaskDefinitions).RetryPolicy;
+        Assert.NotNull(retry); Assert.Equal(2, retry.MaxRetries); Assert.True(retry.StopOnNonRetryableError);
+    }
+
     [Theory]
     [InlineData(false, "FireAndForget", "Stop")]
     [InlineData(true, "FireAndForget", "Continue")]

@@ -1796,6 +1796,33 @@ public sealed class DetailsModel : PageModel
         }
         if (!string.Equals(request.TaskKind, TaskKind.Messaging.ToString(), StringComparison.OrdinalIgnoreCase))
             return BadRequest("Explicit compensation tasks currently support Messaging only.");
+        // Retain one request scope across repository awaits, including mutable relation selections.
+        request = new SaveCompensationTaskRequest
+        {
+            OrchestrationId = request.OrchestrationId, VersionId = request.VersionId, StageId = request.StageId, TaskId = request.TaskId,
+            Key = request.Key, Name = request.Name, Notes = request.Notes, TaskKind = request.TaskKind,
+            DispatchType = request.DispatchType, Topic = request.Topic, RoutingScope = request.RoutingScope, MessagingVersion = request.MessagingVersion,
+            HasMessagingSchemaValidation = request.HasMessagingSchemaValidation, MessagingSchemaContractKey = request.MessagingSchemaContractKey,
+            MessagingSchemaContractVersion = request.MessagingSchemaContractVersion, MessagingSchemaRegistryProviderId = request.MessagingSchemaRegistryProviderId,
+            MessagingSchemaStrictMode = request.MessagingSchemaStrictMode, HttpBaseUrlVariableRef = request.HttpBaseUrlVariableRef,
+            HttpRelativePath = request.HttpRelativePath, HttpMethod = request.HttpMethod, HttpExpectedStatusCodes = request.HttpExpectedStatusCodes,
+            HttpAllowSyncResponse = request.HttpAllowSyncResponse, HasHttpSchemaValidation = request.HasHttpSchemaValidation,
+            HttpSchemaContractKey = request.HttpSchemaContractKey, HttpSchemaContractVersion = request.HttpSchemaContractVersion,
+            HttpSchemaRegistryProviderId = request.HttpSchemaRegistryProviderId, HttpSchemaStrictMode = request.HttpSchemaStrictMode,
+            PluginId = request.PluginId, ParallelGroupId = request.ParallelGroupId, InsertBeforeForwardTaskId = request.InsertBeforeForwardTaskId,
+            OnErrorPolicy = request.OnErrorPolicy, IsEnabled = request.IsEnabled, HasExecutionCondition = request.HasExecutionCondition,
+            ConditionExpression = request.ConditionExpression, HasTransformation = request.HasTransformation, TransformationDsl = request.TransformationDsl,
+            HasRequestValidation = request.HasRequestValidation, RequestValidationDsl = request.RequestValidationDsl,
+            RequestValidationErrorCode = request.RequestValidationErrorCode, HasResponseValidation = request.HasResponseValidation,
+            ResponseValidationDsl = request.ResponseValidationDsl, ResponseValidationErrorCode = request.ResponseValidationErrorCode,
+            HasRetryPolicy = request.HasRetryPolicy, RetryMaxRetries = request.RetryMaxRetries, RetryDelaySeconds = request.RetryDelaySeconds,
+            RetryableErrorCodes = request.RetryableErrorCodes, RetryStopOnNonRetryableError = request.RetryStopOnNonRetryableError,
+            HasTimeoutPolicy = request.HasTimeoutPolicy, TimeoutSeconds = request.TimeoutSeconds, TimeoutBehavior = request.TimeoutBehavior,
+            TimeoutFailErrorCode = request.TimeoutFailErrorCode, TimeoutWaitSeconds = request.TimeoutWaitSeconds, TimeoutAction = request.TimeoutAction,
+            TimeoutReconcileRetries = request.TimeoutReconcileRetries, TimeoutReconcileDelaySeconds = request.TimeoutReconcileDelaySeconds,
+            TimeoutReconcileRetryableErrorCodes = request.TimeoutReconcileRetryableErrorCodes, ActivationPolicy = request.ActivationPolicy,
+            Relations = request.Relations?.ToList()
+        };
         var overview = new
         {
             request.StageId, request.TaskId, Key = request.Key.Trim(),
@@ -3451,6 +3478,7 @@ public sealed class DetailsModel : PageModel
         public string ConditionExpression { get; set; } = "true";
     }
 
+    /// <summary>Captures compensation-task editor inputs and selected forward relations.</summary>
     public sealed class SaveCompensationTaskRequest
     {
         public string OrchestrationId { get; set; } = string.Empty;
