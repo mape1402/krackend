@@ -1,3 +1,4 @@
+using Krackend.Sagas.Orchestrations.WebUI.Shell.Authentication;
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -206,7 +207,7 @@ public sealed class IndexModel : PageModel
 
         try
         {
-            await _promotionService.Create(new CreateReleaseInput(Input.ArtifactId, Input.RequestedBy, strategy, ids, Input.Notes), cancellationToken);
+            await _promotionService.Create(new CreateReleaseInput(Input.ArtifactId, User.GetOrchestratorActor(), strategy, ids, Input.Notes), cancellationToken);
         }
         catch (InvalidOperationException ex)
         {
@@ -227,7 +228,7 @@ public sealed class IndexModel : PageModel
         {
             try
             {
-                var result = await _deliveryService.Push(releaseTargetId, "web-ui", cancellationToken);
+                var result = await _deliveryService.Push(releaseTargetId, User.GetOrchestratorActor(), cancellationToken);
                 SetMessage(
                     result.Succeeded ? "Artifact promoted" : "Artifact promotion failed",
                     result.Message,
@@ -299,7 +300,7 @@ public sealed class IndexModel : PageModel
         await _policyService.Replace(new ReplaceOrchestrationNodePolicyInput(
             AllowedNodes.OrchestrationDefinitionId,
             AllowedNodes.RuntimeNodeIds?.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToArray() ?? Array.Empty<string>(),
-            string.IsNullOrWhiteSpace(AllowedNodes.UpdatedBy) ? "web-ui" : AllowedNodes.UpdatedBy),
+            User.GetOrchestratorActor()),
             cancellationToken);
 
         return RedirectToPage(new { OrchestrationId = AllowedNodes.OrchestrationDefinitionId });

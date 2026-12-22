@@ -5,12 +5,71 @@ using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using NSubstitute;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
 using ReviewDetailsModel = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Reviews.DetailsModel;
 
 namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneReviewDetailsPageModelTests
 {
+    [Theory]
+    [InlineData("Approve")]
+    [InlineData("Reject")]
+    [InlineData("Abort")]
+    [InlineData("Apply")]
+    public async Task ReviewActionsUseTheAuthenticatedHostActor(string action)
+    {
+        var context = CreateContext();
+        context.Page.PageContext = new PageContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "hydra-admin")], "host"))
+            }
+        };
+        context.Page.ApplyInput.Version = "1.4.0";
+
+        var result = action switch
+        {
+            "Approve" => await context.Page.OnPostApproveAsync("review-1"),
+            "Reject" => await context.Page.OnPostRejectAsync("review-1"),
+            "Abort" => await context.Page.OnPostAbortAsync("review-1"),
+            _ => await context.Page.OnPostApplyAsync("review-1")
+        };
+
+        Assert.IsType<RedirectToPageResult>(result);
+        switch (action)
+        {
+            case "Approve":
+                await context.ReviewService.Received(1).Approve(Arg.Is<ApproveOrchestrationVersionReviewCommand>(x => x.ApprovedBy == "hydra-admin"), Arg.Any<CancellationToken>());
+                break;
+            case "Reject":
+                await context.ReviewService.Received(1).Reject(Arg.Is<RejectOrchestrationVersionReviewCommand>(x => x.RejectedBy == "hydra-admin"), Arg.Any<CancellationToken>());
+                break;
+            case "Abort":
+                await context.ReviewService.Received(1).Abort(Arg.Is<AbortOrchestrationVersionReviewCommand>(x => x.AbortedBy == "hydra-admin"), Arg.Any<CancellationToken>());
+                break;
+            default:
+                await context.ReviewService.Received(1).Apply(Arg.Is<ApplyOrchestrationVersionReviewCommand>(x => x.AppliedBy == "hydra-admin"), Arg.Any<CancellationToken>());
+                break;
+        }
+    }
+
+    [Fact]
+    public async Task InvalidAuthenticatedActorCannotApproveAReview()
+    {
+        var context = CreateContext();
+        context.Page.PageContext = new PageContext
+        {
+            HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([], "host")) }
+        };
+
+        Assert.IsType<PageResult>(await context.Page.OnPostApproveAsync("review-1"));
+
+        await context.ReviewService.DidNotReceive().Approve(Arg.Any<ApproveOrchestrationVersionReviewCommand>(), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task OnGetLoadsTheReviewAndItsRoadmapVersion()
     {

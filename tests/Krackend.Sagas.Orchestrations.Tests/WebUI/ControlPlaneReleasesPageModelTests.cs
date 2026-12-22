@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using NSubstitute;
+using System.Security.Claims;
 using ArtifactDetailsModel = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Distribution.Areas.OrchestratorDistribution.Pages.Artifacts.DetailsModel;
 using ReleasesIndexModel = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Distribution.Areas.OrchestratorDistribution.Pages.Releases.IndexModel;
 
@@ -16,6 +17,53 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneReleasesPageModelTests
 {
+    [Fact]
+    public async Task ReleaseCreationIgnoresSubmittedActorAndUsesTheSignedInUser()
+    {
+        var fixture = new Fixture();
+        var page = fixture.CreatePage();
+        page.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "hydra-admin")], "host"));
+        page.Input = new ReleasesIndexModel.ReleaseInput
+        {
+            OrchestrationDefinitionId = "sales.sale.created", ArtifactId = "artifact-sales",
+            RequestedBy = "forged-admin", RuntimeNodeIds = ["runtime-enabled"]
+        };
+
+        Assert.IsType<RedirectToPageResult>(await page.OnPostCreateAsync());
+
+        await fixture.ReleaseService.Received(1).Create(Arg.Is<CreateReleaseInput>(x => x.RequestedBy == "hydra-admin"), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task PushUsesTheSignedInUser()
+    {
+        var fixture = new Fixture();
+        var page = fixture.CreatePage();
+        page.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "hydra-admin")], "host"));
+        fixture.DeliveryService.Push("target", "hydra-admin", Arg.Any<CancellationToken>())
+            .Returns(new RuntimeArtifactDeliveryResult { Succeeded = true });
+
+        Assert.IsType<RedirectToPageResult>(await page.OnPostPushAsync("target", "sales.sale.created"));
+
+        await fixture.DeliveryService.Received(1).Push("target", "hydra-admin", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task AllowedNodePolicyIgnoresSubmittedAuditIdentity()
+    {
+        var fixture = new Fixture();
+        var page = fixture.CreatePage();
+        page.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "hydra-admin")], "host"));
+        page.AllowedNodes = new ReleasesIndexModel.AllowedNodesInput
+        {
+            OrchestrationDefinitionId = "sales.sale.created", UpdatedBy = "forged-admin", RuntimeNodeIds = ["runtime-enabled"]
+        };
+
+        Assert.IsType<RedirectToPageResult>(await page.OnPostSaveAllowedNodesAsync());
+
+        await fixture.PolicyService.Received(1).Replace(Arg.Is<ReplaceOrchestrationNodePolicyInput>(x => x.UpdatedBy == "hydra-admin"), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task ArtifactDetailsLoadsBothRoadmapViewsInsideOnePageModel()
     {
