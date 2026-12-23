@@ -19,11 +19,19 @@ and compares exact tick text with the same serialized body. Its full-digit,
 fraction truncation and maximum-boundary conversion follows the separately
 qualified duration contract; no raw value is rewritten or JSON tick double used.
 
-Active Wait/Reconcile actions must be one of the declared Block, Continue or
-Compensate choices before transport. Inactive action inputs remain unchanged.
+Active Wait/Reconcile actions must be one of the declared Block or Continue
+choices before transport. The explicit compensation-task selector now offers
+only those supported values. Inactive action inputs remain unchanged.
 Legacy unknown action strings still fall back to Block; numeric enum input
 remains preserved by the unchanged server parser. The modern editor does not
 silently acknowledge unsupported raw selections as a different action.
+
+Initial server tests exposed that the previous selector's Compensate option was
+not part of OrchestrationActionOnTimeout and silently built Block. The correction
+removes that unsupported option from this explicit editor and denies it before
+transport, preserving the existing enum and legacy server fallback. No action
+mapping or new compensation policy was invented. The separate generic task
+policy builder still has its own action-selector follow-up scope.
 
 All ten current bounded client receipts are required. Every new member and
 identity must match. An older nine-receipt or mismatched response retains draft/
@@ -33,13 +41,16 @@ mutated receipt. Existing owner/context, pending, first-transport checkpoint,
 newer-field, strict JSON, matched projections and generic history fences remain.
 No whole-form clean acknowledgement is introduced.
 
-PageModel/repository ports cover all three actions across Wait/Reconcile/Fail,
+PageModel/repository ports cover supported actions and legacy Compensate fallback across Wait/Reconcile/Fail,
 create/edit, legacy unknown/numeric actions, five independent literal precision/
 boundary wait values, inactive oversized Reconcile wait, policy removal and
 caller/model mutation across awaits. Actual callback/helper ports cover every
 member, older responses, active actions, the same wait values plus blank default,
 unsupported active wait/action before transport, unused controls and one read
 per action/wait control.
+The actual selector-construction source/helper port separately verifies that the
+explicit editor offers only Block and Continue; callback mocks alone would not
+prove that option list. This remains a controlled port, not native browser proof.
 
 These are source/service-port proofs, not execution of Block/Continue/Compensate,
 waiting, reconciliation, retry scheduling/error matching, database durability/

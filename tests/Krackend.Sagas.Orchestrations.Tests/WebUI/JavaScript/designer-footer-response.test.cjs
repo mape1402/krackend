@@ -117,6 +117,27 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
         run: () => gate.run({ owner, operation: context.saveCallback, project: async () => true }) };
 }
 
+test('explicit compensation task constructs only actions declared by the timeout contract', () => {
+    class ElementPort {
+        constructor() { this.children = []; this.dataset = {}; this.value = ''; }
+        append(...nodes) { this.children.push(...nodes); }
+        addEventListener() {}
+    }
+    const node = () => new ElementPort();
+    const context = vm.createContext({
+        document: { createElement: node }, el: node, section: node, field: node, toggleField: node,
+        value: (payload, key, fallback = '') => payload[key] ?? fallback,
+        chipEditor: () => ({ element: node(), value: () => '' })
+    });
+    vm.runInContext(source.slice(source.indexOf('const input ='), source.indexOf('const bind ='))
+        + source.slice(source.indexOf('const checkbox ='), source.indexOf('const editorFooter ='))
+        + source.slice(source.indexOf('const createCompensationTaskForm ='), source.indexOf('const reconcileRetries =', source.indexOf('const createCompensationTaskForm =')))
+        + '\nreturn timeoutAction; }; this.buildAction = createCompensationTaskForm;', context);
+    const control = context.buildAction({});
+    assert.deepEqual(Array.from(control.children, option => option.value), ['Block', 'Continue']);
+    assert.equal(control.value, 'Block');
+});
+
 function compensationTaskTimeoutResponseReceipt() {
     return { contract: 'compensation-task-timeout-response-v1', id: 'task-A', stageId: 'stage-A', versionId: 'version-A',
         hasTimeoutPolicy: false, behavior: '', action: null, waitTicks: null };
@@ -137,7 +158,7 @@ test('compensation task rejects nine older receipts without timeout response', a
     assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
 });
 
-for (const behavior of ['Wait', 'Reconcile']) for (const action of ['Block', 'Continue', 'Compensate']) {
+for (const behavior of ['Wait', 'Reconcile']) for (const action of ['Block', 'Continue']) {
     test(`compensation task confirms timeout ${behavior} action ${action}`, async () => {
         const result = compensationTaskResponse({ ...compensationTaskTimeoutReceipt(), hasTimeoutPolicy: true, timeoutTicks: '10000000' }, true, behavior);
         result.timeoutResponseApplied.action = action;
@@ -166,7 +187,7 @@ for (const seconds of ['NaN', 'Infinity', '-Infinity', '1e308', '922337203686'])
     });
 }
 
-for (const behavior of ['Wait', 'Reconcile']) for (const action of ['unknown', '999']) {
+for (const behavior of ['Wait', 'Reconcile']) for (const action of ['unknown', '999', 'Compensate']) {
     test(`compensation task denies undeclared ${behavior} action ${action} before transport`, async () => {
         const ui = callback(cases[5]); ui.context.timeout.state.value = true; ui.context.timeoutBehavior.value = behavior; ui.context.timeoutAction.value = action;
         assert.equal(await ui.run(), null); assert.equal(ui.requests.length, 0); assert.equal(ui.gate.requiresReload, false);

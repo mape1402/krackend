@@ -1454,7 +1454,7 @@
         const timeoutBehavior = setControlValue(select(['Fail', 'Wait', 'Reconcile']), value(payload, 'timeoutBehavior', 'Fail'));
         const timeoutError = setControlValue(input(), value(payload, 'timeoutFailErrorCode', 'TIMEOUT'));
         const timeoutWait = setControlValue(input('number'), value(payload, 'timeoutWaitSeconds', 15)); timeoutWait.min = '1';
-        const timeoutAction = setControlValue(select(['Block', 'Continue', 'Compensate']), value(payload, 'timeoutAction', 'Block'));
+        const timeoutAction = setControlValue(select(['Block', 'Continue']), value(payload, 'timeoutAction', 'Block'));
         const reconcileRetries = setControlValue(input('number'), value(payload, 'timeoutReconcileRetries', 3)); reconcileRetries.min = '0';
         const reconcileDelay = setControlValue(input('number'), value(payload, 'timeoutReconcileDelaySeconds', 5)); reconcileDelay.min = '0'; reconcileDelay.step = '.1';
         const reconcileStrategy = setControlValue(select(['Fixed']), value(payload, 'timeoutReconcileRetryStrategyType', 'Fixed'));
@@ -1558,7 +1558,7 @@
                 throw new Error('Select a supported timeout behavior.');
             const requestedTimeoutAction = timeoutAction.value;
             if (timeout.state.value && ['Wait', 'Reconcile'].includes(requestedTimeoutBehavior)
-                && !['Block', 'Continue', 'Compensate'].includes(requestedTimeoutAction))
+                && !['Block', 'Continue'].includes(requestedTimeoutAction))
                 throw new Error('Select a supported timeout action.');
             const requestedTimeoutWaitSeconds = Number(timeoutWait.value || 15);
             const requestedTimeoutWaitTicks = Math.max(1, requestedTimeoutWaitSeconds) * 10000000;

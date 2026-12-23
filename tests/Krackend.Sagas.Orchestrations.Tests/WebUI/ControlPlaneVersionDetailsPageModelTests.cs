@@ -26,18 +26,18 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
-    /// <summary>Confirms applicable built timeout actions and wait scope for each declared mode.</summary>
+    /// <summary>Confirms built timeout actions, including unsupported legacy selections, and wait scope.</summary>
     [Theory]
-    [InlineData("Wait", "Block", false)]
-    [InlineData("Wait", "Continue", true)]
-    [InlineData("Wait", "Compensate", false)]
-    [InlineData("Reconcile", "Block", true)]
-    [InlineData("Reconcile", "Continue", false)]
-    [InlineData("Reconcile", "Compensate", true)]
-    [InlineData("Fail", "Block", false)]
-    [InlineData("Fail", "Continue", true)]
-    [InlineData("Fail", "Compensate", false)]
-    public async Task CompensationTaskDeclaresItsBuiltTimeoutResponse(string mode, string action, bool editing)
+    [InlineData("Wait", "Block", "Block", false)]
+    [InlineData("Wait", "Continue", "Continue", true)]
+    [InlineData("Wait", "Compensate", "Block", false)]
+    [InlineData("Reconcile", "Block", "Block", true)]
+    [InlineData("Reconcile", "Continue", "Continue", false)]
+    [InlineData("Reconcile", "Compensate", "Block", true)]
+    [InlineData("Fail", "Block", "", false)]
+    [InlineData("Fail", "Continue", "", true)]
+    [InlineData("Fail", "Compensate", "", false)]
+    public async Task CompensationTaskDeclaresItsBuiltTimeoutResponse(string mode, string action, string expectedAction, bool editing)
     {
         var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
         var task = editing ? CreateCompensationTask(stage, "old") : null;
@@ -56,7 +56,7 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
         Assert.True(applied.GetProperty("hasTimeoutPolicy").GetBoolean());
         Assert.Equal(mode, applied.GetProperty("behavior").GetString());
         if (mode == "Fail") Assert.Equal(JsonValueKind.Null, applied.GetProperty("action").ValueKind);
-        else Assert.Equal(action, applied.GetProperty("action").GetString());
+        else Assert.Equal(expectedAction, applied.GetProperty("action").GetString());
         if (mode == "Wait") Assert.Equal("200000000", applied.GetProperty("waitTicks").GetString());
         else Assert.Equal(JsonValueKind.Null, applied.GetProperty("waitTicks").ValueKind);
     }
