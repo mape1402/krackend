@@ -12,32 +12,6 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 /// <summary>Qualifies review-page capture, lifecycle actions and expected deployment input failures.</summary>
 public sealed class ControlPlaneReviewDetailsPageModelTests
 {
-    /// <summary>A typed duplicate remains next to the exact captured deployment version and release details.</summary>
-    [Fact]
-    public async Task DuplicateDeploymentVersionKeepsFieldAndReleaseCapture()
-    {
-        var context = CreateContext();
-        context.Review.ApprovalStatus = OrchestrationVersionReviewApprovalStatus.Approved;
-        context.Page.ReviewId = "review-1";
-        context.Page.ApplyInput = new ReviewDetailsModel.DeploymentInput
-        { Version = "1.4.0", VersionLabel = "Captured label", Description = "Captured description", Notes = "Captured notes" };
-        context.Page.ModelState.SetModelValue("ApplyInput.Version", "1.4.0", "1.4.0");
-        context.Page.ModelState.MarkFieldValid("ApplyInput.Version");
-        context.ReviewService.Apply(Arg.Any<ApplyOrchestrationVersionReviewCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromException<bool>(new FluentValidation.ValidationException([
-                new FluentValidation.Results.ValidationFailure("Version", "Version already exists.")])));
-
-        Assert.IsType<PageResult>(await context.Page.OnPostApplyAsync("review-1"));
-
-        Assert.True(context.Page.ModelState.TryGetValue("ApplyInput.Version", out var versionState));
-        Assert.Equal("Version already exists.", Assert.Single(versionState!.Errors).ErrorMessage);
-        Assert.True(context.Page.ShowDeploymentValidation);
-        Assert.Equal("1.4.0", context.Page.ModelState["ApplyInput.Version"]!.AttemptedValue);
-        Assert.Equal("Captured label", context.Page.ApplyInput.VersionLabel);
-        Assert.Equal("Captured description", context.Page.ApplyInput.Description);
-        Assert.Equal("Captured notes", context.Page.ApplyInput.Notes);
-    }
-
     [Fact]
     public async Task OnGetLoadsTheReviewAndItsRoadmapVersion()
     {
@@ -427,6 +401,32 @@ public sealed class ControlPlaneReviewDetailsPageModelTests
         Assert.False(context.Page.ShowDeploymentValidation);
         Assert.Equal("Version already exists.", context.Page.ErrorMessage);
         Assert.True(context.Page.ModelState.IsValid);
+    }
+
+    /// <summary>A typed duplicate remains next to the exact captured deployment version and release details.</summary>
+    [Fact]
+    public async Task DuplicateDeploymentVersionKeepsFieldAndReleaseCapture()
+    {
+        var context = CreateContext();
+        context.Review.ApprovalStatus = OrchestrationVersionReviewApprovalStatus.Approved;
+        context.Page.ReviewId = "review-1";
+        context.Page.ApplyInput = new ReviewDetailsModel.DeploymentInput
+        { Version = "1.4.0", VersionLabel = "Captured label", Description = "Captured description", Notes = "Captured notes" };
+        context.Page.ModelState.SetModelValue("ApplyInput.Version", "1.4.0", "1.4.0");
+        context.Page.ModelState.MarkFieldValid("ApplyInput.Version");
+        context.ReviewService.Apply(Arg.Any<ApplyOrchestrationVersionReviewCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<bool>(new FluentValidation.ValidationException([
+                new FluentValidation.Results.ValidationFailure("Version", "Version already exists.")])));
+
+        Assert.IsType<PageResult>(await context.Page.OnPostApplyAsync("review-1"));
+
+        Assert.True(context.Page.ModelState.TryGetValue("ApplyInput.Version", out var versionState));
+        Assert.Equal("Version already exists.", Assert.Single(versionState!.Errors).ErrorMessage);
+        Assert.True(context.Page.ShowDeploymentValidation);
+        Assert.Equal("1.4.0", context.Page.ModelState["ApplyInput.Version"]!.AttemptedValue);
+        Assert.Equal("Captured label", context.Page.ApplyInput.VersionLabel);
+        Assert.Equal("Captured description", context.Page.ApplyInput.Description);
+        Assert.Equal("Captured notes", context.Page.ApplyInput.Notes);
     }
 
     private static TestContext CreateContext(OrchestrationVersionReviewOperation operation = OrchestrationVersionReviewOperation.Deploy)
