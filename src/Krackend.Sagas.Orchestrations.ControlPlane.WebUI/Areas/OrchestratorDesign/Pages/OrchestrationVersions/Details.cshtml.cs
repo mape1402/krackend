@@ -594,10 +594,12 @@ public sealed class DetailsModel : PageModel
     {
         ModelState.Clear();
 
+        ValidateInputModel(TriggerInput, nameof(TriggerInput));
+        ValidateTriggerInput();
         var bindingDiagnostics = ValidateTriggerBindingInputs(TriggerInput);
         foreach (var diagnostic in bindingDiagnostics.Where(item => item.Severity == BindingDiagnosticSeverity.Error))
             ModelState.AddModelError($"{nameof(TriggerInput)}.{diagnostic.FieldPath}", $"{diagnostic.FieldPath}: {diagnostic.Message}");
-        if (!ModelState.IsValid)
+        if (bindingDiagnostics.Any(item => item.Severity == BindingDiagnosticSeverity.Error))
         {
             OrchestrationId = orchestrationId;
             VersionId = versionId;
@@ -615,9 +617,6 @@ public sealed class DetailsModel : PageModel
             }
         }
 
-        ValidateInputModel(TriggerInput, nameof(TriggerInput));
-
-        ValidateTriggerInput();
         if (!ModelState.IsValid)
         {
             OrchestrationId = orchestrationId;

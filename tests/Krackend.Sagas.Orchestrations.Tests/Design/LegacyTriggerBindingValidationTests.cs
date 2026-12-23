@@ -107,6 +107,39 @@ public sealed class LegacyTriggerBindingValidationTests
         Assert.Empty(service.ReceivedCalls());
     }
 
+    /// <summary>Raw reference errors must not hide existing DSL/provider errors or change their field keys.</summary>
+    [Theory]
+    [InlineData(false, false)] [InlineData(true, false)]
+    [InlineData(false, true)] [InlineData(true, true)]
+    public async Task CombinedRawDslAndProviderErrorsAreReturnedBeforeLookup(bool update, bool controlCharacters)
+    {
+        var (page, service) = Fixture(update);
+        page.TriggerInput.EventTopic = controlCharacters ? "Orders\nCreated" : "";
+        page.TriggerInput.HasCompensation = true;
+        page.TriggerInput.CompensationMessagingTopic = controlCharacters ? "Undo\rOrder" : "";
+        page.TriggerInput.HasEventValidation = true;
+        page.TriggerInput.EventValidationDsl = "";
+        page.TriggerInput.EventSchemaRegistryProviderId = "not-a-ulid";
+        page.TriggerInput.CompensationSchemaRegistryProviderId = "also-not-a-ulid";
+        var original = JsonSerializer.Serialize(page.TriggerInput);
+
+        Assert.IsType<PageResult>(await page.OnPostUpsertTriggerAsync("orchestration", "version"));
+        foreach (var field in new[] { "EventValidationDsl", "EventSchemaRegistryProviderId", "CompensationSchemaRegistryProviderId" })
+        {
+            Assert.True(page.ModelState.TryGetValue(field, out var state), "Missing existing field: " + field);
+            Assert.NotEmpty(state!.Errors);
+        }
+        Assert.NotEmpty(page.ModelState["TriggerInput.EventTopic"]!.Errors);
+        Assert.NotEmpty(page.ModelState["TriggerInput.CompensationMessagingTopic"]!.Errors);
+        if (!controlCharacters)
+        {
+            Assert.NotEmpty(page.ModelState["EventTopic"]!.Errors);
+            Assert.NotEmpty(page.ModelState["CompensationMessagingTopic"]!.Errors);
+        }
+        Assert.Equal(original, JsonSerializer.Serialize(page.TriggerInput));
+        Assert.Empty(service.ReceivedCalls());
+    }
+
     private (Page, ITriggerBindingApplicationService) Fixture(bool update)
     {
         var id = Id.New().ToString();
