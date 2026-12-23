@@ -1,3 +1,4 @@
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Infrastructure;
 using System.ComponentModel.DataAnnotations;
 using System.Text;
 using Microsoft.AspNetCore.Http;
@@ -105,14 +106,10 @@ public sealed class DetailsModel : PageModel
         var result = await _versionService.GetAll(new GetOrchestrationVersionsQuery(orchestrationId, settings, term), cancellationToken);
         return new JsonResult(new
         {
-            items = result.Rows.Select(x => new { id = x.Id, version = string.IsNullOrWhiteSpace(x.Version) ? "Draft" : x.Version,
+            items = result.Rows.Select(x => new { id = x.Id, version = x.ToDisplayVersion(),
                 x.VersionLabel, x.Description, x.Notes, x.Checksum, x.MaxInstanceDurationSeconds, x.IdleDurationSeconds,
                 x.CreatedBy, x.UpdatedBy,
-                status = x.Status.ToString(), statusLabel = x.Status switch {
-                    OrchestrationVersionStatus.PendingDeployment => "Pending deployment review",
-                    OrchestrationVersionStatus.PendingDeprecation => "Pending deprecation review",
-                    OrchestrationVersionStatus.PendingArchive => "Pending archive review",
-                    _ => x.Status.ToString() },
+                status = x.Status.ToString(), statusLabel = x.Status.ToDisplayLabel(),
                 createdOnUtc = FormatTimestamp(x.CreatedOnUtc), actions = GetAllowedActions(x.Status).ToArray() }),
             totalCount = result.TotalRows, hasMore = result.PageNumber < result.TotalPages
         });
@@ -149,7 +146,7 @@ public sealed class DetailsModel : PageModel
         return new JsonResult(new
         {
             version.Id,
-            version = string.IsNullOrWhiteSpace(version.Version) ? "Draft" : version.Version,
+            version = version.ToDisplayVersion(),
             version.VersionLabel,
             version.Description,
             version.Notes,
@@ -159,13 +156,7 @@ public sealed class DetailsModel : PageModel
             version.CreatedBy,
             version.UpdatedBy,
             status = version.Status.ToString(),
-            statusLabel = version.Status switch
-            {
-                OrchestrationVersionStatus.PendingDeployment => "Pending deployment review",
-                OrchestrationVersionStatus.PendingDeprecation => "Pending deprecation review",
-                OrchestrationVersionStatus.PendingArchive => "Pending archive review",
-                _ => version.Status.ToString()
-            },
+            statusLabel = version.Status.ToDisplayLabel(),
             triggerCount,
             stageCount = stages.Length,
             taskCount
