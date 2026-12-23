@@ -128,6 +128,8 @@ public sealed class RuntimeHealthAccessTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains("Degraded", html);
         Assert.Contains("Additional diagnostics require permission", html);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(html, "<h1(?:\\s|>)"));
+        Assert.DoesNotContain("class=\"od-page-heading\"", html);
         Assert.DoesNotContain("data-runtime-health", html);
         Assert.DoesNotContain("internal-canary", html);
         Assert.Empty(host.History.ReceivedCalls());
@@ -142,7 +144,10 @@ public sealed class RuntimeHealthAccessTests
         using var response = await Send(host.App, "/test/health", "DiagnosticsReader");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains("data-runtime-health", await response.Content.ReadAsStringAsync());
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("data-runtime-health", html);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(html, "<h1(?:\\s|>)"));
+        Assert.Contains("<header class=\"od-page-heading\"><h1>Runtime health</h1></header>", html);
     }
 
     private static async Task<Host> BuildHostAsync(bool configuredPolicy = true, RuntimeHealthStatus status = RuntimeHealthStatus.Healthy)

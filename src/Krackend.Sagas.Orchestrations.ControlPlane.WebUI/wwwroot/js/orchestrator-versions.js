@@ -103,6 +103,7 @@
         const group = make('div', 'd-flex'); group.dataset.versionActions = '';
         const dropdown = make('div', 'dropdown'); const toggle = make('button', 'z-button z-button-ghost od-icon-action');
         toggle.type = 'button'; toggle.title = 'Version actions'; toggle.setAttribute('aria-label', `Actions for ${item.version}`);
+        toggle.dataset.zTooltipText = `Actions for ${item.version}`;
         toggle.setAttribute('data-bs-toggle', 'dropdown'); toggle.setAttribute('aria-expanded', 'false');
         const dots = make('i', 'bi bi-three-dots-vertical'); dots.setAttribute('aria-hidden', 'true'); toggle.append(dots);
         const menu = make('ul', 'dropdown-menu dropdown-menu-end');

@@ -63,6 +63,7 @@
     const iconButton = (icon, label, className) => {
         const button = make('button', `btn btn-sm btn-outline-secondary ${className || ''}`);
         button.type = 'button'; button.title = label; button.setAttribute('aria-label', label);
+        button.dataset.zTooltipText = label;
         const glyph = make('i', `bi ${icon}`); glyph.setAttribute('aria-hidden', 'true'); button.append(glyph);
         return button;
     };

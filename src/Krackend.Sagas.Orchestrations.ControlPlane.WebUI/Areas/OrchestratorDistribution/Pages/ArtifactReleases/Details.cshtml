@@ -4,6 +4,7 @@
 @model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Distribution.Areas.OrchestratorDistribution.Pages.Artifacts.DetailsModel
 @{
     ViewData["Title"] = $"Artifact · {Model.Artifact.OrchestrationDisplayName}";
+    ViewData["OrchestratorOwnsPageHeading"] = true;
     ViewData["ZoorceTopBarBack"] = new ZoorceTopBarBackOptions
     {
         Visible = true,
