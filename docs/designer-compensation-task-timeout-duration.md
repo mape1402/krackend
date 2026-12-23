@@ -2,8 +2,9 @@
 
 The current client also requires the independent mode/applicable failure-code
 receipt in designer-compensation-task-timeout-behavior.md and the action/wait
-receipt in designer-compensation-task-timeout-response.md. The combined
-requirement is ten; the duration contract below is unchanged.
+receipt in designer-compensation-task-timeout-response.md, plus reconcile controls
+in designer-compensation-task-timeout-reconcile-controls.md. The combined
+requirement is eleven; the duration contract below is unchanged.
 
 SaveCompensationTask returns timeoutApplied with contract
 compensation-task-timeout-duration-v1. Its six members bind actual task, stage
@@ -24,10 +25,10 @@ An active duration must be finite and in range before transport; no raw control
 value is rewritten. Disabled policy returns null ticks and does not acknowledge
 inactive raw timeout fields, including an oversized finite value.
 
-All ten current bounded client receipts are required. Every duration member and
+All eleven current bounded client receipts are required. Every duration member and
 identity must match. A missing-duration or mismatched response retains the
 draft and possible-write reconciliation state without projection, close or
-success. Each negative test supplies the other nine valid receipts. Existing
+success. Each negative test supplies the other ten valid receipts. Existing
 owner/context, pending, first-transport checkpoint, newer-field and all matched
 projection fences remain; no whole-form baseline is acknowledged.
 

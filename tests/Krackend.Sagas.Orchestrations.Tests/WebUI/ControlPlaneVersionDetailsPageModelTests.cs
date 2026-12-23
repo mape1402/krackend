@@ -26,6 +26,87 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    /// <summary>Declares the built reconcile retry controls for both new and existing tasks.</summary>
+    [Theory]
+    [InlineData(-3, 0, false)]
+    [InlineData(0, 0, true)]
+    [InlineData(3, 3, false)]
+    [InlineData(int.MaxValue, int.MaxValue, true)]
+    public async Task CompensationTaskDeclaresItsBuiltReconcileRetryControls(int requested, int expected, bool editing)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = editing ? CreateCompensationTask(stage, "old") : null;
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), TaskId = task?.Id.ToString() ?? "",
+            Key = "recovery.key", Topic = "commands.recover", HasTimeoutPolicy = true, TimeoutBehavior = "Reconcile", TimeoutReconcileRetries = requested
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("timeoutReconcileApplied");
+        Assert.Equal("compensation-task-timeout-reconcile-controls-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.True(applied.GetProperty("hasReconcilePolicy").GetBoolean());
+        Assert.Equal(expected, applied.GetProperty("maxRetries").GetInt32());
+        Assert.Equal("Fixed", applied.GetProperty("strategyType").GetString());
+        Assert.False(applied.GetProperty("stopOnNonRetryableError").GetBoolean());
+        var built = Assert.IsType<ReconcileTimeoutBehaviorPolicy>(Assert.Single(stage.TaskDefinitions).TimeoutPolicy!.TimeoutBehaviorPolicy).RetryPolicy;
+        Assert.Equal(expected, built.MaxRetries); Assert.Equal(RetryStrategyType.Fixed, built.StrategyType);
+        Assert.False(built.StopOnNonRetryableError);
+    }
+
+    /// <summary>Leaves reconcile controls unacknowledged when the built mode does not use them.</summary>
+    [Theory]
+    [InlineData(true, "Fail")]
+    [InlineData(true, "Wait")]
+    [InlineData(false, "Reconcile")]
+    public async Task CompensationTaskInactiveReconcileControlsAreNull(bool enabled, string mode)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasTimeoutPolicy = enabled, TimeoutBehavior = mode, TimeoutReconcileRetries = 17
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("timeoutReconcileApplied");
+        Assert.False(applied.GetProperty("hasReconcilePolicy").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, applied.GetProperty("maxRetries").ValueKind);
+        Assert.Equal("", applied.GetProperty("strategyType").GetString());
+        Assert.Equal(JsonValueKind.Null, applied.GetProperty("stopOnNonRetryableError").ValueKind);
+    }
+
+    /// <summary>Preserves captured reconcile controls across request and repository model mutation.</summary>
+    [Fact]
+    public async Task CompensationTaskReconcileControlsRetainTheirCapturedScopeAcrossAwaits()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasTimeoutPolicy = true, TimeoutBehavior = "Reconcile", TimeoutReconcileRetries = 3
+        };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        { request.TimeoutReconcileRetries = 17; request.TimeoutBehavior = "Wait"; return Task.FromResult(plan); });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            var retry = Assert.IsType<ReconcileTimeoutBehaviorPolicy>(Assert.Single(stage.TaskDefinitions).TimeoutPolicy!.TimeoutBehaviorPolicy).RetryPolicy;
+            retry.MaxRetries = 99; retry.StrategyType = (RetryStrategyType)999; retry.StopOnNonRetryableError = true;
+            return Task.CompletedTask;
+        });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("timeoutReconcileApplied");
+        Assert.True(applied.GetProperty("hasReconcilePolicy").GetBoolean());
+        Assert.Equal(3, applied.GetProperty("maxRetries").GetInt32());
+        Assert.Equal("Fixed", applied.GetProperty("strategyType").GetString());
+        Assert.False(applied.GetProperty("stopOnNonRetryableError").GetBoolean());
+    }
+
     /// <summary>Confirms built timeout actions, including unsupported legacy selections, and wait scope.</summary>
     [Theory]
     [InlineData("Wait", "Block", "Block", false)]
