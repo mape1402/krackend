@@ -1,13 +1,14 @@
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.Abstractions.Validation;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 
 /// <summary>
 /// Builds a complete orchestration version snapshot ready to be serialized as an artifact.
 /// </summary>
-public sealed class OrchestrationVersionArtifactSnapshotBuilder : IOrchestrationVersionArtifactSnapshotBuilder
+public sealed class OrchestrationVersionArtifactSnapshotBuilder : IOrchestrationVersionArtifactPreparationBuilder
 {
     private readonly ITriggerBindingRepository _triggerBindingRepository;
     private readonly IVariableDefinitionRepository _variableDefinitionRepository;
@@ -55,41 +56,79 @@ public sealed class OrchestrationVersionArtifactSnapshotBuilder : IOrchestration
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(version);
-
-        version.TriggerBindings = (await _triggerBindingRepository.GetAll(version.Id, cancellationToken))
-            .OrderBy(x => x.Key)
-            .ToList();
-        version.VariableDefinitions = (await _variableDefinitionRepository.GetAll(version.Id, cancellationToken))
-            .OrderBy(x => x.Key)
-            .ToList();
-        version.MetadataDescriptors = _metadataDescriptorRepository is null
-            ? new List<MetadataDescriptor>()
-            : (await _metadataDescriptorRepository.GetAllDescriptors(cancellationToken))
-                .OrderBy(x => x.Key)
-                .ToList();
-        version.StageDefinitions = (await _stageRepository.GetAll(version.Id, cancellationToken))
-            .OrderBy(x => x.Order)
-            .ToList();
-        version.CompensationPlan = _compensationPlanRepository is null
-            ? null
-            : await _compensationPlanRepository.GetByVersionId(version.Id, cancellationToken);
-
-        foreach (var stage in version.StageDefinitions)
-        {
-            stage.TaskDefinitions = (await _taskRepository.GetAll(stage.Id, cancellationToken))
-                .OrderBy(x => x.Order)
-                .ToList();
-            stage.ParallelGroups = (await _parallelGroupRepository.GetAll(stage.Id, cancellationToken))
-                .OrderBy(x => x.Name)
-                .ToList();
-            stage.BranchRules = (await _branchRuleRepository.GetAll(stage.Id, cancellationToken))
-                .ToList();
-        }
-
+        await Hydrate(version, false, cancellationToken);
+        new OrchestrationMessagingBindingValidationService().EnsureValid(version);
         await _schemaBindingSnapshotResolver.ResolveAsync(version, cancellationToken);
         ValidateCompensationPlan(version);
         ValidateSnapshot(version);
         return version;
+    }
+
+    /// <inheritdoc />
+    public async Task<OrchestrationVersionArtifactPreparation> Prepare(
+        OrchestrationVersion version,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+        cancellationToken.ThrowIfCancellationRequested();
+        var owned = OrchestrationSnapshotSerialization.Copy(version);
+        await Hydrate(owned, true, cancellationToken);
+        new OrchestrationMessagingBindingValidationService().EnsureValid(owned);
+        var diagnosticsAvailable = _schemaBindingSnapshotResolver is IOrchestrationSchemaBindingDiagnosticResolver;
+        IReadOnlyList<BindingReferenceDiagnostic> diagnostics;
+        if (_schemaBindingSnapshotResolver is IOrchestrationSchemaBindingDiagnosticResolver resolver)
+        {
+            diagnostics = await resolver.ResolveWithDiagnosticsAsync(owned, cancellationToken);
+        }
+        else
+        {
+            await _schemaBindingSnapshotResolver.ResolveAsync(owned, cancellationToken);
+            diagnostics = [new(nameof(OrchestrationVersion), "SchemaResolutionDiagnosticsUnavailable",
+                "This schema resolver does not report lookup diagnostics. Verify external schema references before activating the artifact.",
+                BindingDiagnosticSeverity.Warning)];
+        }
+        ValidateCompensationPlan(owned);
+        ValidateSnapshot(owned);
+        cancellationToken.ThrowIfCancellationRequested();
+        return new(owned, diagnostics, diagnosticsAvailable);
+    }
+
+    private static T Own<T>(T value, bool isolate)
+        => isolate && value is not null ? OrchestrationSnapshotSerialization.Copy(value) : value;
+
+    private async Task Hydrate(OrchestrationVersion version, bool isolate, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+
+        version.TriggerBindings = Own((await _triggerBindingRepository.GetAll(version.Id, cancellationToken)).ToList(), isolate)
+            .OrderBy(x => x.Key)
+            .ToList();
+        version.VariableDefinitions = Own((await _variableDefinitionRepository.GetAll(version.Id, cancellationToken)).ToList(), isolate)
+            .OrderBy(x => x.Key)
+            .ToList();
+        version.MetadataDescriptors = _metadataDescriptorRepository is null
+            ? new List<MetadataDescriptor>()
+            : Own((await _metadataDescriptorRepository.GetAllDescriptors(cancellationToken)).ToList(), isolate)
+                .OrderBy(x => x.Key)
+                .ToList();
+        version.StageDefinitions = Own((await _stageRepository.GetAll(version.Id, cancellationToken)).ToList(), isolate)
+            .OrderBy(x => x.Order)
+            .ToList();
+        version.CompensationPlan = _compensationPlanRepository is null
+            ? null
+            : Own(await _compensationPlanRepository.GetByVersionId(version.Id, cancellationToken), isolate);
+
+        foreach (var stage in version.StageDefinitions)
+        {
+            stage.TaskDefinitions = Own((await _taskRepository.GetAll(stage.Id, cancellationToken)).ToList(), isolate)
+                .OrderBy(x => x.Order)
+                .ToList();
+            stage.ParallelGroups = Own((await _parallelGroupRepository.GetAll(stage.Id, cancellationToken)).ToList(), isolate)
+                .OrderBy(x => x.Name)
+                .ToList();
+            stage.BranchRules = Own((await _branchRuleRepository.GetAll(stage.Id, cancellationToken)).ToList(), isolate)
+                .ToList();
+        }
     }
 
     private static void ValidateCompensationPlan(OrchestrationVersion version)

@@ -19,6 +19,9 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddOrchestratorDesignApplication(this IServiceCollection services)
     {
         services.AddPelican(typeof(ServiceCollectionExtensions).Assembly);
+        // The mediator scanner registers one handler interface per implementation.
+        services.AddTransient<IRequestHandler<RequestOrchestrationVersionReviewWithDiagnosticsCommand, OrchestrationVersionReviewResult<string>>, RequestOrchestrationVersionReviewCommandHandler>();
+        services.AddTransient<IRequestHandler<ApplyOrchestrationVersionReviewWithDiagnosticsCommand, OrchestrationVersionReviewResult<bool>>, ApplyOrchestrationVersionReviewCommandHandler>();
         services.AddButterMorph();
         services.AddKrackendSchemaRegistry();
         services.AddValidatorsFromAssemblyContaining<CreateOrchestrationDefinitionCommandValidator>();

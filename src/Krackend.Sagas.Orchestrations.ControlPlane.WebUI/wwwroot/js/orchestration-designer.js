@@ -76,7 +76,8 @@
         if (!text || /<\/?(?:html|body|head)(?:\s|>)/i.test(text)) return fallback;
         return text.length > 240 ? `${text.slice(0, 237)}...` : text;
     };
-    const postJson = async (url, body) => {
+    const postJson = async (url, body, diagnosticForm = null) => {
+        if (diagnosticForm) clearBindingDiagnostics(diagnosticForm);
         const response = await fetch(url, {
             method: 'POST',
             headers: {
@@ -85,6 +86,10 @@
             },
             body: JSON.stringify(body)
         });
+        if (diagnosticForm) {
+            const payload = await response.clone().json().catch(() => null);
+            renderBindingDiagnostics(diagnosticForm, payload);
+        }
         if (!response.ok) throw new Error(await responseError(response));
         return response;
     };
@@ -293,6 +298,7 @@
             editorActions.append(proxy);
             const mirrorStatus = () => {
                 proxy.disabled = save.disabled;
+                proxy.textContent = save.textContent || 'Save';
                 const message = status?.textContent || '';
                 if (editorStatus) editorStatus.textContent = message.startsWith('Unsaved changes')
                     ? 'Unsaved'
@@ -338,6 +344,62 @@
         const wrapper = el('label', `od-element-editor-field${wide ? ' is-wide' : ''}${input?.type === 'checkbox' ? ' is-checkbox' : ''}`);
         wrapper.append(document.createTextNode(label), input);
         return wrapper;
+    };
+    let bindingNoticeSequence = 0;
+    const bindingReferenceField = (label, control, message, wide = false, fieldPath = '') => {
+        if (fieldPath) control.dataset.bindingFieldPath = fieldPath;
+        const wrapper = field(label, control, wide);
+        const notice = el('small', 'od-item-meta', message);
+        notice.id = `binding_reference_${++bindingNoticeSequence}`;
+        notice.dataset.bindingReferenceWarning = 'true';
+        const describedBy = (control.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+        control.setAttribute('aria-describedby', [...describedBy, notice.id].join(' '));
+        wrapper.append(notice);
+        return wrapper;
+    };
+    const clearBindingDiagnostics = form => {
+        const notices = [...form.querySelectorAll('[data-binding-diagnostic]')];
+        const oldIds = new Set(notices.map(notice => notice.id));
+        form.querySelectorAll('[data-binding-field-path]').forEach(control => {
+            const kept = (control.getAttribute('aria-describedby') || '').split(/\s+/).filter(id => id && !oldIds.has(id));
+            if (kept.length) control.setAttribute('aria-describedby', kept.join(' '));
+            else control.removeAttribute('aria-describedby');
+            if (control.dataset.bindingServerInvalid) {
+                control.removeAttribute('aria-invalid');
+                delete control.dataset.bindingServerInvalid;
+            }
+        });
+        notices.forEach(notice => notice.remove());
+    };
+    const renderBindingDiagnostics = (form, payload) => {
+        const controls = [...form.querySelectorAll('[data-binding-field-path]')];
+        let firstInvalid = null;
+        [['FieldErrors', 'error'], ['Warnings', 'warning']].forEach(([property, severity]) => {
+            const diagnostics = value(payload, property, []);
+            if (!Array.isArray(diagnostics)) return;
+            diagnostics.forEach(diagnostic => {
+                const path = value(diagnostic, 'FieldPath', '');
+                const message = value(diagnostic, 'Message', '');
+                if (typeof message !== 'string' || !message.trim()) return;
+                const control = controls.find(item => item.dataset.bindingFieldPath === path);
+                const notice = el('small', 'od-item-meta', control ? message : `${path ? path + ': ' : ''}${message}`);
+                notice.id = `binding_diagnostic_${++bindingNoticeSequence}`;
+                notice.dataset.bindingDiagnostic = severity;
+                notice.dataset.bindingDiagnosticCode = value(diagnostic, 'Code', '');
+                notice.setAttribute('role', severity === 'error' ? 'alert' : 'status');
+                if (control) {
+                    const describedBy = (control.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+                    control.setAttribute('aria-describedby', [...describedBy, notice.id].join(' '));
+                    control.closest('.od-element-editor-field').append(notice);
+                    if (severity === 'error') {
+                        control.setAttribute('aria-invalid', 'true');
+                        control.dataset.bindingServerInvalid = 'true';
+                        firstInvalid ||= control;
+                    }
+                } else form.append(notice);
+            });
+        });
+        firstInvalid?.focus();
     };
     const toggleField = (label, description, control, wide = false) => {
         const wrapper = el('label', `od-element-editor-toggle${wide ? ' is-wide' : ''}`);
@@ -607,8 +669,8 @@
 
         const overview = section('Task', 'Only fields relevant to this task are shown.');
         const overviewGrid = el('div', 'od-element-editor-grid');
-        const key = bind(input(), hidden.Key); key.required = true;
-        const name = bind(input(), hidden.Name); name.required = true;
+        const key = bind(input(), hidden.Key); key.required = true; key.dataset.bindingFieldPath = 'NewTask.Key';
+        const name = bind(input(), hidden.Name); name.required = true; name.dataset.bindingFieldPath = 'NewTask.Name';
         const kind = bind(select(['Messaging']), hidden.Kind);
         const dispatch = bind(select(['FireAndForget', 'FireAndWaitCallback']), hidden.DispatchType);
         const onError = bind(select(['Continue', 'Stop', 'StopAndCompensate']), hidden.OnErrorPolicy);
@@ -634,7 +696,7 @@
         const version = bind(input(), hidden.MessagingVersion);
         messagingGrid.append(
             field('Subscription / exchange (optional)', routingScope, true),
-            field('Topic', topic, true),
+            bindingReferenceField('Topic', topic, 'Destination existence is unverified by this save. Confirm it with its provider before activation.', true, 'NewTask.MessagingTopic'),
             field('Message version', version));
         const httpGrid = el('div', 'od-element-editor-grid');
         const httpBase = bind(input(), hidden.HttpBaseUrlVariableRef);
@@ -660,7 +722,7 @@
         messagingContract.dataset.schemaContractKey = 'true';
         messagingContract.dataset.schemaContractKind = 'Command';
         messagingContract.dataset.schemaVersionTarget = messagingContractVersion.id;
-        messagingSchemaGrid.append(field('Command key', messagingContract), field('Command version', messagingContractVersion));
+        messagingSchemaGrid.append(bindingReferenceField('Command key', messagingContract, 'Contract existence is unverified by this save. Confirm the key, version and provider before activation.', false, 'NewTask.MessagingSchemaContractKey'), field('Command version', messagingContractVersion));
         const httpSchemaGrid = el('div', 'od-element-editor-grid');
         const httpContract = bind(input(), hidden.HttpSchemaContractKey);
         const httpContractVersion = bind(input(), hidden.HttpSchemaContractVersion);
@@ -738,8 +800,11 @@
         const save = el('button', 'z-button z-button-primary', 'Save task'); save.type = 'submit';
         buttons.append(save); footer.append(status, buttons); form.append(footer);
 
+        let requiresReload = false;
         form.addEventListener('submit', async event => {
             event.preventDefault();
+            if (requiresReload) return;
+            clearBindingDiagnostics(form);
             syncSchemaBindings();
             save.disabled = true; status.textContent = 'Saving…';
             try {
@@ -748,14 +813,29 @@
                     headers: { ...(token ? { RequestVerificationToken: token } : {}), Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
                     body: new FormData(form)
                 });
-                if (!response.ok) throw new Error((await response.text()) || 'The task could not be saved.');
+                const payload = await response.clone().json().catch(() => null);
+                renderBindingDiagnostics(form, payload);
+                if (!response.ok) throw new Error(await responseError(response));
+                const savedId = value(payload, 'id', '');
+                if (value(payload, 'success', false) !== true || typeof savedId !== 'string' || !savedId.trim()) {
+                    requiresReload = true;
+                    throw new Error('The task save could not be confirmed. Reload the editor before retrying.');
+                }
+                hidden.TaskId.value = savedId;
+                taskIdRaw.value = savedId;
                 status.textContent = 'Saved';
                 await refreshRoadmap('forward');
+                if (form.querySelector('[data-binding-diagnostic="warning"]')) {
+                    status.textContent = 'Saved. Review the binding warnings before activation.';
+                    save.disabled = false;
+                    notify('Saved with binding warnings.', 'warning');
+                    return;
+                }
                 closeEditor();
                 notify('Task saved.', 'success');
             } catch (error) {
                 status.textContent = error.message || 'The task could not be saved.';
-                save.disabled = false;
+                save.disabled = requiresReload;
             }
         });
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);
@@ -858,7 +938,6 @@
     const createTriggerForm = payload => {
         const model = {};
         Object.entries(triggerDefaults).forEach(([name, fallback]) => model[name] = value(payload, name, fallback));
-        const originalModel = { ...model };
         const form = el('div', 'od-element-editor-form');
         const overview = section('Trigger', 'Identity and availability of this orchestration input.');
         const grid = el('div', 'od-element-editor-grid');
@@ -878,7 +957,7 @@
         const eventGrid = el('div', 'od-element-editor-grid');
         const topic = setControlValue(input(), model.EventTopic); topic.required = true;
         const version = setControlValue(input(), model.EventVersion); version.required = true;
-        eventGrid.append(field('Topic', topic), field('Version', version));
+        eventGrid.append(bindingReferenceField('Topic', topic, 'Destination existence is unverified by this save. Confirm it with its provider before activation.', false, 'EventTopic'), field('Version', version));
         const unsupported = el('div', 'od-element-editor-empty od-trigger-type-empty');
         unsupported.append(
             el('i', 'bi bi-exclamation-triangle'),
@@ -897,7 +976,7 @@
         const contractVersion = setControlValue(input(), model.EventSchemaContractVersion);
         contractVersion.id = `${contract.id}_version`;
         contract.dataset.schemaVersionTarget = contractVersion.id;
-        schemaGrid.append(field('Contract key', contract), field('Contract version', contractVersion));
+        schemaGrid.append(bindingReferenceField('Contract key', contract, 'Contract existence is unverified by this save. Confirm the key, version and provider before activation.', false, 'EventSchemaContractKey'), field('Contract version', contractVersion));
         schemaBinding.append(schemaGrid);
         form.append(schemaBinding);
 
@@ -912,24 +991,29 @@
         triggerType.addEventListener('change', refreshTriggerType);
         refreshTriggerType();
 
-        form.append(editorFooter(model.TriggerId ? 'Save trigger' : 'Create trigger', async () => {
+        form.append(editorFooter(() => model.TriggerId ? 'Save trigger' : 'Create trigger', async () => {
+            const beforeModel = { ...model };
             if (!key.value.trim()) throw new Error('Capture the trigger key.');
             if (triggerType.value === 'Event' && !topic.value.trim()) throw new Error('Capture the event topic.');
-            model.Key = key.value; model.TriggerType = triggerType.value;
-            model.EventTopic = topic.value; model.EventVersion = version.value;
-            model.Description = description.value; model.IsEnabled = enabled.checked;
-            model.EventSchemaContractKey = contract.value;
-            model.EventSchemaContractVersion = contractVersion.value;
+            const nextModel = {
+                ...model, Key: key.value, TriggerType: triggerType.value,
+                EventTopic: topic.value, EventVersion: version.value,
+                Description: description.value, IsEnabled: enabled.checked,
+                EventSchemaContractKey: contract.value,
+                EventSchemaContractVersion: contractVersion.value
+            };
             const url = new URL(workspace.dataset.saveTriggerUrl, window.location.origin);
             url.searchParams.set('orchestrationId', orchestrationId); url.searchParams.set('versionId', versionId);
-            await postJson(url, model);
+            const response = await postJson(url, nextModel, form);
+            const saved = await response.json();
+            Object.assign(model, nextModel, { TriggerId: value(saved, 'id', model.TriggerId) });
             const savedModel = { ...model };
-            return model.TriggerId ? {
+            return beforeModel.TriggerId ? {
                 label: 'trigger edit',
-                undo: async () => { await postJson(url, originalModel); await refreshRoadmap('forward'); },
-                redo: async () => { await postJson(url, savedModel); await refreshRoadmap('forward'); }
+                undo: async () => { await postJson(url, beforeModel); closeEditor(); await refreshRoadmap('forward'); },
+                redo: async () => { await postJson(url, savedModel); closeEditor(); await refreshRoadmap('forward'); }
             } : null;
-        }));
+        }, 'forward', form));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);
         return form;
     };
@@ -1005,18 +1089,26 @@
         else control.value = controlValue ?? '';
         return control;
     };
-    const editorFooter = (saveLabel, onSave, view = 'forward') => {
+    const editorFooter = (saveLabel, onSave, view = 'forward', diagnosticForm = null) => {
         const footer = el('footer', 'od-element-editor-footer');
         const status = el('span', 'od-item-meta', 'Changes are saved to this draft.');
         const buttons = el('div');
-        const save = el('button', 'z-button z-button-primary', saveLabel); save.type = 'button';
+        const saveText = () => typeof saveLabel === 'function' ? saveLabel() : saveLabel;
+        const save = el('button', 'z-button z-button-primary', saveText()); save.type = 'button';
         save.addEventListener('click', async () => {
             save.disabled = true; status.textContent = 'Saving…';
             try {
                 const command = await onSave();
+                save.textContent = saveText();
                 if (command) remember(command);
                 status.textContent = 'Saved';
                 await refreshRoadmap(view);
+                if (diagnosticForm?.querySelector('[data-binding-diagnostic="warning"]')) {
+                    status.textContent = 'Saved. Review the binding warnings before activation.';
+                    save.disabled = false;
+                    notify('Saved with binding warnings.', 'warning');
+                    return;
+                }
                 closeEditor();
                 notify('Changes saved.', 'success');
             }
@@ -1144,7 +1236,7 @@
     const createCompensationTaskForm = payload => {
         const form = el('div', 'od-element-editor-form');
         const generalPanel = el('div', 'od-task-wizard-panel-content');
-        const taskId = value(payload, 'id', '');
+        let taskId = value(payload, 'id', '');
         const stageId = value(payload, 'stageId', '');
         const overview = section('Task', 'Destination and execution behavior for this compensation operation.');
         const grid = el('div', 'od-element-editor-grid');
@@ -1175,7 +1267,7 @@
         const version = setControlValue(input(), value(payload, 'messagingVersion', '1.0.0'));
         messagingGrid.append(
             field('Subscription / exchange (optional)', routingScope, true),
-            field('Topic', topic, true),
+            bindingReferenceField('Topic', topic, 'Destination existence is unverified by this save. Confirm it with the broker before activation.', true, 'Topic'),
             field('Message version', version));
         const httpGrid = el('div', 'od-element-editor-grid');
         const httpBase = setControlValue(input(), value(payload, 'httpBaseUrlVariableRef', ''));
@@ -1219,7 +1311,7 @@
         messagingContract.dataset.schemaContractKey = 'true';
         messagingContract.dataset.schemaContractKind = 'Command';
         messagingContract.dataset.schemaVersionTarget = messagingContractVersion.id;
-        messagingSchemaGrid.append(field('Command key', messagingContract), field('Command version', messagingContractVersion));
+        messagingSchemaGrid.append(bindingReferenceField('Command key', messagingContract, 'Contract existence is unverified by this save. Confirm the key, version and provider before activation.', false, 'MessagingSchemaContractKey'), field('Command version', messagingContractVersion));
         const httpSchemaGrid = el('div', 'od-element-editor-grid');
         httpContract.id = `compensation_task_http_schema_${Date.now().toString(36)}`;
         httpContractVersion.id = `${httpContract.id}_version`;
@@ -1329,13 +1421,13 @@
             { title: 'Timeout policy', element: timeout.element, status: () => timeout.state.value ? 'Configured' : 'Optional', onStatusChanged: timeout.onStateChanged }
         ]));
 
-        form.append(editorFooter(taskId ? 'Save task' : 'Create task', async () => {
+        form.append(editorFooter(() => taskId ? 'Save task' : 'Create task', async () => {
             if (!key.value.trim()) throw new Error('Capture the task key.');
             if (taskKind.value === 'Messaging' && !topic.value.trim()) throw new Error('Capture the messaging destination.');
             if (taskKind.value === 'Http' && (!httpBase.value.trim() || !httpPath.value.trim())) throw new Error('Capture the HTTP base URL variable and relative path.');
             if (taskKind.value === 'Plugin' && !pluginId.value.trim()) throw new Error('Capture the plugin id.');
             syncSchemaBindings();
-            await postJson(workspace.dataset.saveCompensationTaskUrl, {
+            const response = await postJson(workspace.dataset.saveCompensationTaskUrl, {
                 orchestrationId, versionId, stageId, taskId, key: key.value, name: name.value,
                 notes: notes.value, taskKind: taskKind.value, dispatchType: dispatch.value,
                 topic: topic.value, routingScope: routingScope.value, messagingVersion: version.value,
@@ -1362,8 +1454,10 @@
                 timeoutWaitSeconds: Number(timeoutWait.value || 15), timeoutAction: timeoutAction.value,
                 timeoutReconcileRetryStrategyType: reconcileStrategy.value, timeoutReconcileRetries: Number(reconcileRetries.value || 0), timeoutReconcileDelaySeconds: Number(reconcileDelay.value || 0), timeoutReconcileRetryableErrorCodes: reconcileCodes.value(),
                 relations: [...selectedRelations], activationPolicy: activation.value
-            });
-        }, 'compensation'));
+            }, form);
+            const saved = await response.json();
+            taskId = value(saved, 'id', taskId);
+        }, 'compensation', form));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);
         return form;
     };

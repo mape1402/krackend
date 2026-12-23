@@ -288,7 +288,7 @@ public static class EndpointRouteBuilderExtensions
             => Results.Ok(await service.GetPending(new CPDesign.GetPendingOrchestrationVersionReviewQuery(versionId), cancellationToken)));
 
         writeGroup.MapPost("/design/versions/{versionId}/reviews", async (string versionId, [FromBody] LifecycleReviewRequest request, ClaimsPrincipal user, [FromServices] CPDesign.IOrchestrationVersionReviewApplicationService service, CancellationToken cancellationToken)
-            => ApiEndpointResults.Created(await service.Request(new CPDesign.RequestOrchestrationVersionReviewCommand(versionId, request.Operation, NormalizeActor(request, user)), cancellationToken)));
+            => ApiEndpointResults.Created(await new LifecycleReviewOperations(service).Request(new CPDesign.RequestOrchestrationVersionReviewCommand(versionId, request.Operation, NormalizeActor(request, user)), cancellationToken)));
         writeGroup.MapPost("/design/versions/{versionId}/abandon", async (string versionId, [FromBody] ActorRequest request, ClaimsPrincipal user, [FromServices] CPDesign.IOrchestrationVersionApplicationService service, CancellationToken cancellationToken)
             => ApiEndpointResults.Ok(await service.Abandon(new CPDesign.AbandonOrchestrationVersionCommand(versionId, NormalizeActor(request, user)), cancellationToken)));
         releaseGroup.MapPost("/design/reviews/{reviewId}/approve", async (string reviewId, [FromBody] ActorRequest request, ClaimsPrincipal user, [FromServices] CPDesign.IOrchestrationVersionReviewApplicationService service, CancellationToken cancellationToken)
@@ -298,7 +298,7 @@ public static class EndpointRouteBuilderExtensions
         releaseGroup.MapPost("/design/reviews/{reviewId}/abort", async (string reviewId, [FromBody] LifecycleReviewDecisionRequest request, ClaimsPrincipal user, [FromServices] CPDesign.IOrchestrationVersionReviewApplicationService service, CancellationToken cancellationToken)
             => ApiEndpointResults.Ok(await service.Abort(new CPDesign.AbortOrchestrationVersionReviewCommand(reviewId, NormalizeActor(request, user), request.Comment), cancellationToken)));
         releaseGroup.MapPost("/design/reviews/{reviewId}/apply", async (string reviewId, [FromBody] LifecycleReviewApplyRequest request, ClaimsPrincipal user, [FromServices] CPDesign.IOrchestrationVersionReviewApplicationService service, CancellationToken cancellationToken)
-            => ApiEndpointResults.Ok(await service.Apply(new CPDesign.ApplyOrchestrationVersionReviewCommand(reviewId, NormalizeActor(request, user), request.Version, request.VersionLabel, request.Description, request.Notes), cancellationToken)));
+            => ApiEndpointResults.Ok(await new LifecycleReviewOperations(service).Apply(new CPDesign.ApplyOrchestrationVersionReviewCommand(reviewId, NormalizeActor(request, user), request.Version, request.VersionLabel, request.Description, request.Notes), cancellationToken)));
     }
 
     private static void MapStageEndpoints(RouteGroupBuilder group, ControlPlaneRestApiOptions options)

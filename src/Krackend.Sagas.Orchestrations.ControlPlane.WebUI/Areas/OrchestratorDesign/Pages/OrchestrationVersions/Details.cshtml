@@ -10,6 +10,11 @@
     ViewData["Title"] = $"{Model.Orchestration?.Name ?? "Orchestration"} · {VersionLabel()}";
 }
 
+@if (!ViewData.ModelState.IsValid)
+{
+    <div asp-validation-summary="All" class="alert alert-danger" role="alert"></div>
+}
+
 @if (!Model.CanEdit)
 {
     <div class="alert alert-secondary">This version is read-only because its status is @Model.SelectedVersion?.Status.</div>

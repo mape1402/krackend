@@ -35,7 +35,8 @@
                                 <div class="row g-2">
                                     <div class="col-md-7">
                                         <label asp-for="TriggerInput.EventTopic" class="z-form-label">Topic</label>
-                                        <input asp-for="TriggerInput.EventTopic" class="z-form-input" />
+                                        <input asp-for="TriggerInput.EventTopic" class="z-form-input" aria-describedby="@(Html.IdFor(model => model.TriggerInput.EventTopic))-reference-notice" />
+                                        <p id="@(Html.IdFor(model => model.TriggerInput.EventTopic))-reference-notice" class="form-text mb-0" data-binding-reference-warning="topic">External broker destination. Existence is unverified here. Confirm the topic, routing scope and broker before activation.</p>
                                     </div>
                                     <div class="col-md-5">
                                         <label asp-for="TriggerInput.EventVersion" class="z-form-label">Version</label>
@@ -52,7 +53,8 @@
                                                class="z-form-input"
                                                data-schema-contract-key="true"
                                                data-schema-contract-kind="Event"
-                                               data-schema-version-target="TriggerInput_EventSchemaContractVersion" />
+                                               data-schema-version-target="TriggerInput_EventSchemaContractVersion" aria-describedby="@(Html.IdFor(model => model.TriggerInput.EventSchemaContractKey))-reference-notice" />
+                                        <p id="@(Html.IdFor(model => model.TriggerInput.EventSchemaContractKey))-reference-notice" class="form-text mb-0" data-binding-reference-warning="schema">External contract reference. An unavailable or unconfigured lookup leaves it unverified. Confirm its key, version and provider before activation.</p>
                                     </div>
                                     <div class="col-md-6">
                                         <label asp-for="TriggerInput.EventSchemaContractVersion" class="z-form-label">Contract version</label>
@@ -100,7 +102,8 @@
                                     </div>
                                     <div class="col-md-4">
                                         <label asp-for="TriggerInput.CompensationMessagingTopic" class="z-form-label">Topic</label>
-                                        <input asp-for="TriggerInput.CompensationMessagingTopic" class="z-form-input" />
+                                        <input asp-for="TriggerInput.CompensationMessagingTopic" class="z-form-input" aria-describedby="@(Html.IdFor(model => model.TriggerInput.CompensationMessagingTopic))-reference-notice" />
+                                        <p id="@(Html.IdFor(model => model.TriggerInput.CompensationMessagingTopic))-reference-notice" class="form-text mb-0" data-binding-reference-warning="topic">External broker destination. Existence is unverified here. Confirm the topic, routing scope and broker before activation.</p>
                                     </div>
                                     <div class="col-md-2">
                                         <label asp-for="TriggerInput.CompensationMessagingVersion" class="z-form-label">Version</label>
@@ -116,7 +119,8 @@
                                                class="z-form-input"
                                                data-schema-contract-key="true"
                                                data-schema-contract-kind="Command"
-                                               data-schema-version-target="TriggerInput_CompensationSchemaContractVersion" />
+                                               data-schema-version-target="TriggerInput_CompensationSchemaContractVersion" aria-describedby="@(Html.IdFor(model => model.TriggerInput.CompensationSchemaContractKey))-reference-notice" />
+                                        <p id="@(Html.IdFor(model => model.TriggerInput.CompensationSchemaContractKey))-reference-notice" class="form-text mb-0" data-binding-reference-warning="schema">External contract reference. An unavailable or unconfigured lookup leaves it unverified. Confirm its key, version and provider before activation.</p>
                                     </div>
                                     <div class="col-md-4">
                                         <label asp-for="TriggerInput.CompensationSchemaContractVersion" class="z-form-label">Command version</label>

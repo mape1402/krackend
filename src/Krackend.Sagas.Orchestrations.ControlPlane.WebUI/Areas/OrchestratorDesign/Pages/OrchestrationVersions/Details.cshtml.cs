@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Krackend.Sagas.Orchestrations.Abstractions.Validation;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.Rendering;
@@ -25,6 +26,9 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.Orchestr
 /// </summary>
 public sealed class DetailsModel : PageModel
 {
+    [TempData(Key = ReviewOperationNotice.TempDataKey)]
+    public string ReviewDiagnostics { get; set; }
+
     [BindProperty] public string ReturnUrl { get; set; }
     public async Task<IActionResult> OnGetRoadmapElementAsync(string elementType, string elementId, string versionId,
         [FromServices] RoadmapElementPackageService service, CancellationToken cancellationToken)
@@ -200,6 +204,7 @@ public sealed class DetailsModel : PageModel
 
     public async Task<IActionResult> OnPostTransitionVersionAsync(string orchestrationId, string versionId, string action, CancellationToken cancellationToken = default)
     {
+        ReviewDiagnostics = null;
         const string actor = "web-ui";
         ModelState.Clear();
 
@@ -218,9 +223,12 @@ public sealed class DetailsModel : PageModel
                 case "RequestDeployment":
                 case "RequestDeprecation":
                 case "RequestArchive":
-                    var reviewId = await _reviewService.Request(
+                    var outcome = await new ReviewOperationClient(_reviewService).Request(
                         new RequestOrchestrationVersionReviewCommand(versionId, ToReviewOperation(action), actor),
                         cancellationToken);
+                    var reviewId = outcome.Value;
+                    ReviewDiagnostics = ReviewOperationNotice.Encode(reviewId, outcome,
+                        ToReviewOperation(action) == OrchestrationVersionReviewOperation.Deploy);
                     return RedirectToPage("/Reviews/Details", new { area = "OrchestratorDesign", reviewId, returnUrl = ReturnUrl });
                 case "OpenReview":
                     var pendingReview = await _reviewService.GetPending(
@@ -593,6 +601,19 @@ public sealed class DetailsModel : PageModel
     {
         ModelState.Clear();
 
+        ValidateInputModel(TriggerInput, nameof(TriggerInput));
+        ValidateTriggerInput();
+        var bindingDiagnostics = ValidateTriggerBindingInputs(TriggerInput);
+        foreach (var diagnostic in bindingDiagnostics.Where(item => item.Severity == BindingDiagnosticSeverity.Error))
+            ModelState.AddModelError($"{nameof(TriggerInput)}.{diagnostic.FieldPath}", $"{diagnostic.FieldPath}: {diagnostic.Message}");
+        if (bindingDiagnostics.Any(item => item.Severity == BindingDiagnosticSeverity.Error))
+        {
+            OrchestrationId = orchestrationId;
+            VersionId = versionId;
+            await LoadDataAsync(cancellationToken);
+            return Page();
+        }
+
         TriggerBindingModel existingTrigger = null;
         if (!string.IsNullOrWhiteSpace(TriggerInput.TriggerId))
         {
@@ -603,9 +624,6 @@ public sealed class DetailsModel : PageModel
             }
         }
 
-        ValidateInputModel(TriggerInput, nameof(TriggerInput));
-
-        ValidateTriggerInput();
         if (!ModelState.IsValid)
         {
             OrchestrationId = orchestrationId;
@@ -705,6 +723,9 @@ public sealed class DetailsModel : PageModel
         CancellationToken cancellationToken = default)
     {
         if (request is null) return BadRequest();
+        var bindingDiagnostics = ValidateTriggerBindingInputs(request);
+        if (bindingDiagnostics.Any(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Error))
+            return InvalidBindingResponse(bindingDiagnostics);
         TriggerInput = request;
         ModelState.Clear();
         ValidateInputModel(TriggerInput, nameof(TriggerInput));
@@ -744,7 +765,12 @@ public sealed class DetailsModel : PageModel
                 existing.Id, key, triggerType, channel, request.IsEnabled,
                 request.Description ?? string.Empty, compensation), cancellationToken);
         }
-        return new JsonResult(new { success = true, id });
+        return new JsonResult(new
+        {
+            success = true,
+            id,
+            warnings = bindingDiagnostics.Where(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Warning).ToArray()
+        });
     }
 
     /// <summary>
@@ -1043,6 +1069,9 @@ public sealed class DetailsModel : PageModel
         var plan = await GetEditableCompensationPlanAsync(orchestrationId, versionId, cancellationToken);
         var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == ParseId(stageId))
             ?? throw new KeyNotFoundException("The compensation stage was not found.");
+        var bindingDiagnostics = ValidateCompensationBindingInputs(topic);
+        if (bindingDiagnostics.Any(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Error))
+            return InvalidBindingResponse(bindingDiagnostics);
         var normalizedKey = (key ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(normalizedKey) || string.IsNullOrWhiteSpace(topic) ||
             stage.TaskDefinitions.Any(task => string.Equals(task.Key, normalizedKey, StringComparison.OrdinalIgnoreCase)))
@@ -1105,6 +1134,9 @@ public sealed class DetailsModel : PageModel
         var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.TaskDefinitions.Any(task => task.Id == id))
             ?? throw new KeyNotFoundException("The compensation task was not found.");
         var task = stage.TaskDefinitions.Single(candidate => candidate.Id == id);
+        var bindingDiagnostics = ValidateCompensationBindingInputs(topic);
+        if (bindingDiagnostics.Any(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Error))
+            return InvalidBindingResponse(bindingDiagnostics);
         var normalizedKey = (key ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(normalizedKey) || string.IsNullOrWhiteSpace(topic) || stage.TaskDefinitions.Any(candidate =>
                 candidate.Id != id && string.Equals(candidate.Key, normalizedKey, StringComparison.OrdinalIgnoreCase)))
@@ -1742,6 +1774,10 @@ public sealed class DetailsModel : PageModel
         {
             return BadRequest("The compensation task key must be unique within its stage.");
         }
+        var bindingDiagnostics = ValidateCompensationBindingInputs(
+            request.Topic, request.MessagingSchemaContractKey, request.HasMessagingSchemaValidation);
+        if (bindingDiagnostics.Any(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Error))
+            return InvalidBindingResponse(bindingDiagnostics);
         if (task is null)
         {
             task = new CompensationTaskDefinition
@@ -1816,7 +1852,12 @@ public sealed class DetailsModel : PageModel
         }
         NormalizeCompensationTaskOrder(stage);
         await _compensationPlanRepository.Upsert(plan, cancellationToken);
-        return new JsonResult(new { success = true, id = task.Id.ToString() });
+        return new JsonResult(new
+        {
+            success = true,
+            id = task.Id.ToString(),
+            warnings = bindingDiagnostics.Where(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Warning).ToArray()
+        });
     }
 
     /// <summary>Creates a parallel lane in one compensation stage.</summary>
@@ -2646,6 +2687,46 @@ public sealed class DetailsModel : PageModel
                     SemanticDiagnosticsJson = "{}"
                 }
             };
+
+    /// <summary>Checks raw trigger references before normalization or service operations.</summary>
+    private IReadOnlyList<BindingReferenceDiagnostic> ValidateTriggerBindingInputs(UpsertTriggerInput input)
+    {
+        var validator = new BindingReferenceValidator();
+        var diagnostics = validator.Validate(new(nameof(input.EventTopic), input.EventTopic)).ToList();
+        if (!string.IsNullOrWhiteSpace(input.EventSchemaContractKey))
+            diagnostics.AddRange(validator.Validate(new(nameof(input.EventSchemaContractKey), input.EventSchemaContractKey)));
+        if (input.HasCompensation && ResolveCompensationTaskKind(ParseEnum(input.CompensationKind, TaskKind.Messaging)) == TaskKind.Messaging)
+        {
+            diagnostics.AddRange(validator.Validate(new(nameof(input.CompensationMessagingTopic), input.CompensationMessagingTopic)));
+            if (!string.IsNullOrWhiteSpace(input.CompensationSchemaContractKey))
+                diagnostics.AddRange(validator.Validate(new(nameof(input.CompensationSchemaContractKey), input.CompensationSchemaContractKey)));
+        }
+        return diagnostics;
+    }
+
+    /// <summary>Checks raw direct-save inputs before normalization without claiming provider lookup.</summary>
+    private IReadOnlyList<BindingReferenceDiagnostic> ValidateCompensationBindingInputs(
+        string topic, string contractKey = null, bool schemaValidationEnabled = false)
+    {
+        var validator = new BindingReferenceValidator();
+        var diagnostics = validator.Validate(new(nameof(SaveCompensationTaskRequest.Topic), topic)).ToList();
+        if (schemaValidationEnabled || !string.IsNullOrWhiteSpace(contractKey))
+        {
+            diagnostics.AddRange(validator.Validate(new(nameof(SaveCompensationTaskRequest.MessagingSchemaContractKey), contractKey)));
+        }
+        return diagnostics;
+    }
+
+    /// <summary>Returns actionable field diagnostics without echoing untrusted binding values.</summary>
+    private BadRequestObjectResult InvalidBindingResponse(IReadOnlyList<BindingReferenceDiagnostic> diagnostics)
+    {
+        var errors = diagnostics.Where(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Error).ToArray();
+        return BadRequest(new
+        {
+            message = string.Join(" ", errors.Select(error => $"{error.FieldPath}: {error.Message}")),
+            fieldErrors = errors
+        });
+    }
 
     private static string ValidateCompensationTaskConfiguration(
         SaveCompensationTaskRequest request,

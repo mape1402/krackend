@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
+using Krackend.Sagas.Orchestrations.Abstractions.Validation;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.Rendering;
@@ -162,9 +163,13 @@ public sealed class DetailsModel : PageModel
 
     public async Task<IActionResult> OnPostCreateTaskAsync(string orchestrationId, string versionId, string taskId = "", CancellationToken cancellationToken = default)
     {
+        var bindingDiagnostics = ValidateTaskBindingInputs();
+        foreach (var error in bindingDiagnostics.Where(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Error))
+            ModelState.AddModelError(error.FieldPath, error.Message);
         ValidateTaskInput();
         if (!ModelState.IsValid)
         {
+            if (WantsJson()) return InvalidTaskInputResponse(bindingDiagnostics);
             OrchestrationId = orchestrationId;
             VersionId = versionId;
             StageId = NewTask.StageId;
@@ -178,6 +183,7 @@ public sealed class DetailsModel : PageModel
             var current = await _taskService.GetById(new GetTaskDefinitionByIdQuery(effectiveTaskId), cancellationToken);
             if (current is null)
             {
+                if (WantsJson()) return NotFound(new { message = "The task no longer exists. Reload the editor." });
                 return RedirectToPage("/OrchestrationStages/Details", new { area = "OrchestratorDesign", orchestrationId, versionId, stageId = NewTask.StageId });
             }
 
@@ -233,7 +239,7 @@ public sealed class DetailsModel : PageModel
                     NewTask.HasTransformation),
                 cancellationToken);
 
-            if (WantsJson()) return new JsonResult(new { success = true, id = current.Id });
+            if (WantsJson()) return new JsonResult(new { success = true, id = current.Id, warnings = bindingDiagnostics.Where(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Warning).ToArray() });
             return RedirectToPage("/OrchestrationStages/Details", new { area = "OrchestratorDesign", orchestrationId, versionId, stageId = NewTask.StageId });
         }
 
@@ -289,7 +295,7 @@ public sealed class DetailsModel : PageModel
                 true),
             cancellationToken);
 
-        if (WantsJson()) return new JsonResult(new { success = true, id = createdId });
+        if (WantsJson()) return new JsonResult(new { success = true, id = createdId, warnings = bindingDiagnostics.Where(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Warning).ToArray() });
         return RedirectToPage("/OrchestrationStages/Details", new { area = "OrchestratorDesign", orchestrationId, versionId, stageId = NewTask.StageId });
     }
 
@@ -712,6 +718,44 @@ public sealed class DetailsModel : PageModel
         {
             ErrorMessage = ex.Message;
         }
+    }
+
+    /// <summary>Validates raw active task references before normalization or service operations.</summary>
+    private IReadOnlyList<BindingReferenceDiagnostic> ValidateTaskBindingInputs()
+    {
+        var validator = new BindingReferenceValidator();
+        var diagnostics = new List<BindingReferenceDiagnostic>();
+        if (ResolveTaskKind(ParseEnum(NewTask.Kind, TaskKind.Messaging)) == TaskKind.Messaging)
+        {
+            diagnostics.AddRange(validator.Validate(new("NewTask.MessagingTopic", NewTask.MessagingTopic)));
+            if (NewTask.HasMessagingSchemaValidation || !string.IsNullOrWhiteSpace(NewTask.MessagingSchemaContractKey))
+                diagnostics.AddRange(validator.Validate(new("NewTask.MessagingSchemaContractKey", NewTask.MessagingSchemaContractKey)));
+        }
+        if (NewTask.HasCompensation && ResolveTaskKind(ParseEnum(NewTask.CompensationKind, TaskKind.Messaging)) == TaskKind.Messaging)
+        {
+            diagnostics.AddRange(validator.Validate(new("NewTask.CompensationMessagingTopic", NewTask.CompensationMessagingTopic)));
+            if (NewTask.HasCompensationMessagingSchemaValidation || !string.IsNullOrWhiteSpace(NewTask.CompensationMessagingSchemaContractKey))
+                diagnostics.AddRange(validator.Validate(new("NewTask.CompensationMessagingSchemaContractKey", NewTask.CompensationMessagingSchemaContractKey)));
+        }
+        return diagnostics;
+    }
+
+    /// <summary>Returns AJAX validation failures as field diagnostics instead of successful HTML.</summary>
+    private BadRequestObjectResult InvalidTaskInputResponse(IReadOnlyList<BindingReferenceDiagnostic> diagnostics)
+    {
+        var errors = diagnostics.Where(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Error).ToList();
+        var bindingFields = errors.Select(error => error.FieldPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var state in ModelState)
+        {
+            var path = string.IsNullOrWhiteSpace(state.Key) ? "NewTask"
+                : state.Key.Equals("NewTask", StringComparison.OrdinalIgnoreCase) || state.Key.StartsWith("NewTask.", StringComparison.OrdinalIgnoreCase)
+                    ? state.Key : "NewTask." + state.Key;
+            if (bindingFields.Contains(path)) continue;
+            foreach (var error in state.Value.Errors)
+                errors.Add(new(path, "TaskInputInvalid", string.IsNullOrWhiteSpace(error.ErrorMessage)
+                    ? "Review this field." : error.ErrorMessage, BindingDiagnosticSeverity.Error));
+        }
+        return BadRequest(new { message = "Review the highlighted task fields.", fieldErrors = errors.ToArray() });
     }
 
     private void ValidateTaskInput()

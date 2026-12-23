@@ -3,7 +3,7 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Pelican.Mediator;
 
 /// <summary>Mediator-backed application service for independent lifecycle reviews.</summary>
-public sealed class OrchestrationVersionReviewApplicationService : IOrchestrationVersionReviewApplicationService
+public sealed class OrchestrationVersionReviewApplicationService : IOrchestrationVersionReviewDiagnosticApplicationService
 {
     private readonly IMediator _mediator;
 
@@ -12,6 +12,16 @@ public sealed class OrchestrationVersionReviewApplicationService : IOrchestratio
 
     public Task<string> Request(RequestOrchestrationVersionReviewCommand command, CancellationToken cancellationToken = default)
         => _mediator.Send(command, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<OrchestrationVersionReviewResult<string>> RequestWithDiagnostics(
+        RequestOrchestrationVersionReviewCommand command, CancellationToken cancellationToken = default)
+        => _mediator.Send(new RequestOrchestrationVersionReviewWithDiagnosticsCommand(command), cancellationToken);
+
+    /// <inheritdoc />
+    public Task<OrchestrationVersionReviewResult<bool>> ApplyWithDiagnostics(
+        ApplyOrchestrationVersionReviewCommand command, CancellationToken cancellationToken = default)
+        => _mediator.Send(new ApplyOrchestrationVersionReviewWithDiagnosticsCommand(command), cancellationToken);
 
     public Task<bool> Approve(ApproveOrchestrationVersionReviewCommand command, CancellationToken cancellationToken = default)
         => _mediator.Send(command, cancellationToken);
