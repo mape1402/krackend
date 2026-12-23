@@ -1872,10 +1872,6 @@ public sealed class DetailsModel : PageModel
         task.Key = key;
         task.Name = overview.Name;
         task.Notes = overview.Notes;
-        if (plan.Relations.All(relation => relation.CompensationTaskId != task.Id))
-            task.InsertBeforeForwardTaskId = ParseOptionalId(request.InsertBeforeForwardTaskId);
-        else
-            task.InsertBeforeForwardTaskId = null;
         task.Kind = TaskKind.Messaging;
         var configurationError = ValidateCompensationTaskConfiguration(request, task.Kind);
         if (configurationError is not null) return BadRequest(configurationError);
@@ -1918,6 +1914,9 @@ public sealed class DetailsModel : PageModel
                 ActivationPolicy = ParseEnum(request.ActivationPolicy, CompensationActivationPolicy.AnyCompleted)
             });
         }
+        task.InsertBeforeForwardTaskId = plan.Relations.Any(relation => relation.CompensationTaskId == task.Id)
+            ? null
+            : ParseOptionalId(request.InsertBeforeForwardTaskId);
         NormalizeCompensationTaskOrder(stage);
         var applied = new
         {

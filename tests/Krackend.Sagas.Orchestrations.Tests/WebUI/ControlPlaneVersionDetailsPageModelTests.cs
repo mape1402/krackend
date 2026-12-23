@@ -27,6 +27,57 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 /// <summary>Verifies version designer mutations and bounded save response contracts.</summary>
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    /// <summary>Applies standalone placement using the relations submitted by this save.</summary>
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, false)]
+    public async Task CompensationTaskPlacementUsesTheSavedRelationSet(bool editing, bool previousRelation, bool submittedRelation)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = editing ? CreateCompensationTask(stage, "old") : null;
+        var forwardTask = Id.New(); var before = Id.New();
+        if (previousRelation)
+            plan.Relations.Add(new CompensationRelation
+            {
+                Id = Id.New(), CompensationPlanId = plan.Id, CompensationTaskId = task!.Id,
+                ForwardElementType = ForwardElementType.Task, ForwardElementId = forwardTask
+            });
+        var context = CreateCompensationContext(plan);
+        Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            TaskId = task?.Id.ToString() ?? "", Key = "recovery.placement", Topic = "commands.recover",
+            InsertBeforeForwardTaskId = before.ToString(),
+            Relations = submittedRelation ? new List<string> { $"Task:{forwardTask}" } : new List<string>()
+        }));
+        var saved = Assert.Single(stage.TaskDefinitions);
+        Assert.Equal(submittedRelation ? null : (Id?)before, saved.InsertBeforeForwardTaskId);
+        Assert.Equal(submittedRelation ? 1 : 0, plan.Relations.Count(relation => relation.CompensationTaskId == saved.Id));
+    }
+
+    /// <summary>Changing one task's links preserves another task's standalone placement.</summary>
+    [Fact]
+    public async Task CompensationTaskPlacementDoesNotChangeAnotherTask()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = CreateCompensationTask(stage, "changed");
+        var other = CreateCompensationTask(stage, "unchanged");
+        var before = Id.New(); other.InsertBeforeForwardTaskId = before;
+        var context = CreateCompensationContext(plan);
+        Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            TaskId = task.Id.ToString(), Key = "changed", Topic = "commands.recover", InsertBeforeForwardTaskId = Id.New().ToString(),
+            Relations = new List<string> { $"Task:{Id.New()}" }
+        }));
+        Assert.Null(task.InsertBeforeForwardTaskId);
+        Assert.Equal(before, other.InsertBeforeForwardTaskId);
+    }
+
     /// <summary>Reports the built schema key with the existing .NET trimming and case semantics.</summary>
     [Theory]
     [InlineData(" Commands.UnDo ", "Commands.UnDo", true, true, false)]
