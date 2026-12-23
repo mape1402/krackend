@@ -14,7 +14,7 @@ removing membership use the same receipt. Other tasks' membership does not
 contribute. Groups absent from the selected stage retain the existing bad-request
 path; this does not establish transactionality or absence of in-memory effects.
 
-The modern compensation-task callback now requires all sixteen bounded
+The modern compensation-task callback now requires all seventeen bounded
 receipts. Group identity and mode must match the same serialized request, with
 the actual returned task/stage/version IDs. It does not approximate ULID parsing
 or normalize an unexpected server response. A missing, older, noncanonical or

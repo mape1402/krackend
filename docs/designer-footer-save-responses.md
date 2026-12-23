@@ -1,13 +1,10 @@
 # Modern editor footer JSON responses
 
-The messaging schema control receipt in designer-compensation-task-schema-controls.md
-brings the combined current client requirement to sixteen, including targets in
-designer-compensation-task-targets.md and group membership in
-designer-compensation-task-group.md and activation in
-designer-compensation-task-activation.md and delay in
-designer-compensation-task-timeout-reconcile-delay.md, controls in
-designer-compensation-task-timeout-reconcile-controls.md and action/wait in
-designer-compensation-task-timeout-response.md. Reconcile codes remain separate.
+The compensation-task callback requires seventeen bounded receipts, including
+the schema version in designer-compensation-task-schema-version.md. Messaging
+schema controls, relation targets, group membership, activation, retry and
+timeout contracts retain their independent scopes in the associated documents.
+Reconcile and ordinary retry-code consumer contracts remain separate work.
 
 Compensation tasks additionally require the timeout mode/applicable failure-code
 receipt in designer-compensation-task-timeout-behavior.md. That receipt remains

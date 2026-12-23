@@ -2033,6 +2033,12 @@ public sealed class DetailsModel : PageModel
             isValidationEnabled = messagingConfiguration.SchemaBinding?.IsValidationEnabled,
             strictMode = messagingConfiguration.SchemaBinding?.StrictMode
         };
+        var schemaVersionApplied = new
+        {
+            contract = "compensation-task-schema-version-v1", applied.id, applied.stageId, applied.versionId,
+            hasSchemaBinding = messagingConfiguration.SchemaBinding is not null,
+            contractVersion = messagingConfiguration.SchemaBinding?.ContractVersion.ToString()
+        };
         var validationApplied = new
         {
             contract = "compensation-task-validation-v1", applied.id, applied.stageId, applied.versionId,
@@ -2044,7 +2050,7 @@ public sealed class DetailsModel : PageModel
             responseValidationErrorCode = messagingConfiguration.ResponseValidation?.ErrorCode ?? string.Empty
         };
         await _compensationPlanRepository.Upsert(plan, cancellationToken);
-        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied, validationApplied, messagingApplied, retryApplied, retryDelayApplied, retryCodesApplied, timeoutApplied, timeoutBehaviorApplied, timeoutResponseApplied, timeoutReconcileApplied, timeoutReconcileDelayApplied, activationApplied, groupApplied, relationTargetsApplied, schemaControlsApplied });
+        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied, validationApplied, messagingApplied, retryApplied, retryDelayApplied, retryCodesApplied, timeoutApplied, timeoutBehaviorApplied, timeoutResponseApplied, timeoutReconcileApplied, timeoutReconcileDelayApplied, activationApplied, groupApplied, relationTargetsApplied, schemaControlsApplied, schemaVersionApplied });
     }
 
     /// <summary>Creates a parallel lane in one compensation stage.</summary>

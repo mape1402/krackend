@@ -21,10 +21,10 @@ unsupported selections before a possible write.
 
 Group membership is independently acknowledged in designer-compensation-task-group.md;
 target identities/order are acknowledged in designer-compensation-task-targets.md.
-All sixteen current bounded client receipts are required. Older or mismatched
+All seventeen current bounded client receipts are required. Older or mismatched
 responses retain drafts and possible-write reload/reconciliation without
 projection, close, success or automatic retry. Every activation member is tested
-independently with the other fifteen valid receipts. Policy arrays must be arrays
+independently with the other sixteen valid receipts. Policy arrays must be arrays
 with the exact count and matching values; a mixed row cannot be silently accepted.
 Existing pending/context/owner, strict JSON, newer-field and projection/history
 fences remain. This is not whole-form captured clean acknowledgement.

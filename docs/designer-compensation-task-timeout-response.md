@@ -14,7 +14,7 @@ policy return null action. Only Wait exposes wait ticks. Reconcile, Fail and
 absent policy return null wait ticks, leaving unused raw controls unacknowledged.
 The existing builder clamps Wait to one second and uses TimeSpan.FromSeconds.
 The client captures action and wait controls once, retains the existing blank
-wait default of sixteen seconds, checks active Wait finite/range constraints,
+wait default of seventeen seconds, checks active Wait finite/range constraints,
 and compares exact tick text with the same serialized body. Its full-digit,
 fraction truncation and maximum-boundary conversion follows the separately
 qualified duration contract; no raw value is rewritten or JSON tick double used.
@@ -37,10 +37,10 @@ server parsing are unchanged. This closes that option-list inconsistency; the
 forward-task captured-save and inactive/legacy-input lifecycle remain separate
 qualification work.
 
-All sixteen current bounded client receipts are required. Every new member and
+All seventeen current bounded client receipts are required. Every new member and
 identity must match. An older or mismatched response retains draft/
 possible-write reconciliation without projection, close or success. Every
-negative test supplies the other fifteen valid receipts, independently of the
+negative test supplies the other sixteen valid receipts, independently of the
 mutated receipt. Existing owner/context, pending, first-transport checkpoint,
 newer-field, strict JSON, matched projections and generic history fences remain.
 No whole-form clean acknowledgement is introduced.

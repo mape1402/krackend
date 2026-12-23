@@ -1588,12 +1588,21 @@
             if (requestedRelations.length && !['AnyCompleted', 'AllCompleted'].includes(requestedActivation))
                 throw new Error('Select a supported compensation activation policy.');
             syncSchemaBindings();
+            const requestedSchemaValidation = messagingSchema.state.value;
+            const requestedSchemaKey = messagingContract.value;
+            const requestedSchemaVersion = messagingContractVersion.value;
+            const requestedSchemaBinding = requestedSchemaValidation
+                || /[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u.test(requestedSchemaKey);
+            if (requestedSchemaBinding && requestedSchemaVersion !== ''
+                && (!/^\d+\.\d+\.\d+$/.test(requestedSchemaVersion)
+                    || requestedSchemaVersion.split('.').some(part => !Number.isSafeInteger(Number(part)) || Number(part) > 2147483647)))
+                throw new Error('Capture a schema contract version with three whole-number parts between 0 and 2147483647.');
             await postEditorJson(workspace.dataset.saveCompensationTaskUrl, {
                 orchestrationId, versionId, stageId, taskId, key: key.value, name: name.value,
                 notes: notes.value, taskKind: taskKind.value, dispatchType: dispatch.value,
                 topic: topic.value, routingScope: routingScope.value, messagingVersion: version.value,
-                hasMessagingSchemaValidation: messagingSchema.state.value, messagingSchemaContractKey: messagingContract.value,
-                messagingSchemaContractVersion: messagingContractVersion.value, messagingSchemaRegistryProviderId: messagingProvider.value,
+                hasMessagingSchemaValidation: requestedSchemaValidation, messagingSchemaContractKey: requestedSchemaKey,
+                messagingSchemaContractVersion: requestedSchemaVersion, messagingSchemaRegistryProviderId: messagingProvider.value,
                 messagingSchemaStrictMode: messagingStrict.checked,
                 httpBaseUrlVariableRef: httpBase.value, httpRelativePath: httpPath.value, httpMethod: httpMethod.value,
                 httpExpectedStatusCodes: httpStatuses.value, httpAllowSyncResponse: httpSync.checked,
@@ -1726,7 +1735,13 @@
                     && result.schemaControlsApplied.hasSchemaValidation === sent.hasMessagingSchemaValidation
                     && result.schemaControlsApplied.hasSchemaBinding === hasSchemaBinding
                     && result.schemaControlsApplied.isValidationEnabled === (hasSchemaBinding ? sent.hasMessagingSchemaValidation : null)
-                    && result.schemaControlsApplied.strictMode === (hasSchemaBinding ? sent.messagingSchemaStrictMode : null);
+                    && result.schemaControlsApplied.strictMode === (hasSchemaBinding ? sent.messagingSchemaStrictMode : null)
+                    && result.schemaVersionApplied?.contract === 'compensation-task-schema-version-v1'
+                    && result.schemaVersionApplied.id === result.id && result.schemaVersionApplied.stageId === applied.stageId
+                    && result.schemaVersionApplied.versionId === applied.versionId
+                    && result.schemaVersionApplied.hasSchemaBinding === hasSchemaBinding
+                    && result.schemaVersionApplied.contractVersion === (hasSchemaBinding
+                        ? sent.messagingSchemaContractVersion === '' ? '1.0.0' : sent.messagingSchemaContractVersion.split('.').map(Number).join('.') : null);
             });
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);

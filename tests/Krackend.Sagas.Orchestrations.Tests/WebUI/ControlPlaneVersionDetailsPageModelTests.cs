@@ -27,6 +27,88 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 /// <summary>Verifies version designer mutations and bounded save response contracts.</summary>
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    /// <summary>Declares the actual schema contract version, including unchanged legacy parsing and fallback.</summary>
+    [Theory]
+    [InlineData("2.4.6", "2.4.6", false)]
+    [InlineData("02.004.006", "2.4.6", true)]
+    [InlineData("", "1.0.0", false)]
+    [InlineData("broken", "1.0.0", true)]
+    [InlineData("1..2.3", "1.2.3", false)]
+    [InlineData("-2.3.-4", "0.3.0", true)]
+    [InlineData("2147483647.0.1", "2147483647.0.1", false)]
+    [InlineData("2147483648.0.1", "1.0.0", true)]
+    [InlineData(" +1 . 2 . 3 ", "1.2.3", false)]
+    public async Task CompensationTaskDeclaresItsBuiltSchemaVersion(string selection, string expected, bool editing)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = editing ? CreateCompensationTask(stage, "old") : null;
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            TaskId = task?.Id.ToString() ?? "", Key = "recovery.key", Topic = "commands.recover",
+            HasMessagingSchemaValidation = true, MessagingSchemaContractKey = "commands.undo", MessagingSchemaContractVersion = selection
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("schemaVersionApplied");
+        Assert.Equal(6, applied.EnumerateObject().Count());
+        Assert.Equal("compensation-task-schema-version-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.True(applied.GetProperty("hasSchemaBinding").GetBoolean());
+        Assert.Equal(expected, applied.GetProperty("contractVersion").GetString());
+    }
+
+    /// <summary>Does not acknowledge an unused raw schema version when the saved task has no binding.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CompensationTaskWithoutBindingHasNoEffectiveSchemaVersion(bool editing)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = editing ? CreateCompensationTask(stage, "old") : null;
+        if (task?.Configuration is MessagingTaskConfiguration previous)
+            previous.SchemaBinding = new SchemaBinding { ElementType = ElementType.Task, ElementId = task.Id,
+                ContractId = Id.New(), ContractKey = "previous", ContractVersion = new SemanticVersion(9, 0, 0) };
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            TaskId = task?.Id.ToString() ?? "", Key = "recovery.key", Topic = "commands.recover",
+            HasMessagingSchemaValidation = false, MessagingSchemaContractKey = "", MessagingSchemaContractVersion = "unused"
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("schemaVersionApplied");
+        Assert.False(applied.GetProperty("hasSchemaBinding").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, applied.GetProperty("contractVersion").ValueKind);
+    }
+
+    /// <summary>Copies the actual schema version before request and binding mutation across repository awaits.</summary>
+    [Fact]
+    public async Task CompensationTaskSchemaVersionRetainsItsCapturedScopeAcrossAwaits()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasMessagingSchemaValidation = true,
+            MessagingSchemaContractKey = "commands.undo", MessagingSchemaContractVersion = "02.004.006"
+        };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        { request.MessagingSchemaContractVersion = "9.9.9"; return Task.FromResult(plan); });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            var configuration = Assert.IsType<MessagingTaskConfiguration>(Assert.Single(stage.TaskDefinitions).Configuration);
+            configuration.SchemaBinding.ContractVersion = new SemanticVersion(9, 9, 9); configuration.SchemaBinding = null;
+            return Task.CompletedTask;
+        });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        Assert.Equal("2.4.6", document.RootElement.GetProperty("schemaVersionApplied").GetProperty("contractVersion").GetString());
+    }
+
     /// <summary>Declares actual messaging schema presence, validation and strictness without acknowledging other binding fields.</summary>
     [Theory]
     [InlineData(false, "", false, false, false)]
