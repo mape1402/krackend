@@ -117,7 +117,7 @@ public sealed class DistributionEnvironmentsPageModelTests
     }
 
     [Fact]
-    public async Task OnPostUpsertCapturesServiceErrorsAsPageMessages()
+    public async Task OnPostUpsertPropagatesUnexpectedServiceErrors()
     {
         var service = Substitute.For<IDistributionEnvironmentApplicationService>();
         service
@@ -132,12 +132,9 @@ public sealed class DistributionEnvironmentsPageModelTests
             IsEnabled = false
         };
 
-        var result = await model.OnPostUpsertAsync();
-
-        Assert.IsType<RedirectToPageResult>(result);
-        Assert.Equal("Environment save failed", model.TempData["OrchestratorMessage.Title"]);
-        Assert.Equal("duplicate code", model.TempData["OrchestratorMessage.Body"]);
-        Assert.Equal("error", model.TempData["OrchestratorMessage.Type"]);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => model.OnPostUpsertAsync());
+        Assert.Equal("duplicate code", error.Message);
+        Assert.Null(model.TempData["OrchestratorMessage.Title"]);
     }
 
     private static IndexModel CreateModel(IDistributionEnvironmentApplicationService service)

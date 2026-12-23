@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
 using Krackend.Sagas.Orchestrations.WebUI.Shell.Authentication;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Validation;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Security.Areas.OrchestratorSecurity.Pages.Teams;
 
@@ -99,18 +100,27 @@ public sealed class IndexModel : PageModel
             return Page();
         }
 
-        var isCreate = string.IsNullOrWhiteSpace(Input.TeamId);
-        var teamId = await _service.Upsert(new UpsertTeamCommand(
-            Input.TeamId,
-            Input.Key.Trim(),
-            Input.DisplayName.Trim(),
-            Input.Description?.Trim() ?? string.Empty,
-            User.GetOrchestratorActor()), cancellationToken);
-        if (string.IsNullOrWhiteSpace(teamId)) throw new InvalidOperationException("Team upsert did not return a resource ID.");
-        if (PageContext?.HttpContext is { } httpContext)
+        try
         {
-            httpContext.Items["Krackend.ControlPlane.OperationAuditResourceId"] = teamId;
-            httpContext.Items["Krackend.ControlPlane.OperationAuditAction"] = isCreate ? "create" : "edit";
+            var isCreate = string.IsNullOrWhiteSpace(Input.TeamId);
+            var teamId = await _service.Upsert(new UpsertTeamCommand(
+                Input.TeamId,
+                Input.Key.Trim(),
+                Input.DisplayName.Trim(),
+                Input.Description?.Trim() ?? string.Empty,
+                User.GetOrchestratorActor()), cancellationToken);
+            if (string.IsNullOrWhiteSpace(teamId)) throw new InvalidOperationException("Team upsert did not return a resource ID.");
+            if (PageContext?.HttpContext is { } httpContext)
+            {
+                httpContext.Items["Krackend.ControlPlane.OperationAuditResourceId"] = teamId;
+                httpContext.Items["Krackend.ControlPlane.OperationAuditAction"] = isCreate ? "create" : "edit";
+            }
+        }
+        catch (FluentValidation.ValidationException error)
+        {
+            ModelState.AddValidationFailures(error.Errors, nameof(Input));
+            await LoadAsync(cancellationToken);
+            return Page();
         }
 
         return RedirectToPage();

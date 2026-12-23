@@ -15,6 +15,7 @@ public interface IDistributionEnvironmentRepository
     /// <param name="environment">Environment to create.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     /// <returns>A task that completes when the environment has been stored.</returns>
+    /// <exception cref="DuplicateDistributionEnvironmentCodeException">Another environment already uses the code.</exception>
     Task Create(DistributionEnvironment environment, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -23,6 +24,7 @@ public interface IDistributionEnvironmentRepository
     /// <param name="environment">Environment to update.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     /// <returns>A task that completes when the environment has been updated.</returns>
+    /// <exception cref="DuplicateDistributionEnvironmentCodeException">Another environment already uses the code.</exception>
     Task Update(DistributionEnvironment environment, CancellationToken cancellationToken = default);
 
     /// <summary>

@@ -9,6 +9,7 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
+/// <summary>Checks environment service mapping and repository persistence contracts.</summary>
 public sealed class DistributionEnvironmentTests
 {
     [Fact]
@@ -106,9 +107,9 @@ public sealed class DistributionEnvironmentTests
         Assert.Equal(2, page.TotalRows);
         Assert.Equal("Alpha", Assert.Single(page.Rows).Name);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => repository.Create(Environment("Alpha Duplicate", "alpha")));
+        await Assert.ThrowsAsync<DuplicateDistributionEnvironmentCodeException>(() => repository.Create(Environment("Alpha Duplicate", "alpha")));
         beta.Code = "alpha";
-        await Assert.ThrowsAsync<InvalidOperationException>(() => repository.Update(beta));
+        await Assert.ThrowsAsync<DuplicateDistributionEnvironmentCodeException>(() => repository.Update(beta));
     }
 
     private static ServiceProvider CreateProvider()

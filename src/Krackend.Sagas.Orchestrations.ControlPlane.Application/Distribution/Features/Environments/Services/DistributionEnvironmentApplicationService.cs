@@ -1,3 +1,5 @@
+using FluentValidation;
+using FluentValidation.Results;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.Distribution.Core;
@@ -32,19 +34,33 @@ public sealed class DistributionEnvironmentApplicationService : IDistributionEnv
             ? await _repository.GetById(new Id(parsedUlid), cancellationToken)
             : null;
 
+        var code = input.Code.Trim();
+        var duplicate = await _repository.GetByCode(code, cancellationToken);
+        if (duplicate is not null && (!isUpdate || duplicate.Id != new Id(parsedUlid)))
+        {
+            throw CreateDuplicateCodeFailure(code);
+        }
+
         var environment = new DistributionEnvironment
         {
             Id = isUpdate ? new Id(parsedUlid) : Id.New(),
             Name = input.Name.Trim(),
-            Code = input.Code.Trim(),
+            Code = code,
             Description = input.Description?.Trim() ?? string.Empty,
             IsEnabled = input.IsEnabled,
             CreatedAtUtc = existing?.CreatedAtUtc ?? DateTime.UtcNow,
             UpdatedAtUtc = DateTime.UtcNow
         };
 
-        if (isUpdate) await _repository.Update(environment, cancellationToken);
-        else await _repository.Create(environment, cancellationToken);
+        try
+        {
+            if (isUpdate) await _repository.Update(environment, cancellationToken);
+            else await _repository.Create(environment, cancellationToken);
+        }
+        catch (DuplicateDistributionEnvironmentCodeException conflict)
+        {
+            throw CreateDuplicateCodeFailure(conflict.Code);
+        }
 
         return environment.Id.ToString();
     }
@@ -67,6 +83,10 @@ public sealed class DistributionEnvironmentApplicationService : IDistributionEnv
     /// <inheritdoc />
     public async Task<ApplicationPagedResult<DistributionEnvironmentModel>> SearchEnabled(ApplicationPagedSettings settings, string search, CancellationToken cancellationToken = default)
         => Map(await _repository.SearchEnabled(new PagedSettings(settings.PageNumber, settings.PageSize, [], []), search, cancellationToken));
+
+    private static ValidationException CreateDuplicateCodeFailure(string code)
+        => new([new ValidationFailure(nameof(UpsertDistributionEnvironmentInput.Code),
+            $"Environment code '{code}' is already registered.") { ErrorCode = "DuplicateCode" }]);
 
     private static ApplicationPagedResult<DistributionEnvironmentModel> Map(PagedResult<DistributionEnvironment> result)
     {

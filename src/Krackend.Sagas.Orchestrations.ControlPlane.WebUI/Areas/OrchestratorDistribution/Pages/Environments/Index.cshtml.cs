@@ -1,23 +1,29 @@
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Validation;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Distribution;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Distribution.Areas.OrchestratorDistribution.Pages.Environments;
 
+/// <summary>Edits distribution environments while preserving invalid form capture.</summary>
 public sealed class IndexModel : PageModel
 {
     private readonly IDistributionEnvironmentApplicationService _service;
 
+    /// <summary>Initializes the page with its environment application service.</summary>
     public IndexModel(IDistributionEnvironmentApplicationService service)
     {
         _service = service;
     }
 
+    /// <summary>Gets or sets the submitted environment form.</summary>
     [BindProperty]
     public EnvironmentInput Input { get; set; } = new();
 
+    /// <summary>Displays the environment catalog.</summary>
     public void OnGet() { }
 
+    /// <summary>Loads one catalog page.</summary>
     public async Task<IActionResult> OnGetListAsync([FromQuery(Name = "page")] int page = 1, int pageSize = 25,
         string search = null, string sort = null, bool descending = false, CancellationToken cancellationToken = default)
     {
@@ -49,6 +55,7 @@ public sealed class IndexModel : PageModel
         }
     }
 
+    /// <summary>Saves valid input or returns field failures with the submitted values.</summary>
     public async Task<IActionResult> OnPostUpsertAsync(CancellationToken cancellationToken = default)
     {
         if (!ModelState.IsValid)
@@ -66,9 +73,10 @@ public sealed class IndexModel : PageModel
                 Input.IsEnabled), cancellationToken);
             SetMessage("Environment saved", "The distribution environment was saved.", "success");
         }
-        catch (Exception ex)
+        catch (FluentValidation.ValidationException error)
         {
-            SetMessage("Environment save failed", ex.Message, "error");
+            ModelState.AddValidationFailures(error.Errors, nameof(Input));
+            return Page();
         }
 
         return RedirectToPage();

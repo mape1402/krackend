@@ -6,6 +6,7 @@
 @model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Distribution.Areas.OrchestratorDistribution.Pages.Environments.IndexModel
 @{
     ViewData["Title"] = "Environments";
+    ViewData["OrchestratorInlineValidation"] = true;
 }
 
 <div class="od-create-floating">@await Component.InvokeAsync("ZoorceFloatingActionButton", new ZoorceFloatingActionButtonOptions { Id = "createEnvironmentButton", Label = "Create environment", Icon = "+" })</div>
@@ -54,6 +55,13 @@
 <script>
 (() => {
     const modalElement = document.getElementById('environmentModal');
+    const restoreInvalidForm = @((!ViewData.ModelState.IsValid && Microsoft.AspNetCore.Http.HttpMethods.IsPost(Request.Method)).ToString().ToLowerInvariant());
+    if (restoreInvalidForm) {
+        const editing = Boolean(document.getElementById('environmentIdInput')?.value);
+        document.getElementById('environmentModal-title').textContent = editing ? 'Edit environment' : 'Create environment';
+        document.getElementById('environmentSubmitButton').textContent = editing ? 'Save' : 'Create';
+        modalElement?.open?.();
+    }
 
     const setValue = (id, value) => {
         const element = document.getElementById(id);

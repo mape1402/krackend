@@ -2,6 +2,8 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.ButterMorph;
 
 using System.Text.RegularExpressions;
 using System.Text.Json;
+using FluentValidation;
+using global::ButterMorph.Abstractions;
 using global::ButterMorph.SchemaDesign;
 using global::ButterMorph.Web.Razor;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
@@ -121,12 +123,12 @@ public sealed class MetadataDescriptorButterMorphSchemaDesignerHost : IButterMor
         var hasSourceKeyMetadata = TryResolveSourceKey(definition, out var sourceKey);
         if (string.IsNullOrWhiteSpace(key))
         {
-            return CreateSaveFailure("Metadata key is required.");
+            return CreateSaveFailure("Metadata key is required.", nameof(definition.Key), "Required");
         }
 
         if (!KeyPattern.IsMatch(key))
         {
-            return CreateSaveFailure("Metadata key must use letters or numbers separated only by underscores, starting with a letter.");
+            return CreateSaveFailure("Metadata key must use letters or numbers separated only by underscores, starting with a letter.", nameof(definition.Key), "InvalidFormat");
         }
 
         var jsonSchema = BuildJsonSchema(definition, out var schemaError);
@@ -165,9 +167,24 @@ public sealed class MetadataDescriptorButterMorphSchemaDesignerHost : IButterMor
                 definition.Description?.Trim() ?? string.Empty,
                 jsonSchema));
         }
-        catch (InvalidOperationException exception)
+        catch (ValidationException exception)
         {
-            return CreateSaveFailure(exception.Message);
+            var diagnostics = exception.Errors.Select(failure => new DiagnosticEntry
+            {
+                Code = failure.ErrorCode,
+                Message = failure.ErrorMessage,
+                Path = failure.PropertyName == nameof(UpsertMetadataDescriptorCommand.SourceKey)
+                    ? $"Metadata.{SourceKeyMetadataKey}"
+                    : failure.PropertyName,
+                Severity = "Error"
+            }).ToArray();
+            return new ButterMorphPayloadSchemaDesignerSaveResult
+            {
+                Succeeded = false,
+                Message = diagnostics.Length == 0 ? "Metadata schema could not be saved."
+                    : string.Join(" ", diagnostics.Select(value => value.Message).Distinct()),
+                Diagnostics = diagnostics
+            };
         }
 
         return new ButterMorphPayloadSchemaDesignerSaveResult
@@ -336,11 +353,13 @@ public sealed class MetadataDescriptorButterMorphSchemaDesignerHost : IButterMor
             IsSystem = false
         };
 
-    private static ButterMorphPayloadSchemaDesignerSaveResult CreateSaveFailure(string message)
+    private static ButterMorphPayloadSchemaDesignerSaveResult CreateSaveFailure(string message, string field = null, string code = null)
         => new()
         {
             Succeeded = false,
-            Message = string.IsNullOrWhiteSpace(message) ? "Metadata schema could not be saved." : message
+            Message = string.IsNullOrWhiteSpace(message) ? "Metadata schema could not be saved." : message,
+            Diagnostics = string.IsNullOrWhiteSpace(field) ? []
+                : [new DiagnosticEntry { Path = field, Code = code ?? "Validation", Message = message, Severity = "Error" }]
         };
 
     private static string BuildDiagnosticsMessage(IEnumerable<object> diagnostics)

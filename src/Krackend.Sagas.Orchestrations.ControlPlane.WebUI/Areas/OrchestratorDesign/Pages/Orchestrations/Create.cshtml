@@ -2,9 +2,11 @@
 @model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Orchestrations.CreateModel
 @{
     ViewData["Title"] = "Create orchestration";
+    ViewData["OrchestratorInlineValidation"] = HttpContext.Request.Method == "POST" && !ViewData.ModelState.IsValid;
 }
 
 <form method="post" class="od-form-shell" data-orchestrator-validate="true" data-orchestrator-busy="true" data-busy-title="Creating orchestration" data-busy-message="Design is validating and storing the orchestration.">
+    <div asp-validation-summary="All" class="text-danger" role="alert"></div>
     <div class="row g-3">
         <div class="col-md-6 position-relative">
             <label asp-for="Input.Key" class="z-form-label"></label>
@@ -33,14 +35,17 @@
         <div class="col-12">
             <label asp-for="Input.Description" class="z-form-label"></label>
             <textarea asp-for="Input.Description" rows="3" class="z-form-input"></textarea>
+            <span asp-validation-for="Input.Description" class="text-danger"></span>
         </div>
         <div class="col-12">
             <label asp-for="Input.Tags" class="z-form-label"></label>
             <input asp-for="Input.Tags" class="z-form-input" />
+            <span asp-validation-for="Input.Tags" class="text-danger"></span>
         </div>
         <div class="col-md-6">
             <label asp-for="Input.CreatedBy" class="z-form-label"></label>
             <input asp-for="Input.CreatedBy" class="z-form-input" />
+            <span asp-validation-for="Input.CreatedBy" class="text-danger"></span>
         </div>
     </div>
 

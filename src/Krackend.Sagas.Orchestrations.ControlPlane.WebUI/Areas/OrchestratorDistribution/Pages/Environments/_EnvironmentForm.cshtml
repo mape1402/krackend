@@ -1,6 +1,7 @@
 @model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Distribution.Areas.OrchestratorDistribution.Pages.Environments.IndexModel
 
 <form id="environmentForm" method="post" asp-page-handler="Upsert" data-orchestrator-validate="true" data-orchestrator-busy="true" data-busy-title="Saving environment" data-busy-message="Control Plane is storing the environment.">
+    <div asp-validation-summary="All" class="text-danger" role="alert"></div>
     <input asp-for="Input.EnvironmentId" type="hidden" id="environmentIdInput" />
     <div class="mb-3">
         <label asp-for="Input.Name" class="z-form-label"></label>

@@ -2,16 +2,20 @@
 
 <form id="domainForm" method="post" asp-page-handler="Upsert" data-orchestrator-validate="true" data-orchestrator-busy="true" data-busy-title="Saving domain" data-busy-message="Design is validating and storing the domain.">
     <input asp-for="Input.DomainId" type="hidden" id="domainIdInput" />
+    <div asp-validation-summary="All" class="text-danger" role="alert"></div>
     <div class="mb-2">
         <label asp-for="Input.Key" class="z-form-label"></label>
         <input asp-for="Input.Key" class="z-form-input" id="domainKeyInput" data-orchestrator-key="true" />
+        <span asp-validation-for="Input.Key" class="text-danger"></span>
     </div>
     <div class="mb-2">
         <label asp-for="Input.DisplayName" class="z-form-label"></label>
         <input asp-for="Input.DisplayName" class="z-form-input" id="domainDisplayNameInput" />
+        <span asp-validation-for="Input.DisplayName" class="text-danger"></span>
     </div>
     <div class="mb-2">
         <label asp-for="Input.Description" class="z-form-label"></label>
         <textarea asp-for="Input.Description" class="z-form-input" rows="3" id="domainDescriptionInput"></textarea>
+        <span asp-validation-for="Input.Description" class="text-danger"></span>
     </div>
 </form>

@@ -6,6 +6,8 @@
 @model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Domains.IndexModel
 @{
     ViewData["Title"] = "Domains";
+    // Every ModelState error is rendered inside the submitted modal.
+    ViewData["OrchestratorInlineValidation"] = true;
 }
 
 <div class="od-create-floating js-open-domain-modal" data-mode="create">@await Component.InvokeAsync("ZoorceFloatingActionButton", new ZoorceFloatingActionButtonOptions { Id = "createDomainButton", Label = "Create domain", Icon = "+" })</div>
@@ -94,6 +96,18 @@
             keyInput.readOnly = false;
             modalElement.open?.(button);
     });
+
+    @if (HttpContext.Request.Method == "POST" && string.Equals(HttpContext.Request.Query["handler"], "Upsert", StringComparison.OrdinalIgnoreCase) && !ViewData.ModelState.IsValid)
+    {
+        <text>
+        if (idInput.value) {
+            title.textContent = 'Edit domain';
+            submitButton.textContent = 'Save';
+            keyInput.readOnly = true;
+        }
+        modalElement.open?.();
+        </text>
+    }
 })();
 </script>
 <script src="~/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestrator-catalog.js" asp-append-version="true"></script>

@@ -15,6 +15,7 @@ using SecurityPagedResult = Krackend.Sagas.Orchestrations.ControlPlane.Security.
 
 namespace Krackend.Sagas.Orchestrations.Tests.Design;
 
+/// <summary>Checks application handlers, including precise selected-input validation without changing eligibility.</summary>
 public sealed class ControlPlaneApplicationHandlersTests
 {
     [Fact]
@@ -82,12 +83,12 @@ public sealed class ControlPlaneApplicationHandlersTests
         teamRepository.GetById(team.Id, Arg.Any<CancellationToken>()).Returns(team);
         var handler = new CreateOrchestrationDefinitionCommandHandler(definitionRepository, domainRepository, teamRepository);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => handler.Handle(
+        await Assert.ThrowsAsync<FluentValidation.ValidationException>(() => handler.Handle(
             new CreateOrchestrationDefinitionCommand("key", "name", domain.Id.ToString(), "", team.Id.ToString(), [], "operator"),
             CancellationToken.None));
 
         domain.IsActive = true;
-        await Assert.ThrowsAsync<InvalidOperationException>(() => handler.Handle(
+        await Assert.ThrowsAsync<FluentValidation.ValidationException>(() => handler.Handle(
             new CreateOrchestrationDefinitionCommand("key", "name", domain.Id.ToString(), "", team.Id.ToString(), [], "operator"),
             CancellationToken.None));
 

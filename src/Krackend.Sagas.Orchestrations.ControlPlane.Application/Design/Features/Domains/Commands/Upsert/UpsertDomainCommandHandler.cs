@@ -1,3 +1,5 @@
+using FluentValidation;
+using FluentValidation.Results;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Pelican.Mediator;
@@ -33,7 +35,12 @@ public sealed class UpsertDomainCommandHandler : IRequestHandler<UpsertDomainCom
         var duplicate = await _repository.GetByKey(request.Key.Trim(), cancellationToken);
         if (duplicate is not null && !string.Equals(duplicate.Id.ToString(), id, StringComparison.Ordinal))
         {
-            throw new InvalidOperationException($"Domain key '{request.Key}' already exists.");
+            throw new ValidationException([
+                new ValidationFailure(nameof(request.Key), $"Domain key '{request.Key}' already exists.")
+                {
+                    ErrorCode = "DuplicateKey"
+                }
+            ]);
         }
 
         var model = new Domain

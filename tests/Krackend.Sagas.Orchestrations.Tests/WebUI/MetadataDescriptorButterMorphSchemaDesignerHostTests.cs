@@ -297,7 +297,7 @@ public sealed class MetadataDescriptorButterMorphSchemaDesignerHostTests
     }
 
     [Fact]
-    public async Task SaveReportsApplicationServiceFailures()
+    public async Task SaveReportsExpectedApplicationValidationFailures()
     {
         var host = new MetadataDescriptorButterMorphSchemaDesignerHost(
             new EmptyMetadataDescriptorRepository(),
@@ -318,6 +318,8 @@ public sealed class MetadataDescriptorButterMorphSchemaDesignerHostTests
 
         Assert.False(result.Succeeded);
         Assert.Equal("Metadata key already exists.", result.Message);
+        Assert.Equal("Key", Assert.Single(result.Diagnostics).Path);
+        Assert.Equal("DuplicateKey", Assert.Single(result.Diagnostics).Code);
     }
 
     [Fact]
@@ -466,7 +468,9 @@ public sealed class MetadataDescriptorButterMorphSchemaDesignerHostTests
     private sealed class ThrowingMetadataDescriptorApplicationService : IMetadataDescriptorApplicationService
     {
         public Task<string> Upsert(UpsertMetadataDescriptorCommand command, CancellationToken cancellationToken = default)
-            => throw new InvalidOperationException("Metadata key already exists.");
+            => throw new FluentValidation.ValidationException([
+                new FluentValidation.Results.ValidationFailure("Key", "Metadata key already exists.") { ErrorCode = "DuplicateKey" }
+            ]);
 
         public Task<bool> Delete(DeleteMetadataDescriptorCommand command, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();

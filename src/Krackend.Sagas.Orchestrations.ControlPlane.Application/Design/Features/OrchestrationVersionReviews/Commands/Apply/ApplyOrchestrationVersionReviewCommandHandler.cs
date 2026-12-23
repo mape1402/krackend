@@ -2,6 +2,8 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 
 using System.Security.Cryptography;
 using System.Text;
+using FluentValidation;
+using FluentValidation.Results;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.Contracts.Events;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Distribution;
@@ -76,13 +78,13 @@ public sealed class ApplyOrchestrationVersionReviewCommandHandler : IRequestHand
         {
             if (string.IsNullOrWhiteSpace(request.Version) || !ValidationRules.IsSemanticVersion(request.Version))
             {
-                throw new InvalidOperationException("A semantic version is required when applying a deployment review.");
+                throw new ValidationException([new ValidationFailure(nameof(request.Version), "Use semantic version format, for example 1.0.0.") { ErrorCode = "SemanticVersion" }]);
             }
 
             var semanticVersion = PrimitiveParser.ParseSemanticVersion(request.Version);
             if (await _versionRepository.Exists(version.OrchestrationDefinitionId, semanticVersion, cancellationToken))
             {
-                throw new InvalidOperationException($"Orchestration version '{semanticVersion}' already exists for this orchestration.");
+                throw new ValidationException([new ValidationFailure(nameof(request.Version), $"Orchestration version '{semanticVersion}' already exists for this orchestration.") { ErrorCode = "DuplicateVersion" }]);
             }
 
             version.Version = semanticVersion;

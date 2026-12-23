@@ -1,3 +1,5 @@
+using FluentValidation;
+using FluentValidation.Results;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Pelican.Mediator;
@@ -30,14 +32,23 @@ public sealed class UpdateOrchestrationVersionCommandHandler : IRequestHandler<U
     {
         global::Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.OrchestrationVersion current = await _repository.GetById(PrimitiveParser.ParseId(request.Id), cancellationToken);
 
+        if (request.UpdateInstanceDurations)
+        {
+            var failures = new List<ValidationFailure>();
+            if (request.MaxInstanceDurationSeconds is < 0)
+                failures.Add(new ValidationFailure(nameof(request.MaxInstanceDurationSeconds), "Maximum lifetime must be zero or greater.") { ErrorCode = "GreaterThanOrEqualValidator" });
+            if (request.IdleDurationSeconds is <= 0)
+                failures.Add(new ValidationFailure(nameof(request.IdleDurationSeconds), "Idle window must be greater than zero.") { ErrorCode = "GreaterThanValidator" });
+            if (failures.Count != 0)
+                throw new ValidationException(failures);
+        }
+
         current.VersionLabel = request.VersionLabel;
         current.Description = request.Description;
         current.Checksum = new Checksum(request.Checksum);
         current.Notes = request.Notes;
         if (request.UpdateInstanceDurations)
         {
-            if (request.MaxInstanceDurationSeconds is < 0 || request.IdleDurationSeconds is <= 0)
-                throw new ArgumentOutOfRangeException(nameof(request), "Maximum lifetime must be non-negative and idle duration must be positive.");
             current.MaxInstanceDurationSeconds = request.MaxInstanceDurationSeconds;
             current.IdleDurationSeconds = request.IdleDurationSeconds;
         }

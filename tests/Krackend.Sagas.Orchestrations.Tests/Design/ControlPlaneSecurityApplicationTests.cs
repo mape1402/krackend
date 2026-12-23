@@ -6,6 +6,7 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Security.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Security.Storage;
 using NSubstitute;
 
+/// <summary>Checks team and membership application handlers, including typed duplicate key validation.</summary>
 public sealed class ControlPlaneSecurityApplicationTests
 {
     [Fact]
@@ -57,7 +58,7 @@ public sealed class ControlPlaneSecurityApplicationTests
         repository.GetByKey("sales", Arg.Any<CancellationToken>())
             .Returns(new Team { Id = Id.New(), Key = "sales", DisplayName = "Other" });
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => handler.Handle(
+        await Assert.ThrowsAsync<FluentValidation.ValidationException>(() => handler.Handle(
             new UpsertTeamCommand(existing.Id.ToString(), "sales", "Duplicate", "", "operator"),
             CancellationToken.None));
     }

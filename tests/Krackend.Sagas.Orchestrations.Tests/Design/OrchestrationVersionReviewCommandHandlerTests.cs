@@ -11,8 +11,32 @@ using NSubstitute;
 
 namespace Krackend.Sagas.Orchestrations.Tests.Design;
 
+/// <summary>Qualifies orchestration review lifecycle guards and immutable candidate application.</summary>
 public sealed class OrchestrationVersionReviewCommandHandlerTests
 {
+    /// <summary>A duplicate deployment version identifies the field without changing the approved candidate.</summary>
+    [Fact]
+    public async Task DuplicateDeploymentVersionIsAFieldFailureBeforeMutation()
+    {
+        var fixture = new Fixture(OrchestrationVersionStatus.PendingDeployment);
+        var review = fixture.CreateReview();
+        review.ApprovalStatus = OrchestrationVersionReviewApprovalStatus.Approved;
+        fixture.ReviewRepository.GetById(review.Id, Arg.Any<CancellationToken>()).Returns(review);
+        fixture.Version.VersionLabel = "Original label";
+        fixture.VersionRepository.Exists(Arg.Any<Id>(), Arg.Any<SemanticVersion>(), Arg.Any<CancellationToken>()).Returns(true);
+
+        var error = await Assert.ThrowsAsync<FluentValidation.ValidationException>(() => fixture.Apply.Handle(
+            new ApplyOrchestrationVersionReviewCommand(review.Id.ToString(), "actor", "1.4.0", "Changed", "Changed", "Changed"), default));
+
+        Assert.Equal("Version", Assert.Single(error.Errors).PropertyName);
+        Assert.Null(fixture.Version.Version);
+        Assert.Equal("Original label", fixture.Version.VersionLabel);
+        Assert.Equal(OrchestrationVersionStatus.PendingDeployment, fixture.Version.Status);
+        Assert.Equal(OrchestrationVersionReviewApplicationStatus.Pending, review.ApplicationStatus);
+        await fixture.UnitOfWork.DidNotReceiveWithAnyArgs().ExecuteInTransactionAsync(default!, default);
+        await fixture.ArtifactPublicationService.DidNotReceiveWithAnyArgs().PublishDeployment(default!, default);
+    }
+
     [Fact]
     public async Task RequestFreezesDraftAndCreatesPendingDeploymentReview()
     {
@@ -425,6 +449,68 @@ public sealed class OrchestrationVersionReviewCommandHandlerTests
             ]));
 
         Assert.IsType<ArgumentOutOfRangeException>(exception.InnerException);
+    }
+
+    /// <summary>Malformed or unrepresentable versions fail before duplicate lookup or candidate mutation.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("1.x.0")]
+    [InlineData("2147483648.0.0")]
+    public async Task InvalidDeploymentVersionIsAFieldFailureBeforeLookup(string version)
+    {
+        var fixture = new Fixture(OrchestrationVersionStatus.PendingDeployment);
+        var review = fixture.CreateReview();
+        review.ApprovalStatus = OrchestrationVersionReviewApprovalStatus.Approved;
+        fixture.ReviewRepository.GetById(review.Id, Arg.Any<CancellationToken>()).Returns(review);
+
+        var error = await Assert.ThrowsAsync<FluentValidation.ValidationException>(() => fixture.Apply.Handle(
+            new ApplyOrchestrationVersionReviewCommand(review.Id.ToString(), "actor", version, "Captured", "Captured", "Captured"), default));
+
+        var field = Assert.Single(error.Errors);
+        Assert.Equal("Version", field.PropertyName);
+        Assert.Equal("SemanticVersion", field.ErrorCode);
+        Assert.Null(fixture.Version.Version);
+        await fixture.VersionRepository.DidNotReceiveWithAnyArgs().Exists(default, default, default);
+        await fixture.UnitOfWork.DidNotReceiveWithAnyArgs().ExecuteInTransactionAsync(default!, default);
+    }
+
+    /// <summary>Repository failures and cancellation retain their identity instead of becoming duplicate input.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeploymentVersionLookupPreservesTechnicalFailure(bool cancelled)
+    {
+        var fixture = new Fixture(OrchestrationVersionStatus.PendingDeployment);
+        var review = fixture.CreateReview();
+        review.ApprovalStatus = OrchestrationVersionReviewApprovalStatus.Approved;
+        fixture.ReviewRepository.GetById(review.Id, Arg.Any<CancellationToken>()).Returns(review);
+        Exception failure = cancelled ? new OperationCanceledException() : new InvalidOperationException("Version already exists.");
+        fixture.VersionRepository.Exists(Arg.Any<Id>(), Arg.Any<SemanticVersion>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<bool>(failure));
+
+        var observed = await Assert.ThrowsAnyAsync<Exception>(() => fixture.Apply.Handle(
+            new ApplyOrchestrationVersionReviewCommand(review.Id.ToString(), "actor", "1.4.0", "", "", ""), default));
+
+        Assert.Same(failure, observed);
+        Assert.Null(fixture.Version.Version);
+        await fixture.UnitOfWork.DidNotReceiveWithAnyArgs().ExecuteInTransactionAsync(default!, default);
+    }
+
+    /// <summary>Malformed input cannot bypass an approved candidate's checksum boundary.</summary>
+    [Fact]
+    public async Task DeploymentVersionValidationPreservesApprovedSnapshotBoundary()
+    {
+        var fixture = new Fixture(OrchestrationVersionStatus.PendingDeployment);
+        var review = fixture.CreateReview();
+        review.ApprovalStatus = OrchestrationVersionReviewApprovalStatus.Approved;
+        review.ExpectedChecksum = "other-snapshot";
+        fixture.ReviewRepository.GetById(review.Id, Arg.Any<CancellationToken>()).Returns(review);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Apply.Handle(
+            new ApplyOrchestrationVersionReviewCommand(review.Id.ToString(), "actor", "malformed", "", "", ""), default));
+
+        Assert.Contains("snapshot", error.Message);
+        await fixture.VersionRepository.DidNotReceiveWithAnyArgs().Exists(default, default, default);
     }
 
     private sealed class Fixture

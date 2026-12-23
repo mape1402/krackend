@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Validation;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Domains;
 
@@ -88,17 +89,26 @@ public sealed class IndexModel : PageModel
             return Page();
         }
 
-        var isCreate = string.IsNullOrWhiteSpace(Input.DomainId);
-        var domainId = await _service.Upsert(new UpsertDomainCommand(
-            Input.DomainId,
-            Input.Key.Trim(),
-            Input.DisplayName.Trim(),
-            Input.Description?.Trim() ?? string.Empty), cancellationToken);
-        if (string.IsNullOrWhiteSpace(domainId)) throw new InvalidOperationException("Domain upsert did not return a resource ID.");
-        if (PageContext?.HttpContext is { } httpContext)
+        try
         {
-            httpContext.Items["Krackend.ControlPlane.OperationAuditResourceId"] = domainId;
-            httpContext.Items["Krackend.ControlPlane.OperationAuditAction"] = isCreate ? "create" : "edit";
+            var isCreate = string.IsNullOrWhiteSpace(Input.DomainId);
+            var domainId = await _service.Upsert(new UpsertDomainCommand(
+                Input.DomainId,
+                Input.Key.Trim(),
+                Input.DisplayName.Trim(),
+                Input.Description?.Trim() ?? string.Empty), cancellationToken);
+            if (string.IsNullOrWhiteSpace(domainId)) throw new InvalidOperationException("Domain upsert did not return a resource ID.");
+            if (PageContext?.HttpContext is { } httpContext)
+            {
+                httpContext.Items["Krackend.ControlPlane.OperationAuditResourceId"] = domainId;
+                httpContext.Items["Krackend.ControlPlane.OperationAuditAction"] = isCreate ? "create" : "edit";
+            }
+        }
+        catch (FluentValidation.ValidationException error)
+        {
+            ModelState.AddValidationFailures(error.Errors, nameof(Input));
+            await OnGetAsync(cancellationToken);
+            return Page();
         }
 
         return RedirectToPage();
