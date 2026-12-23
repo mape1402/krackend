@@ -185,8 +185,8 @@
                 const rect = sentinel.getBoundingClientRect();
                 if (current === generation && !cardView.hidden && rect.top <= window.innerHeight + 200 && rect.bottom >= -200) load(false);
             });
-        } catch (error) {
-            if (error.name !== 'AbortError' && current === generation && request === controller) { feedback.fail('Versions could not be loaded. Try again.'); more.hidden = false; hasMore = true; }
+        } catch {
+            if (current === generation && request === controller && !controller.signal.aborted) { feedback.fail('Versions could not be loaded. Try again.'); more.hidden = false; hasMore = true; }
         } finally { if (request === controller) { request = null; feedback.finish(); } }
     };
     search.addEventListener('input', () => {
