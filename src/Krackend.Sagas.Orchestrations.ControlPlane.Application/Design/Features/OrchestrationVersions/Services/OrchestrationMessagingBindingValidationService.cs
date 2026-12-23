@@ -72,7 +72,7 @@ public sealed class OrchestrationMessagingBindingValidationService
                 continue;
             }
 
-            for (var taskIndex = 0; taskIndex < stage.TaskDefinitions.Count; taskIndex++)
+            for (var taskIndex = 0; taskIndex < (stage.TaskDefinitions?.Count ?? 0); taskIndex++)
             {
                 var task = stage.TaskDefinitions[taskIndex];
                 if (!task.IsEnabled)

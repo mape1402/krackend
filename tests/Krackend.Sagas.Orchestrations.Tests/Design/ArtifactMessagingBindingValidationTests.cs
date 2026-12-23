@@ -126,6 +126,28 @@ public sealed class ArtifactMessagingBindingValidationTests
         }
     }
 
+    /// <summary>Previously persisted null compensation tasks retain the existing empty-collection meaning.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task PersistedCompensationStageTaskCollectionRetainsNullAsEmpty(bool nullTasks, bool enabled)
+    {
+        var version = VersionWithBinding(0, "Orders.Created");
+        var taskJson = nullTasks ? "null" : "[]";
+        var enabledJson = enabled ? "true" : "false";
+        var stage = System.Text.Json.JsonSerializer.Deserialize<CompensationStageDefinition>(
+            "{\"Key\":\"Undo\",\"Name\":\"Undo\",\"IsEnabled\":" + enabledJson + ",\"TaskDefinitions\":" + taskJson + "}");
+        Assert.NotNull(stage);
+        Assert.Equal(enabled, stage.IsEnabled);
+        version.CompensationPlan = new CompensationPlanDefinition { StageDefinitions = [stage] };
+
+        await AssertAccepted(version);
+
+        if (nullTasks) Assert.Null(stage.TaskDefinitions);
+        else Assert.Empty(stage.TaskDefinitions);
+    }
+
     private static async Task AssertAccepted(OrchestrationVersion version)
     {
         var resolver = Substitute.For<IOrchestrationSchemaBindingSnapshotResolver>();
