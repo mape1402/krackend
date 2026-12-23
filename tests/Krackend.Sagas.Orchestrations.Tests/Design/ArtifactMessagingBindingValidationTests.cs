@@ -1,4 +1,9 @@
 using FluentValidation;
+using Krackend.Sagas.Orchestrations.Contracts.Events;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Distribution;
+using Krackend.Sagas.Orchestrations.SchemaRegistry;
+using global::ButterMorph.Abstractions;
+using global::ButterMorph.Core;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
@@ -146,6 +151,157 @@ public sealed class ArtifactMessagingBindingValidationTests
 
         if (nullTasks) Assert.Null(stage.TaskDefinitions);
         else Assert.Empty(stage.TaskDefinitions);
+    }
+
+    /// <summary>Hydrated malformed bindings cannot publish or change deployment state.</summary>
+    [Theory]
+    [InlineData(0, "")] [InlineData(1, "")] [InlineData(2, "")] [InlineData(3, "")] [InlineData(4, "")]
+    [InlineData(0, "Orders\nCreated")] [InlineData(1, "Orders\nCreated")]
+    [InlineData(2, "Orders\nCreated")] [InlineData(3, "Orders\nCreated")] [InlineData(4, "Orders\nCreated")]
+    public async Task DeploymentRejectsMalformedStoredBindingsBeforePublication(int location, string topic)
+    {
+        var version = VersionWithBinding(location, topic);
+        var catalog = Substitute.For<ISchemaContractResolverCatalog>();
+        var (handler, repository, publisher) = Deployment(version, catalog);
+
+        var error = await Assert.ThrowsAsync<ValidationException>(() => handler.Handle(new(version.Id.ToString(), "tester"), default));
+
+        Assert.Contains(error.Errors, item => item.PropertyName == PathFor(location));
+        Assert.Empty(catalog.ReceivedCalls());
+        await AssertDeploymentUnchanged(version, repository, publisher);
+    }
+
+    /// <summary>Provider failures cover all five stored binding topologies at the publication boundary.</summary>
+    public static IEnumerable<object[]> DeploymentProviderCases()
+    {
+        for (var location = 0; location < 5; location++)
+        for (var response = 0; response < 6; response++)
+            yield return [location, response];
+    }
+
+    /// <summary>Confirmed rejection and required incomplete lookup results stop real deployment orchestration.</summary>
+    [Theory]
+    [MemberData(nameof(DeploymentProviderCases))]
+    public async Task DeploymentRejectsProviderFailuresBeforePublication(int location, int response)
+    {
+        var version = VersionWithBinding(location, "Orders.Valid");
+        SetDeploymentBinding(version, location, response >= 2);
+        var catalog = Substitute.For<ISchemaContractResolverCatalog>();
+        var provider = Substitute.For<ISchemaContractResolver>();
+        catalog.GetResolver(Arg.Any<SchemaContractReference>()).Returns(provider);
+        SchemaContractResolutionResult result = response switch
+        {
+            0 => SchemaContractResolutionResult.Failed(SchemaContractResolutionStatus.NotFound, "Not found"),
+            1 => SchemaContractResolutionResult.Failed(SchemaContractResolutionStatus.Invalid, "Invalid"),
+            2 => null!,
+            3 => new(),
+            4 => SchemaContractResolutionResult.Resolved(null!),
+            _ => SchemaContractResolutionResult.Failed((SchemaContractResolutionStatus)999, "Unknown")
+        };
+        provider.ResolveAsync(Arg.Any<SchemaContractResolutionRequest>(), Arg.Any<CancellationToken>()).Returns(result);
+        var (handler, repository, publisher) = Deployment(version, catalog);
+
+        if (response < 2)
+        {
+            var error = await Assert.ThrowsAsync<ValidationException>(() => handler.Handle(new(version.Id.ToString(), "tester"), default));
+            Assert.Contains(error.Errors, item => item.PropertyName.EndsWith(".ContractKey", StringComparison.Ordinal) &&
+                item.ErrorCode == (response == 0 ? "BindingNotFound" : "BindingInvalid"));
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<SchemaRegistryException>(() => handler.Handle(new(version.Id.ToString(), "tester"), default));
+            Assert.Contains(".ContractKey", error.Message);
+            Assert.Contains("incomplete", error.Message, StringComparison.OrdinalIgnoreCase);
+        }
+        await AssertDeploymentUnchanged(version, repository, publisher);
+    }
+
+    /// <summary>A valid resolved graph reaches the fake publisher with the actual serialized artifact and token.</summary>
+    [Theory]
+    [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)] [InlineData(4)]
+    public async Task DeploymentOfResolvedBindingsRetainsArtifactAndToken(int location)
+    {
+        const string topic = "Orders-QA / Created_v1";
+        var version = VersionWithBinding(location, topic);
+        SetDeploymentBinding(version, location, true);
+        var catalog = Substitute.For<ISchemaContractResolverCatalog>();
+        var provider = Substitute.For<ISchemaContractResolver>();
+        catalog.GetResolver(Arg.Any<SchemaContractReference>()).Returns(provider);
+        provider.ResolveAsync(Arg.Any<SchemaContractResolutionRequest>(), Arg.Any<CancellationToken>()).Returns(call =>
+            SchemaContractResolutionResult.Resolved(new Krackend.Sagas.Orchestrations.SchemaRegistry.SchemaContractSnapshot
+            { Reference = call.Arg<SchemaContractResolutionRequest>().Reference, ContentHash = "fixture-provider-snapshot", SchemaFormat = "json-schema", SchemaJson = "{\"type\":\"object\"}" }));
+        var (handler, repository, publisher) = Deployment(version, catalog);
+        using var cancellation = new CancellationTokenSource();
+
+        Assert.True(await handler.Handle(new(version.Id.ToString(), "tester"), cancellation.Token));
+
+        var call = Assert.Single(publisher.ReceivedCalls(), item => item.GetMethodInfo().Name == "PublishDeployment");
+        var deployed = Assert.IsType<OrchestrationVersionDeployedEvent>(call.GetArguments()[0]);
+        Assert.Contains(topic, deployed.ArtifactPayloadJson);
+        Assert.Contains("fixture-provider-snapshot", deployed.ArtifactPayloadJson);
+        Assert.Equal(cancellation.Token, call.GetArguments()[1]);
+        Assert.Equal(OrchestrationVersionStatus.Deployed, version.Status);
+        Assert.Equal("tester", version.UpdatedBy);
+        await repository.Received(1).Update(version, cancellation.Token);
+        await provider.Received(1).ResolveAsync(Arg.Any<SchemaContractResolutionRequest>(), cancellation.Token);
+    }
+
+    /// <summary>The real lifecycle policy rejects direct Draft deployment before any publication.</summary>
+    [Fact]
+    public async Task DeploymentRetainsLifecycleGate()
+    {
+        var version = VersionWithBinding(0, "Orders.Valid");
+        var (handler, repository, publisher) = Deployment(version, Substitute.For<ISchemaContractResolverCatalog>());
+        version.Status = OrchestrationVersionStatus.Draft;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => handler.Handle(new(version.Id.ToString(), "tester"), default));
+        Assert.Empty(publisher.ReceivedCalls());
+        await repository.DidNotReceiveWithAnyArgs().Update(default!, default);
+        Assert.Equal(OrchestrationVersionStatus.Draft, version.Status);
+    }
+
+    private static async Task AssertDeploymentUnchanged(OrchestrationVersion version, IOrchestrationVersionRepository repository, IArtifactPublicationApplicationService publisher)
+    {
+        Assert.Empty(publisher.ReceivedCalls());
+        await repository.DidNotReceiveWithAnyArgs().Update(default!, default);
+        Assert.Equal(OrchestrationVersionStatus.PendingDeployment, version.Status);
+        Assert.Equal("before", version.UpdatedBy);
+        Assert.Null(version.UpdatedOnUtc);
+    }
+
+    private static (DeployOrchestrationVersionCommandHandler, IOrchestrationVersionRepository, IArtifactPublicationApplicationService) Deployment(OrchestrationVersion version, ISchemaContractResolverCatalog catalog)
+    {
+        version.Id = Id.New(); version.OrchestrationDefinitionId = Id.New();
+        version.Version = new SemanticVersion(1, 0, 0);
+        version.Status = OrchestrationVersionStatus.PendingDeployment;
+        version.UpdatedBy = "before";
+        var repository = Substitute.For<IOrchestrationVersionRepository>();
+        repository.GetById(version.Id, Arg.Any<CancellationToken>()).Returns(version);
+        var definitions = Substitute.For<IOrchestrationDefinitionRepository>();
+        definitions.GetById(version.OrchestrationDefinitionId, Arg.Any<CancellationToken>()).Returns(new OrchestrationDefinition
+        { Id = version.OrchestrationDefinitionId, Key = "Orders", Name = "Orders", CreatedBy = "test", Domain = "Orders" });
+        var publisher = Substitute.For<IArtifactPublicationApplicationService>();
+        var resolver = new OrchestrationSchemaBindingSnapshotResolver(catalog);
+        var handler = new DeployOrchestrationVersionCommandHandler(repository, definitions, new OrchestrationVersionTransitionPolicy(),
+            Builder(version, resolver), new OrchestrationArtifactPayloadFactory(),
+            new OrchestrationArtifactDslValidationService(Substitute.For<IDslParser>(), Substitute.For<ITransformationSemanticAnalyzer>()), publisher);
+        return (handler, repository, publisher);
+    }
+
+    private static void SetDeploymentBinding(OrchestrationVersion version, int location, bool strict)
+    {
+        var binding = new SchemaBinding { ElementType = location == 0 ? ElementType.Orchestration : ElementType.Task, ContractId = Id.New(), ContractKey = "Orders.Contract", ContractVersion = new SemanticVersion(1, 0, 0), RegistryProviderKey = "knowl", StrictMode = strict };
+        if (location == 0) ((EventTriggerChannel)version.TriggerBindings[0].TriggerChannel).SchemaBinding = binding;
+        else
+        {
+            var messaging = location switch
+            {
+                1 => (MessagingTaskConfiguration)version.StageDefinitions[0].TaskDefinitions[0].Configuration,
+                2 => (MessagingTaskConfiguration)version.StageDefinitions[0].TaskDefinitions[0].CompensationDefinition.Configuration,
+                3 => (MessagingTaskConfiguration)version.TriggerBindings[0].CompensationDefinition.Configuration,
+                _ => (MessagingTaskConfiguration)version.CompensationPlan.StageDefinitions[0].TaskDefinitions[0].Configuration
+            };
+            messaging.RequestSchemaBinding = binding;
+        }
     }
 
     private static async Task AssertAccepted(OrchestrationVersion version)
