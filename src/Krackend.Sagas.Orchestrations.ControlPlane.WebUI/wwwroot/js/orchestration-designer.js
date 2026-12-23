@@ -793,7 +793,7 @@
         const timeoutBehavior = bind(select(['Fail', 'Wait', 'Reconcile']), hidden.TimeoutBehavior);
         const timeoutError = bind(input(), hidden.TimeoutFailErrorCode);
         const timeoutWait = bind(input('number'), hidden.TimeoutWaitSeconds); timeoutWait.min = '1';
-        const timeoutAction = bind(select(['Block', 'Continue', 'Compensate']), hidden.TimeoutAction);
+        const timeoutAction = bind(select(['Block', 'Continue']), hidden.TimeoutAction);
         const reconcileRetries = bind(input('number'), hidden.TimeoutReconcileRetries); reconcileRetries.min = '0';
         const reconcileDelay = bind(input('number'), hidden.TimeoutReconcileDelaySeconds); reconcileDelay.min = '0'; reconcileDelay.step = '.1';
         const reconcileStrategy = bind(select(['Fixed']), hidden.TimeoutReconcileRetryStrategyType);

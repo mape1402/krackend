@@ -30,8 +30,12 @@ Initial server tests exposed that the previous selector's Compensate option was
 not part of OrchestrationActionOnTimeout and silently built Block. The correction
 removes that unsupported option from this explicit editor and denies it before
 transport, preserving the existing enum and legacy server fallback. No action
-mapping or new compensation policy was invented. The separate generic task
-policy builder still has its own action-selector follow-up scope.
+mapping or new compensation policy was invented. The generic forward-task form
+also now offers only Block and Continue for TimeoutAction, matching the shared
+enum and stage page's TimeoutActions list. Its hidden-field binding and legacy
+server parsing are unchanged. This closes that option-list inconsistency; the
+forward-task captured-save and inactive/legacy-input lifecycle remain separate
+qualification work.
 
 All twelve current bounded client receipts are required. Every new member and
 identity must match. An older or mismatched response retains draft/
