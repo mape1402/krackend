@@ -1,7 +1,8 @@
 # Modern editor footer JSON responses
 
-The compensation-task callback requires seventeen bounded receipts, including
-the schema version in designer-compensation-task-schema-version.md. Messaging
+The compensation-task callback requires eighteen bounded receipts, including
+the schema key in designer-compensation-task-schema-key.md and version in
+designer-compensation-task-schema-version.md. Messaging
 schema controls, relation targets, group membership, activation, retry and
 timeout contracts retain their independent scopes in the associated documents.
 Reconcile and ordinary retry-code consumer contracts remain separate work.

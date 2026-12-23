@@ -6,7 +6,7 @@ designer-compensation-task-timeout-reconcile-controls.md, plus delay in
 designer-compensation-task-timeout-reconcile-delay.md. Together with activation
 and group membership in designer-compensation-task-group.md and target identities
 in designer-compensation-task-targets.md and messaging schema controls in
-designer-compensation-task-schema-controls.md, seventeen combined
+designer-compensation-task-schema-controls.md, eighteen combined
 receipts are now required. The behavior/failure contract remains unchanged.
 
 SaveCompensationTask adds timeoutBehaviorApplied with contract
@@ -35,7 +35,7 @@ normalization or control rewrite is introduced. The set is documented in the
 This bounded blank check does not qualify the separate retry-code ordinal casing
 consumer.
 
-All seventeen current bounded client receipts are required. Every behavior member and
+All eighteen current bounded client receipts are required. Every behavior member and
 identity must match the same serialized body. A missing-behavior or mismatched
 response retains draft/possible-write reconciliation without projection, close
 or success. Every negative test supplies the other sixteen valid receipts. Existing

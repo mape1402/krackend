@@ -1741,7 +1741,13 @@
                     && result.schemaVersionApplied.versionId === applied.versionId
                     && result.schemaVersionApplied.hasSchemaBinding === hasSchemaBinding
                     && result.schemaVersionApplied.contractVersion === (hasSchemaBinding
-                        ? sent.messagingSchemaContractVersion === '' ? '1.0.0' : sent.messagingSchemaContractVersion.split('.').map(Number).join('.') : null);
+                        ? sent.messagingSchemaContractVersion === '' ? '1.0.0' : sent.messagingSchemaContractVersion.split('.').map(Number).join('.') : null)
+                    && result.schemaKeyApplied?.contract === 'compensation-task-schema-key-v1'
+                    && result.schemaKeyApplied.id === result.id && result.schemaKeyApplied.stageId === applied.stageId
+                    && result.schemaKeyApplied.versionId === applied.versionId
+                    && result.schemaKeyApplied.hasSchemaBinding === hasSchemaBinding
+                    && result.schemaKeyApplied.contractKey === (hasSchemaBinding
+                        ? sent.messagingSchemaContractKey.replace(/^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/gu, '') : null);
             });
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);

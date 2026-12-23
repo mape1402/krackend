@@ -37,7 +37,7 @@ server parsing are unchanged. This closes that option-list inconsistency; the
 forward-task captured-save and inactive/legacy-input lifecycle remain separate
 qualification work.
 
-All seventeen current bounded client receipts are required. Every new member and
+All eighteen current bounded client receipts are required. Every new member and
 identity must match. An older or mismatched response retains draft/
 possible-write reconciliation without projection, close or success. Every
 negative test supplies the other sixteen valid receipts, independently of the

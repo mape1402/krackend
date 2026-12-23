@@ -7,7 +7,7 @@ are copied from the actual binding before awaiting repository Upsert. Request,
 model or binding mutation across awaits cannot relabel the captured version.
 An absent binding returns null version, leaving unused raw selection unacknowledged.
 
-The client now requires all seventeen bounded compensation-task receipts. It
+The client now requires all eighteen bounded compensation-task receipts. It
 captures schema validation/key/version once for the serialized body after existing
 schema-state synchronization. If that body will produce a binding under the
 existing validation-OR-.NET-nonblank-key rule, an empty version uses 1.0.0 and a
@@ -33,13 +33,14 @@ CSRF, draft check or mutation-order change.
 PageModel ports cover create/edit, ordinary/leading-zero/empty/max versions,
 legacy invalid/empty-part/signed/trimmed/overflow values, absent or removed
 bindings and request/model/binding mutation across awaits. Callback/helper ports
-isolate every six-member mismatch with sixteen other valid receipts, create/edit,
+isolate every six-member mismatch with seventeen other valid receipts, create/edit,
 empty/leading-zero/max values, invalid active preflight, unused raw versions,
 single version capture and live mutation after serialization. Both fixture ports
 now use the declared 1.0.0 schema-version default so owned-permit checks reach
 their intended write boundary. No production behavior was changed to suit a test.
 
-This qualifies the schema version only. Contract key, provider selection/default
+This qualifies the schema version only. The independent contract-key receipt is
+documented in designer-compensation-task-schema-key.md. Provider selection/default
 key/generated IDs, registry/domain membership and actual schema validation remain
 unqualified. retryCodesApplied remains server-only; placement/order, code-list
 ordinal semantics, remaining fields, session baseline, dirty-close and whole-form

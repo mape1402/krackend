@@ -18,7 +18,7 @@ multiply double seconds by ten million, truncate fractional ticks, emit full
 decimal digits and map the representable upper boundary to long.MaxValue text.
 No JSON numeric tick value, raw-input rewrite or policy change is introduced.
 
-All seventeen current bounded client receipts are required. Older or mismatched
+All eighteen current bounded client receipts are required. Older or mismatched
 results preserve drafts and possible-write reload/reconciliation without
 projection, close, success or automatic retry. Every member is tested in active
 and inactive scope with the other sixteen valid receipts. Prior control, mode,

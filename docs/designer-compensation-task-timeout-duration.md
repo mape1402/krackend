@@ -8,7 +8,7 @@ designer-compensation-task-timeout-reconcile-delay.md. Activation and group
 membership have separate receipts, including designer-compensation-task-group.md.
 Target identity/order is acknowledged in designer-compensation-task-targets.md;
 messaging flags are in designer-compensation-task-schema-controls.md. The combined
-requirement is seventeen; the duration contract below is unchanged.
+requirement is eighteen; the duration contract below is unchanged.
 
 SaveCompensationTask returns timeoutApplied with contract
 compensation-task-timeout-duration-v1. Its six members bind actual task, stage
@@ -29,7 +29,7 @@ An active duration must be finite and in range before transport; no raw control
 value is rewritten. Disabled policy returns null ticks and does not acknowledge
 inactive raw timeout fields, including an oversized finite value.
 
-All seventeen current bounded client receipts are required. Every duration member and
+All eighteen current bounded client receipts are required. Every duration member and
 identity must match. A missing-duration or mismatched response retains the
 draft and possible-write reconciliation state without projection, close or
 success. Each negative test supplies the other sixteen valid receipts. Existing

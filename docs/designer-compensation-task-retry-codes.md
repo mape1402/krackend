@@ -3,12 +3,12 @@
 The independent action/wait contract in designer-compensation-task-timeout-response.md
 and reconcile controls/delay, activation, group membership, target identities and
 messaging schema controls bring
-the current client requirement to seventeen receipts. The retry-code receipt
+the current client requirement to eighteen receipts. The retry-code receipt
 remains server-only and is not included in that requirement.
 
 Timeout mode/failure selection is now independently qualified by
 designer-compensation-task-timeout-behavior.md. The combined client requires nine
-receipts at that checkpoint, now seventeen with action/wait, reconcile controls/delay,
+receipts at that checkpoint, now eighteen with action/wait, reconcile controls/delay,
 activation, group membership, target identities and schema controls; the retry-code consumer
 gate remains unfinished.
 
@@ -40,7 +40,7 @@ and mutation of both the caller input during lookup and the built mutable list
 during Upsert.
 
 This is an intermediate server checkpoint. The modern callback now requires
-seventeen other bounded contracts; it does not yet validate this additional
+eighteen other bounded contracts; it does not yet validate this additional
 receipt or acknowledge code-list persistence. Finish that consumer contract
 against its one serialized body before claiming an end-to-end applied-code
 scope. JavaScript trim and full uppercase conversion are not interchangeable

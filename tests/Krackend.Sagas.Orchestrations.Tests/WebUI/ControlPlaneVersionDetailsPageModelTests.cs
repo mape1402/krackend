@@ -27,6 +27,69 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 /// <summary>Verifies version designer mutations and bounded save response contracts.</summary>
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    /// <summary>Reports the built schema key with the existing .NET trimming and case semantics.</summary>
+    [Theory]
+    [InlineData(" Commands.UnDo ", "Commands.UnDo", true, true, false)]
+    [InlineData("\u0085commands.undo\u0085", "commands.undo", false, true, true)]
+    [InlineData("\t\n\v\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000key\t\n\v\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000", "key", true, true, true)]
+    [InlineData("\ufeffkey\ufeff", "\ufeffkey\ufeff", false, true, false)]
+    [InlineData("\u180ekey\u200b", "\u180ekey\u200b", true, true, true)]
+    [InlineData("I\u0130\u0131i\u212a\ud83d\ude00", "I\u0130\u0131i\u212a\ud83d\ude00", true, true, false)]
+    [InlineData("key \u0085 mid", "key \u0085 mid", true, true, true)]
+    [InlineData("", "", true, true, false)]
+    [InlineData("\u0085", "", true, true, true)]
+    [InlineData("", null, false, false, false)]
+    [InlineData("\u0085", null, false, false, true)]
+    public async Task CompensationTaskDeclaresItsBuiltSchemaKey(string key, string? expected, bool enabled, bool hasBinding, bool editing)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = editing ? CreateCompensationTask(stage, "old") : null;
+        if (task?.Configuration is MessagingTaskConfiguration previous)
+            previous.SchemaBinding = new SchemaBinding { ElementType = ElementType.Task, ElementId = task.Id,
+                ContractId = Id.New(), ContractKey = "previous", ContractVersion = new SemanticVersion(1, 0, 0) };
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            TaskId = task?.Id.ToString() ?? "", Key = "recovery.key", Topic = "commands.recover",
+            HasMessagingSchemaValidation = enabled, MessagingSchemaContractKey = key
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("schemaKeyApplied");
+        Assert.Equal(6, applied.EnumerateObject().Count());
+        Assert.Equal("compensation-task-schema-key-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.Equal(hasBinding, applied.GetProperty("hasSchemaBinding").GetBoolean());
+        Assert.Equal(expected, applied.GetProperty("contractKey").GetString());
+    }
+
+    /// <summary>Copies the built key before repository awaits can mutate the request or binding.</summary>
+    [Fact]
+    public async Task CompensationTaskSchemaKeyRetainsItsCapturedScopeAcrossAwaits()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasMessagingSchemaValidation = true,
+            MessagingSchemaContractKey = " Commands.UnDo "
+        };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        { request.MessagingSchemaContractKey = "request.changed"; return Task.FromResult(plan); });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            var configuration = Assert.IsType<MessagingTaskConfiguration>(Assert.Single(stage.TaskDefinitions).Configuration);
+            configuration.SchemaBinding.ContractKey = "binding.changed"; configuration.SchemaBinding = null;
+            return Task.CompletedTask;
+        });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        Assert.Equal("Commands.UnDo", document.RootElement.GetProperty("schemaKeyApplied").GetProperty("contractKey").GetString());
+    }
+
     /// <summary>Declares the actual schema contract version, including unchanged legacy parsing and fallback.</summary>
     [Theory]
     [InlineData("2.4.6", "2.4.6", false)]

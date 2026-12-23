@@ -15,7 +15,7 @@ validation-enabled/empty-key behavior is unchanged and does not establish a
 valid contract. This receipt does not validate contract key/version, provider
 selection, generated IDs, default provider key or registry/domain membership.
 
-The client now requires all seventeen bounded compensation-task receipts. It
+The client now requires all eighteen bounded compensation-task receipts. It
 compares every schema control and scope to the same serialized request. The
 presence predicate uses the existing explicit .NET whitespace set already used
 for timeout-failure blank handling: NEL is whitespace, BOM is not. This is a
@@ -32,14 +32,15 @@ and mutation order are unchanged; no new preflight or schema resolution occurs.
 PageModel ports cover create/edit, binding removal, validation versus binding
 presence, inactive strict values, legacy empty keys, NEL/BOM and mutation of
 request/model/binding across awaits. Callback/helper ports isolate all eight
-members for present/absent bindings with sixteen other valid receipts, exercise
+members for present/absent bindings with seventeen other valid receipts, exercise
 create/edit and those presence combinations, one-time strict capture, old
 responses and live changes after serialization. These controlled ports do not
 prove real schema validation, provider/database/native UI, HTTP, QA/UAT or
 whole-form captured clean acknowledgement.
 
 Schema version is independently acknowledged in designer-compensation-task-schema-version.md.
-Provider binding, contract identity, placement/order, code-list ordinal
+The key is independently acknowledged in designer-compensation-task-schema-key.md.
+Provider binding, generated contract identity, placement/order, code-list ordinal
 semantics, remaining fields, session baseline and idle dirty-close remain open.
 retryCodesApplied remains server-only. In particular, existing provider-ID
 construction calls ParseId even for empty input, retaining generated-ID fallback;

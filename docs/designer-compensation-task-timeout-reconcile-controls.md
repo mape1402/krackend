@@ -20,7 +20,7 @@ choice. It compares the built clamped count and effective settings against the
 same serialized body. Inactive strategy remains unacknowledged and is not
 rewritten. Client-side checks do not replace server authorization or validation.
 
-All seventeen current bounded client receipts are required. A missing, older or
+All eighteen current bounded client receipts are required. A missing, older or
 mismatched response keeps the draft and possible-write reload/reconciliation
 state without projection, close, success or automatic retry. Tests supply the
 other sixteen valid receipts when isolating each new mismatch. Existing context,
