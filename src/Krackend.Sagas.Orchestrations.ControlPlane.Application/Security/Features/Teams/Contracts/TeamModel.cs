@@ -30,6 +30,12 @@ public sealed class TeamModel
     /// </summary>
     public bool IsActive { get; set; }
 
+    /// <summary>Gets or sets the latest status actor, or an empty value when not recorded.</summary>
+    public string StatusChangedBy { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the nullable UTC latest status transition time.</summary>
+    public DateTime? StatusChangedOnUtc { get; set; }
+
     /// <summary>
     /// Gets or sets member count.
     /// </summary>

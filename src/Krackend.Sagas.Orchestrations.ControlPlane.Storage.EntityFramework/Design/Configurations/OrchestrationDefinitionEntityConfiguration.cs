@@ -25,6 +25,8 @@ internal sealed class OrchestrationDefinitionEntityConfiguration : IEntityTypeCo
         builder.Property(x => x.DomainId).HasConversion(new IdToBytesConverter()).IsRequired(false);
         builder.Property(x => x.CreatedBy).HasMaxLength(128).IsRequired();
         builder.Property(x => x.UpdatedBy).HasMaxLength(128).IsRequired(false);
+        builder.Property(x => x.StatusChangedBy).HasMaxLength(128).IsRequired(false);
+        builder.Property(x => x.StatusChangedOnUtc).HasConversion(new UtcAuditTimestampConverter()).IsRequired(false);
         builder.Property(x => x.Description).HasMaxLength(2048).IsRequired(false);
         builder.Property(x => x.OwnerTeam).HasMaxLength(256).IsRequired(false);
         builder.Property(x => x.OwnerTeamId).HasConversion(new IdToBytesConverter()).IsRequired(false);

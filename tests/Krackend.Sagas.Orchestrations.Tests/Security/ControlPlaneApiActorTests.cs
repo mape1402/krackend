@@ -31,6 +31,8 @@ public sealed class ControlPlaneApiActorTests
     [InlineData("abort")]
     [InlineData("apply")]
     [InlineData("team-status")]
+    [InlineData("activate")]
+    [InlineData("deactivate")]
     public async Task AuditWritersUseOnlyAuthenticatedIdentityClaims(string operation)
     {
         var principal = new ClaimsPrincipal([
@@ -54,6 +56,8 @@ public sealed class ControlPlaneApiActorTests
     [InlineData("abort")]
     [InlineData("apply")]
     [InlineData("team-status")]
+    [InlineData("activate")]
+    [InlineData("deactivate")]
     public async Task AuthenticatedIdentityWithoutActorCannotFallBackToSubmittedActor(string operation)
     {
         var principal = new ClaimsPrincipal([
@@ -137,6 +141,24 @@ public sealed class ControlPlaneApiActorTests
         host.AssertNoEffects();
     }
 
+    [Theory]
+    [InlineData("activate")]
+    [InlineData("deactivate")]
+    [InlineData("team-status")]
+    public async Task UnsupportedStatusProvidersReturnSafeUnavailableResponses(string operation)
+    {
+        await using var host = await BuildHostAsync(new ClaimsPrincipal(new ClaimsIdentity([new Claim("oid", "operator")], "test")));
+        host.Definitions.Activate(Arg.Any<CPDesign.ActivateOrchestrationDefinitionCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<bool>(new NotSupportedException("private-provider-detail")));
+        host.Definitions.Deactivate(Arg.Any<CPDesign.DeactivateOrchestrationDefinitionCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<bool>(new NotSupportedException("private-provider-detail")));
+        host.Teams.SetIsActive(Arg.Any<CPSecurity.SetTeamIsActiveCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<bool>(new NotSupportedException("private-provider-detail")));
+        using var response = await SendAsync(host.App, operation);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.DoesNotContain("private-provider", await response.Content.ReadAsStringAsync());
+    }
+
     private static async Task<Host> BuildHostAsync(ClaimsPrincipal principal, bool requireAuthentication = true)
     {
         var builder = WebApplication.CreateBuilder();
@@ -149,11 +171,13 @@ public sealed class ControlPlaneApiActorTests
         var releases = Substitute.For<CPDistribution.IReleaseApplicationService>();
         var delivery = Substitute.For<CPDistribution.IArtifactDeliveryApplicationService>();
         var teams = Substitute.For<CPSecurity.ITeamApplicationService>();
+        var definitions = Substitute.For<CPDesign.IOrchestrationApplicationService>();
         builder.Services.AddSingleton(reviews);
         builder.Services.AddSingleton(versions);
         builder.Services.AddSingleton(releases);
         builder.Services.AddSingleton(delivery);
         builder.Services.AddSingleton(teams);
+        builder.Services.AddSingleton(definitions);
         var app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();
@@ -163,7 +187,7 @@ public sealed class ControlPlaneApiActorTests
             if (requireAuthentication) options.AuthorizationPolicy = "writers";
         });
         await app.StartAsync();
-        return new Host(app, reviews, versions, releases, delivery, teams);
+        return new Host(app, reviews, versions, releases, delivery, teams, definitions);
     }
 
     private static async Task<HttpResponseMessage> SendAsync(WebApplication app, string operation, string actor = "forged-actor")
@@ -175,22 +199,25 @@ public sealed class ControlPlaneApiActorTests
             "request" => "/design/versions/version/reviews",
             "abandon" => "/design/versions/version/abandon",
             "team-status" => "/security/teams/team/status",
+            "activate" or "deactivate" => $"/design/orchestrations/definition/{operation}",
             _ => $"/design/reviews/review/{operation}"
         };
         object body = operation == "release"
             ? new CPDistribution.CreateReleaseInput("artifact", actor, "Direct", ["node"], "notes")
             : new { actor, isActive = false, operation = 0, comment = "comment", version = "1.0.0", versionLabel = "v1", description = "description", notes = "notes" };
         using var client = app.GetTestClient();
+        if (operation is "activate" or "deactivate") return await client.PostAsync("/api/control" + path, null);
         return await client.PostAsync("/api/control" + path, new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"));
     }
 
     private sealed record Host(WebApplication App, CPDesign.IOrchestrationVersionReviewApplicationService Reviews,
         CPDesign.IOrchestrationVersionApplicationService Versions, CPDistribution.IReleaseApplicationService Releases,
-        CPDistribution.IArtifactDeliveryApplicationService Delivery, CPSecurity.ITeamApplicationService Teams) : IAsyncDisposable
+        CPDistribution.IArtifactDeliveryApplicationService Delivery, CPSecurity.ITeamApplicationService Teams,
+        CPDesign.IOrchestrationApplicationService Definitions) : IAsyncDisposable
     {
         public string? RecordedActor(string operation)
         {
-            object service = operation switch { "release" => Releases, "push" => Delivery, "abandon" => Versions, "team-status" => Teams, _ => Reviews };
+            object service = operation switch { "release" => Releases, "push" => Delivery, "abandon" => Versions, "team-status" => Teams, "activate" or "deactivate" => Definitions, _ => Reviews };
             var arguments = Assert.Single(service.ReceivedCalls()).GetArguments();
             if (operation == "push") return Assert.IsType<string>(arguments[1]);
             var command = arguments[0]!;
@@ -209,6 +236,7 @@ public sealed class ControlPlaneApiActorTests
             Assert.Empty(Releases.ReceivedCalls());
             Assert.Empty(Delivery.ReceivedCalls());
             Assert.Empty(Teams.ReceivedCalls());
+            Assert.Empty(Definitions.ReceivedCalls());
         }
 
         public ValueTask DisposeAsync() => App.DisposeAsync();

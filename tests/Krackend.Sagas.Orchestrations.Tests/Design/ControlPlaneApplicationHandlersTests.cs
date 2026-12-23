@@ -1335,9 +1335,9 @@ public sealed class ControlPlaneApplicationHandlersTests
         Assert.True(await new SetDomainIsActiveCommandHandler(domainRepository)
             .Handle(new SetDomainIsActiveCommand(id.ToString(), false), CancellationToken.None));
         Assert.True(await new ActivateOrchestrationDefinitionCommandHandler(definitionRepository)
-            .Handle(new ActivateOrchestrationDefinitionCommand(id.ToString()), CancellationToken.None));
+            .Handle(new ActivateOrchestrationDefinitionCommand(id.ToString(), "operator"), CancellationToken.None));
         Assert.True(await new DeactivateOrchestrationDefinitionCommandHandler(definitionRepository)
-            .Handle(new DeactivateOrchestrationDefinitionCommand(id.ToString()), CancellationToken.None));
+            .Handle(new DeactivateOrchestrationDefinitionCommand(id.ToString(), "operator"), CancellationToken.None));
 
         await taskRepository.Received(1).SetIsEnabled(id, true, Arg.Any<CancellationToken>());
         await taskRepository.Received(1).SetIsEnabled(id, false, Arg.Any<CancellationToken>());
@@ -1353,8 +1353,8 @@ public sealed class ControlPlaneApplicationHandlersTests
         await parallelRepository.Received(1).Delete(id, Arg.Any<CancellationToken>());
         await branchRepository.Received(1).Delete(id, Arg.Any<CancellationToken>());
         await domainRepository.Received(1).SetIsActive(id, false, Arg.Any<CancellationToken>());
-        await definitionRepository.Received(1).SetIsActive(id, true, Arg.Any<CancellationToken>());
-        await definitionRepository.Received(1).SetIsActive(id, false, Arg.Any<CancellationToken>());
+        await definitionRepository.Received(1).SetIsActive(id, true, Arg.Is<Krackend.Sagas.Orchestrations.ControlPlane.Auditing.StatusChangeAudit>(audit => audit.Actor == "operator"), Arg.Any<CancellationToken>());
+        await definitionRepository.Received(1).SetIsActive(id, false, Arg.Is<Krackend.Sagas.Orchestrations.ControlPlane.Auditing.StatusChangeAudit>(audit => audit.Actor == "operator"), Arg.Any<CancellationToken>());
     }
 
     private static ExecutionCondition DslCondition(string expression)

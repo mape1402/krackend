@@ -6,6 +6,17 @@
 @using Zoorce.Web.UI.Foundation.Components
 @using Microsoft.AspNetCore.Html
 @{ ViewData["Title"] = Model.Orchestration is null ? "Orchestration details" : $"{Model.Orchestration.Name} \u00b7 {Model.Orchestration.Key}"; }
+@if (Model.Orchestration is not null)
+{
+    <section aria-label="Definition status audit">
+        <dl>
+            <dt>Status changed by</dt>
+            <dd>@(string.IsNullOrWhiteSpace(Model.Orchestration.StatusChangedBy) ? "Not recorded" : Model.Orchestration.StatusChangedBy)</dd>
+            <dt>Status changed (UTC)</dt>
+            <dd>@(Model.Orchestration.StatusChangedOnUtc?.ToString("u") ?? "Not recorded")</dd>
+        </dl>
+    </section>
+}
 <div class="od-roadmap-dial">
     @await Component.InvokeAsync("ZoorceSpeedDial", new ZoorceSpeedDialOptions {
         Id = "version-actions-dial", Label = "Draft actions",

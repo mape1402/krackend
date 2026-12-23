@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
+using Krackend.Sagas.Orchestrations.WebUI.Shell.Authentication;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Security.Areas.OrchestratorSecurity.Pages.Teams;
 
@@ -65,7 +66,9 @@ public sealed class IndexModel : PageModel
             return new JsonResult(new
             {
                 items = result.Rows.Select(x => new { id = x.Id, key = x.Key, displayName = x.DisplayName,
-                    description = x.Description, isActive = x.IsActive, status = x.IsActive ? "Active" : "Inactive", members = x.MemberCount }),
+                    description = x.Description, isActive = x.IsActive, status = x.IsActive ? "Active" : "Inactive", members = x.MemberCount,
+                    statusChangedBy = string.IsNullOrWhiteSpace(x.StatusChangedBy) ? "Not recorded" : x.StatusChangedBy,
+                    statusChangedOnUtc = x.StatusChangedOnUtc?.ToString("u") ?? "Not recorded" }),
                 totalCount = result.TotalRows, hasMore = (long)result.PageNumber * result.PageSize < result.TotalRows,
                 search = search?.Trim() ?? string.Empty, sort = sort ?? string.Empty, descending
             });
@@ -115,7 +118,11 @@ public sealed class IndexModel : PageModel
     /// <returns>Redirect result.</returns>
     public async Task<IActionResult> OnPostSetIsActiveAsync(string teamId, bool isActive, CancellationToken cancellationToken = default)
     {
-        await _service.SetIsActive(new SetTeamIsActiveCommand(teamId, isActive, "web-ui"), cancellationToken);
+        string actor;
+        try { actor = User.GetOrchestratorActor(); }
+        catch (InvalidOperationException) { return StatusCode(403); }
+        try { await _service.SetIsActive(new SetTeamIsActiveCommand(teamId, isActive, actor), cancellationToken); }
+        catch (NotSupportedException) { return StatusCode(503, "The configured storage does not support audited status changes."); }
         return RedirectToPage();
     }
 

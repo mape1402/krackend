@@ -13,6 +13,7 @@ public sealed class SetTeamIsActiveCommandValidator : AbstractValidator<SetTeamI
     public SetTeamIsActiveCommandValidator()
     {
         RuleFor(x => x.TeamId).NotEmpty().Must(ValidationRules.IsUlid);
-        RuleFor(x => x.Actor).NotEmpty().MaximumLength(128);
+        RuleFor(x => x.Actor).NotEmpty().MaximumLength(128)
+            .Must(actor => actor is not null && !actor.Any(char.IsControl));
     }
 }

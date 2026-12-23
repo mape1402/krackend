@@ -134,6 +134,6 @@ public sealed class ControlPlaneSecurityApplicationTests
             new SetTeamIsActiveCommand(teamId.ToString(), false, "operator"),
             CancellationToken.None));
 
-        await repository.Received(1).SetIsActive(teamId, false, Arg.Any<CancellationToken>());
+        await repository.Received(1).SetIsActive(teamId, false, Arg.Is<Krackend.Sagas.Orchestrations.ControlPlane.Auditing.StatusChangeAudit>(audit => audit.Actor == "operator"), Arg.Any<CancellationToken>());
     }
 }
