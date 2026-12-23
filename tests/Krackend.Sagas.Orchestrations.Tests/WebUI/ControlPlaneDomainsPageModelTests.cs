@@ -83,6 +83,7 @@ public sealed class ControlPlaneDomainsPageModelTests
             }
         };
 
+        page.WithTempData();
         var result = await page.OnPostUpsertAsync(CancellationToken.None);
 
         Assert.IsType<RedirectToPageResult>(result);
@@ -103,6 +104,7 @@ public sealed class ControlPlaneDomainsPageModelTests
         var service = new FakeDomainApplicationService();
         var page = new DomainsIndexModel(service);
 
+        page.WithTempData();
         var result = await page.OnPostSetIsActiveAsync("domain-1", false, CancellationToken.None);
 
         Assert.IsType<RedirectToPageResult>(result);

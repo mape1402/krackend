@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Krackend.Sagas.Orchestrations.WebUI.Shell.Feedback;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
 using Krackend.Sagas.Orchestrations.WebUI.Shell.Authentication;
 
@@ -112,6 +113,7 @@ public sealed class IndexModel : PageModel
             httpContext.Items["Krackend.ControlPlane.OperationAuditResourceId"] = teamId;
             httpContext.Items["Krackend.ControlPlane.OperationAuditAction"] = isCreate ? "create" : "edit";
         }
+        TempData.SetOrchestratorSuccess("Team saved", "The team was saved.");
 
         return RedirectToPage();
     }
@@ -128,7 +130,11 @@ public sealed class IndexModel : PageModel
         string actor;
         try { actor = User.GetOrchestratorActor(); }
         catch (InvalidOperationException) { return StatusCode(403); }
-        try { await _service.SetIsActive(new SetTeamIsActiveCommand(teamId, isActive, actor), cancellationToken); }
+        try
+        {
+            if (await _service.SetIsActive(new SetTeamIsActiveCommand(teamId, isActive, actor), cancellationToken))
+                TempData.SetOrchestratorSuccess("Team updated", "The team state was saved.");
+        }
         catch (NotSupportedException) { return StatusCode(503, "The configured storage does not support audited status changes."); }
         return RedirectToPage();
     }
@@ -149,10 +155,11 @@ public sealed class IndexModel : PageModel
             return Page();
         }
 
-        await _service.AddMember(new AddTeamMemberCommand(
+        var saved = await _service.AddMember(new AddTeamMemberCommand(
             MemberInput.TeamId.Trim(),
             MemberInput.ExternalUserId.Trim(),
             MemberInput.DisplayName?.Trim() ?? string.Empty), cancellationToken);
+        if (saved) TempData.SetOrchestratorSuccess("Team membership saved", "The team membership was saved.");
 
         return RedirectToPage(new { teamId = MemberInput.TeamId });
     }
@@ -166,7 +173,8 @@ public sealed class IndexModel : PageModel
     /// <returns>Redirect result.</returns>
     public async Task<IActionResult> OnPostRemoveMemberAsync(string teamId, string externalUserId, CancellationToken cancellationToken = default)
     {
-        await _service.RemoveMember(new RemoveTeamMemberCommand(teamId, externalUserId), cancellationToken);
+        if (await _service.RemoveMember(new RemoveTeamMemberCommand(teamId, externalUserId), cancellationToken))
+            TempData.SetOrchestratorSuccess("Team membership saved", "The team membership was saved.");
         return RedirectToPage(new { teamId });
     }
 

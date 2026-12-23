@@ -38,6 +38,13 @@
         return result.toString();
     };
     const notify = (message, tone = 'neutral') => {
+        if (tone === 'success' && typeof window.OrchestratorMessages?.notify === 'function') {
+            try {
+                // Feedback failure cannot turn an already completed operation into a failed save or retry.
+                Promise.resolve(window.OrchestratorMessages.notify({ title: 'Roadmap', message, type: 'success' })).catch(() => {});
+            } catch { /* Keep operation outcomes independent of notification rendering. */ }
+            return;
+        }
         let toast = document.querySelector('[data-roadmap-toast]');
         if (!toast) {
             toast = document.createElement('div');

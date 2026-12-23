@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Krackend.Sagas.Orchestrations.WebUI.Shell.Feedback;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Metadata;
@@ -70,7 +71,8 @@ public sealed class IndexModel : PageModel
         string metadataDescriptorId,
         CancellationToken cancellationToken = default)
     {
-        await _service.Delete(new DeleteMetadataDescriptorCommand(metadataDescriptorId), cancellationToken);
+        if (await _service.Delete(new DeleteMetadataDescriptorCommand(metadataDescriptorId), cancellationToken))
+            TempData.SetOrchestratorSuccess("Metadata removed", "The metadata descriptor was removed.");
         return RedirectToPage();
     }
 

@@ -401,11 +401,19 @@
         searchTimer = setTimeout(() => load(true), 200);
     });
     sort.addEventListener('change', () => load(true));
-    if (kind === 'runtime-nodes') document.addEventListener('krackend:runtime-node-updated', () => {
-        catalogGrid.refresh();
-        if (!cardView.hidden) load(true);
-        else page = 0;
-    });
+    const refreshCatalog = () => {
+        clearTimeout(searchTimer);
+        catalogGrid?.refresh();
+        if (!cardView.hidden) return load(true);
+        generation++;
+        request?.abort();
+        request = null;
+        page = 0;
+        cards.replaceChildren();
+        cardView.removeAttribute('aria-busy');
+    };
+    root.addEventListener('krackend:catalog:refresh', refreshCatalog);
+    if (kind === 'runtime-nodes') document.addEventListener('krackend:runtime-node-updated', refreshCatalog);
     more.addEventListener('click', () => load(false));
     if ('IntersectionObserver' in window) {
         new IntersectionObserver(entries => {
