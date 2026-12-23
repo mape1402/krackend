@@ -8,8 +8,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Krackend.Sagas.Orchestrations.Tests.Design;
 
+/// <summary>Verifies task-derived stage ownership for new, updated and legacy persisted branch rules.</summary>
 public sealed class BranchRuleStageOwnershipTests
 {
+    /// <summary>Stores a task-origin branch under the referenced task's persisted stage.</summary>
     [Fact]
     public async Task CreateTaskOriginUsesItsPersistedOwningStage()
     {
@@ -19,6 +21,7 @@ public sealed class BranchRuleStageOwnershipTests
         Assert.Equal(f.FirstStage,(await reader.BranchRuleDefinitions.AsNoTracking().SingleAsync()).StageDefinitionId);
         Assert.Contains(await new BranchRuleRepository(reader).GetAll(f.FirstStage),x=>x.Id==branch.Id);
     }
+    /// <summary>Changes branch ownership when its origin moves to a task in another stage.</summary>
     [Fact]
     public async Task UpdateBetweenTaskOriginsChangesTheStoredOwner()
     {
@@ -28,6 +31,7 @@ public sealed class BranchRuleStageOwnershipTests
         Assert.Empty(await new BranchRuleRepository(reader).GetAll(f.FirstStage));
         Assert.Single(await new BranchRuleRepository(reader).GetAll(f.SecondStage));
     }
+    /// <summary>Replaces the stored owner when a stage-origin branch changes to a task origin.</summary>
     [Fact]
     public async Task UpdateFromStageToTaskReplacesTheStoredOwner()
     {
@@ -35,6 +39,7 @@ public sealed class BranchRuleStageOwnershipTests
         await repo.Create(branch);branch.FromType=ElementType.Task;branch.FromId=f.SecondTask;await repo.Update(branch);
         await using var reader=f.Reader();Assert.Equal(f.SecondStage,(await reader.BranchRuleDefinitions.AsNoTracking().SingleAsync()).StageDefinitionId);
     }
+    /// <summary>Preserves stage-origin ownership when changing a branch from a task to a stage.</summary>
     [Fact]
     public async Task UpdateFromTaskToStageKeepsStageOriginBehavior()
     {
@@ -42,6 +47,7 @@ public sealed class BranchRuleStageOwnershipTests
         await repo.Create(branch);branch.FromType=ElementType.Stage;branch.FromId=f.SecondStage;await repo.Update(branch);
         await using var reader=f.Reader();Assert.Equal(f.SecondStage,(await reader.BranchRuleDefinitions.AsNoTracking().SingleAsync()).StageDefinitionId);
     }
+    /// <summary>Rejects a nonexistent task origin before inserting any branch row.</summary>
     [Fact]
     public async Task MissingTaskCreateIsRejectedBeforeWritingABranch()
     {
@@ -49,6 +55,7 @@ public sealed class BranchRuleStageOwnershipTests
         await Assert.ThrowsAsync<KeyNotFoundException>(()=>new BranchRuleRepository(f.Db).Create(f.Branch(ElementType.Task,Id.New())));
         await using var reader=f.Reader();Assert.Empty(await reader.BranchRuleDefinitions.ToArrayAsync());
     }
+    /// <summary>Leaves the stored branch unchanged when an update references a nonexistent task.</summary>
     [Fact]
     public async Task MissingTaskUpdateLeavesThePersistedBranchUnchanged()
     {
@@ -57,6 +64,7 @@ public sealed class BranchRuleStageOwnershipTests
         await using var reader=f.Reader();var row=await reader.BranchRuleDefinitions.AsNoTracking().SingleAsync();
         Assert.Equal(ElementType.Stage,row.FromType);Assert.Equal(f.FirstStage,row.FromId);Assert.Equal(f.FirstStage,row.StageDefinitionId);
     }
+    /// <summary>Reads legacy empty-owner rows through their task without rewriting storage.</summary>
     [Fact]
     public async Task LegacyDefaultOwnerIsReadByTaskOwnershipWithoutMutatingStorage()
     {
@@ -65,6 +73,7 @@ public sealed class BranchRuleStageOwnershipTests
         Assert.Contains((await new StageRepository(reader).GetById(f.FirstStage)).BranchRules,x=>x.Id==id);
         Assert.Equal(default,(await reader.BranchRuleDefinitions.AsNoTracking().SingleAsync()).StageDefinitionId);
     }
+    /// <summary>Prevents a legacy stale-owner branch from appearing under another stage.</summary>
     [Fact]
     public async Task LegacyStaleOwnerDoesNotLeakIntoAnotherStage()
     {
@@ -74,6 +83,7 @@ public sealed class BranchRuleStageOwnershipTests
         Assert.Empty((await new StageRepository(reader).GetById(f.SecondStage)).BranchRules);
         Assert.Equal(f.SecondStage,(await reader.BranchRuleDefinitions.AsNoTracking().SingleAsync()).StageDefinitionId);
     }
+    /// <summary>Retains the existing ownership contract for a branch originating at a stage.</summary>
     [Fact]
     public async Task StageOriginStillUsesItsExistingOwnerContract()
     {
@@ -102,6 +112,7 @@ public sealed class BranchRuleStageOwnershipTests
         {
             var id=Id.New();Db.BranchRuleDefinitions.Add(new BranchRuleDefinitionEntity{Id=id,StageDefinitionId=owner,FromType=ElementType.Task,FromId=FirstTask,NavigateToType=ElementType.Stage,NavigateToId=SecondStage});await Db.SaveChangesAsync();return id;
         }
+        /// <summary>Releases the fixture's owned Entity Framework context.</summary>
         public ValueTask DisposeAsync()=>Db.DisposeAsync();
     }
 }

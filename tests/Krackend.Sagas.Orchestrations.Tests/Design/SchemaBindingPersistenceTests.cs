@@ -13,8 +13,10 @@ using NSubstitute;
 
 namespace Krackend.Sagas.Orchestrations.Tests.Design;
 
+/// <summary>Verifies optional schema references and validation policies across persisted model reloads.</summary>
 public sealed class SchemaBindingPersistenceTests
 {
+    /// <summary>Reloads absent or disabled empty schema storage markers without creating a configured reference.</summary>
     [Theory]
     [InlineData(0,false)][InlineData(0,true)][InlineData(1,false)][InlineData(1,true)]
     [InlineData(2,false)][InlineData(2,true)][InlineData(3,false)][InlineData(3,true)]
@@ -30,6 +32,7 @@ public sealed class SchemaBindingPersistenceTests
         catalog.DidNotReceiveWithAnyArgs().GetResolver(default!);
     }
 
+    /// <summary>Preserves configured or required empty references so format validation still rejects them.</summary>
     [Theory]
     [InlineData(0)][InlineData(1)][InlineData(2)][InlineData(3)][InlineData(4)][InlineData(5)]
     [InlineData(6)][InlineData(7)][InlineData(8)][InlineData(9)][InlineData(10)][InlineData(11)]
@@ -60,6 +63,7 @@ public sealed class SchemaBindingPersistenceTests
         catalog.DidNotReceiveWithAnyArgs().GetResolver(default!);
     }
 
+    /// <summary>Retains valid optional references and reports unconfigured or unavailable lookup warnings.</summary>
     [Theory]
     [InlineData(false)][InlineData(true)]
     public async Task ValidDisabledReferenceRemainsConfiguredAndReportsLookupWarning(bool configured)
