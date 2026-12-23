@@ -120,6 +120,7 @@ public sealed class ControlPlaneSecurityApplicationTests
         Assert.Equal(["a-user", "b-user", "z-user"], members.Select(x => x.ExternalUserId).ToArray());
         Assert.Equal(string.Empty, members.First().DisplayName);
         Assert.All(members, member => Assert.Equal(team.Id.ToString(), member.TeamId));
+        Assert.All(members, member => Assert.Equal("ExternalUnverified", member.IdentityStatus));
     }
 
     [Fact]

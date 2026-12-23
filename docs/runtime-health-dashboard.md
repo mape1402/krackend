@@ -52,9 +52,31 @@ app.MapKrackendOrchestrationsRuntimeApi(options =>
 });
 ```
 
-- `GET /api/runtime/health` returns the cached functional snapshot.
+- `GET /api/runtime/health` returns only cached `status` and `observedOnUtc`. Probe responses never include internal reasons, messages, component identifiers, metrics or incidents.
 - `GET /api/runtime/health/ready` returns `503` only when the Runtime is functionally unhealthy or closed.
 - `GET /api/runtime/health/live` reports process liveness without checking dependencies.
+- `GET /api/runtime/health/details` returns the full cached snapshot only for an authenticated caller satisfying `options.Authorization.DiagnosticsReadPolicy`. An empty policy denies detailed access. Existing global API policies still apply.
+
+The health Web UI requires `OrchestratorRuntimeWebUIOptions.DiagnosticsPolicy`
+for the detailed dashboard and all Snapshot, History and Incidents handlers. An
+ordinary viewer sees only availability and the observation time, with an explicit
+permission message. Restricted pages do not initialize diagnostic polling or show
+unmeasured counts as zero. An empty policy denies details even to a signed-in user.
+Configure a host policy with the appropriate verified role/claim mapping, for example:
+
+```csharp
+services.AddAuthorization(authorization => authorization.AddPolicy(
+    "RuntimeDiagnostics", policy => policy.RequireAuthenticatedUser().RequireRole("DiagnosticsReader")));
+services.AddOrchestratorRuntimeWebUI(options => options.DiagnosticsPolicy = "RuntimeDiagnostics");
+// When mapping the optional REST module:
+// options.Authorization.DiagnosticsReadPolicy = "RuntimeDiagnostics";
+```
+
+The role name above is an example, not a role assigned by Krackend. The host must
+map its authenticated identity provider and provision/verify the intended access.
+An authenticated username alone does not grant diagnostic access. Clients that
+previously read the full snapshot from the probe routes must migrate to the
+authorized details route. Status-code availability semantics remain unchanged.
 
 ## Replica provider: choose one
 

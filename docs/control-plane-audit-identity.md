@@ -1,0 +1,37 @@
+# Control Plane audit identity
+
+Authenticated REST lifecycle review, abandonment, release creation and push
+operations resolve their actor from the first authenticated identity on the host
+principal. Claim priority is `oid`, `NameIdentifier`, `sub`, then that identity's
+configured name. Claims on unauthenticated identities and submitted actor fields
+cannot replace it. An authenticated actor must be nonblank, at most 128 characters
+and contain no control characters. Invalid authenticated actors receive HTTP 403
+before the application service is invoked; they do not fall back to a shared or
+submitted identity. Release creation copies the input with the resolved
+`RequestedBy`, preserving its artifact, strategy, runtime targets and notes.
+
+Existing global and operation authorization policies remain necessary. Actor
+resolution does not grant a role or authorize a release. Hosts must configure a
+trusted authentication provider and enforce the intended API policies. A username
+such as `hydra-admin` does not establish administrator privileges.
+
+Explicitly anonymous host configurations preserve their legacy contract: submitted
+actors are caller assertions, blank review/push actors become `api`, and blank
+release creators become `web-ui`. Such values are not verified user identities.
+This compatibility mode does not establish the authenticated-host audit guarantee.
+
+Review and release application services already persist their corresponding audit
+fields. HTTP tests establish the principal-to-command boundary and denial before
+service calls; service/domain tests exercise the existing persistence behavior.
+The Team status command also receives the resolved actor, but its current domain
+handler does not persist it. Passing that field does not establish a Team audit
+trail. Definition deactivation likewise currently has no actor-bearing command;
+the complete Runtime retirement audit requires the separately reviewed EC-112
+source, provider/schema and host cohort.
+
+No migration or historical identity backfill is introduced here. Qualification
+must bind the actual host source, package/dependency set, trusted claims and policy
+configuration before QA/UAT. Synthetic TestServer principals are not proof of a
+deployed Hydra or external identity-provider configuration. Reverting these changes
+restores the previous submitted-actor fallback unless equivalent host restrictions
+remain in place.

@@ -10,6 +10,9 @@ public sealed class ControlPlaneRestApiAuthorizationOptions
     /// </summary>
     public string ReadPolicy { get; set; } = string.Empty;
 
+    /// <summary>Gets or sets the additional policy for runtime-node administration and connection details. Empty denies access.</summary>
+    public string ConnectionManagementPolicy { get; set; } = string.Empty;
+
     /// <summary>
     /// Gets or sets the policy required by orchestration design write endpoints.
     /// </summary>
