@@ -26,6 +26,9 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.Orchestr
 /// </summary>
 public sealed class DetailsModel : PageModel
 {
+    [TempData(Key = ReviewOperationNotice.TempDataKey)]
+    public string ReviewDiagnostics { get; set; }
+
     [BindProperty] public string ReturnUrl { get; set; }
     public async Task<IActionResult> OnGetRoadmapElementAsync(string elementType, string elementId, string versionId,
         [FromServices] RoadmapElementPackageService service, CancellationToken cancellationToken)
@@ -201,6 +204,7 @@ public sealed class DetailsModel : PageModel
 
     public async Task<IActionResult> OnPostTransitionVersionAsync(string orchestrationId, string versionId, string action, CancellationToken cancellationToken = default)
     {
+        ReviewDiagnostics = null;
         const string actor = "web-ui";
         ModelState.Clear();
 
@@ -219,9 +223,12 @@ public sealed class DetailsModel : PageModel
                 case "RequestDeployment":
                 case "RequestDeprecation":
                 case "RequestArchive":
-                    var reviewId = await _reviewService.Request(
+                    var outcome = await new ReviewOperationClient(_reviewService).Request(
                         new RequestOrchestrationVersionReviewCommand(versionId, ToReviewOperation(action), actor),
                         cancellationToken);
+                    var reviewId = outcome.Value;
+                    ReviewDiagnostics = ReviewOperationNotice.Encode(reviewId, outcome,
+                        ToReviewOperation(action) == OrchestrationVersionReviewOperation.Deploy);
                     return RedirectToPage("/Reviews/Details", new { area = "OrchestratorDesign", reviewId, returnUrl = ReturnUrl });
                 case "OpenReview":
                     var pendingReview = await _reviewService.GetPending(

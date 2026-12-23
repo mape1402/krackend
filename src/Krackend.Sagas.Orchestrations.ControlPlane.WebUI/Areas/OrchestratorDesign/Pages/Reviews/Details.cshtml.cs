@@ -12,6 +12,9 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.Orchestr
 /// <summary>Displays and applies an independent orchestration lifecycle review.</summary>
 public sealed class DetailsModel : PageModel
 {
+    [TempData(Key = ReviewOperationNotice.TempDataKey)]
+    public string ReviewDiagnostics { get; set; }
+
     [BindProperty(SupportsGet = true)]
     public string ReturnUrl { get; set; } = string.Empty;
     private const string Actor = "web-ui";
@@ -115,6 +118,7 @@ public sealed class DetailsModel : PageModel
 
     public async Task<IActionResult> OnPostApplyAsync(string reviewId, CancellationToken cancellationToken = default)
     {
+        ReviewDiagnostics = null;
         ModelState.Clear();
         if (!string.IsNullOrWhiteSpace(ApplyInput.Version) &&
             !System.Text.RegularExpressions.Regex.IsMatch(ApplyInput.Version, @"^\d+\.\d+\.\d+$"))
@@ -135,13 +139,19 @@ public sealed class DetailsModel : PageModel
 
         return await ExecuteAsync(
             reviewId,
-            token => _reviewService.Apply(new ApplyOrchestrationVersionReviewCommand(
+            async token =>
+            {
+                var outcome = await new ReviewOperationClient(_reviewService).Apply(new ApplyOrchestrationVersionReviewCommand(
                 reviewId,
                 Actor,
                 ApplyInput.Version ?? string.Empty,
                 ApplyInput.VersionLabel ?? string.Empty,
                 ApplyInput.Description ?? string.Empty,
-                ApplyInput.Notes ?? string.Empty), token),
+                ApplyInput.Notes ?? string.Empty), token);
+                ReviewDiagnostics = ReviewOperationNotice.Encode(reviewId, outcome,
+                    Review?.Operation == OrchestrationVersionReviewOperation.Deploy, applied: true, toCatalog: ReturnToCatalog);
+                return outcome.Value;
+            },
             cancellationToken);
     }
 
