@@ -121,6 +121,11 @@
         item.actions.forEach(action => {
             const li = document.createElement('li'); const form = document.createElement('form');
             form.method = 'post'; form.action = action === 'ExportVersion' ? root.dataset.exportUrl : root.dataset.actionUrl;
+            if (['RequestDeployment', 'RequestDeprecation', 'RequestArchive', 'Abandon'].includes(action)) {
+                const label = actionLabels[action];
+                Object.assign(form.dataset, { confirm: 'true', confirmTitle: label,
+                    confirmMessage: `${label} for version "${item.version || 'Draft'}"?`, confirmAccept: label, confirmType: 'warning' });
+            }
             const token = document.querySelector('#version-catalog-token input[name="__RequestVerificationToken"]');
             if (token) form.append(token.cloneNode());
             const values = action === 'ExportVersion'

@@ -85,7 +85,10 @@
             const standupEntry = document.createElement('li');
             const standup = make('button', 'dropdown-item', 'Request standup'); standup.type = 'button';
             standup.addEventListener('click', () => {
-                const form = document.getElementById('artifact-standup-form'); form.elements.artifactId.value = item.id; form.requestSubmit();
+                const form = document.getElementById('artifact-standup-form'); form.elements.artifactId.value = item.id;
+                Object.assign(form.dataset, { confirm: 'true', confirmTitle: 'Request standup',
+                    confirmMessage: `Request standup for version "${item.version}"?`, confirmAccept: 'Request standup', confirmType: 'warning' });
+                form.requestSubmit();
             });
             standupEntry.append(standup); menu.append(standupEntry);
         }
@@ -93,7 +96,10 @@
             const rollbackEntry = document.createElement('li');
             const rollback = make('button', 'dropdown-item', 'Rollback to this version'); rollback.type = 'button';
             rollback.addEventListener('click', () => {
-                const form = document.getElementById('artifact-rollback-form'); form.elements.artifactId.value = item.id; form.requestSubmit();
+                const form = document.getElementById('artifact-rollback-form'); form.elements.artifactId.value = item.id;
+                Object.assign(form.dataset, { confirm: 'true', confirmTitle: 'Request rollback',
+                    confirmMessage: `Request rollback to version "${item.version}"?`, confirmAccept: 'Request rollback', confirmType: 'warning' });
+                form.requestSubmit();
             });
             rollbackEntry.append(rollback); menu.append(rollbackEntry);
         }
