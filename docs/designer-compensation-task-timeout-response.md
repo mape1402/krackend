@@ -1,0 +1,59 @@
+# Compensation task timeout response configuration receipt
+
+SaveCompensationTask adds timeoutResponseApplied with contract
+compensation-task-timeout-response-v1. Eight members bind actual task, stage and
+plan-version identities, policy presence, built behavior, applicable response
+action and actual WaitTimeoutBehaviorPolicy.WaitingTime.Value.Ticks as invariant
+decimal text. Scalars are copied before Upsert and returned after its awaited
+completion. Complete input capture already protects lookup. The builder, legacy
+parsing/defaults, actor/authentication, CSRF, draft/membership and mutation order
+are unchanged.
+
+Wait and Reconcile expose their actual OrchestrationAction; Fail and absent
+policy return null action. Only Wait exposes wait ticks. Reconcile, Fail and
+absent policy return null wait ticks, leaving unused raw controls unacknowledged.
+The existing builder clamps Wait to one second and uses TimeSpan.FromSeconds.
+The client captures action and wait controls once, retains the existing blank
+wait default of fifteen seconds, checks active Wait finite/range constraints,
+and compares exact tick text with the same serialized body. Its full-digit,
+fraction truncation and maximum-boundary conversion follows the separately
+qualified duration contract; no raw value is rewritten or JSON tick double used.
+
+Active Wait/Reconcile actions must be one of the declared Block, Continue or
+Compensate choices before transport. Inactive action inputs remain unchanged.
+Legacy unknown action strings still fall back to Block; numeric enum input
+remains preserved by the unchanged server parser. The modern editor does not
+silently acknowledge unsupported raw selections as a different action.
+
+All ten current bounded client receipts are required. Every new member and
+identity must match. An older nine-receipt or mismatched response retains draft/
+possible-write reconciliation without projection, close or success. Every
+negative test supplies the other nine valid receipts, independently of the
+mutated receipt. Existing owner/context, pending, first-transport checkpoint,
+newer-field, strict JSON, matched projections and generic history fences remain.
+No whole-form clean acknowledgement is introduced.
+
+PageModel/repository ports cover all three actions across Wait/Reconcile/Fail,
+create/edit, legacy unknown/numeric actions, five independent literal precision/
+boundary wait values, inactive oversized Reconcile wait, policy removal and
+caller/model mutation across awaits. Actual callback/helper ports cover every
+member, older responses, active actions, the same wait values plus blank default,
+unsupported active wait/action before transport, unused controls and one read
+per action/wait control.
+
+These are source/service-port proofs, not execution of Block/Continue/Compensate,
+waiting, reconciliation, retry scheduling/error matching, database durability/
+freshness, real HTTP/provider/native/assistive behavior, host QA/UAT, human
+acceptance, transactionality, idempotency or absence of partial effects.
+Reconcile retry count/strategy/delay/code qualification remains separate, as
+does the unfinished retry-code client normalization contract. Finished timeout
+duration and behavior/failure receipts retain their bounded scopes.
+
+Next qualify reconcile retry configuration and deliberate retry-code consumer,
+then schema/provider, membership/relations/activation/placement, trigger/forward
+task fields and clean-ack/session-baseline/idle-close. Renew independent exact
+complete-cohort review with immutable dependencies before adoption. Matched
+server/client/helper/state/Shell/Roadmaps rollback preserves definitions, drafts,
+audit, evidence and possible effects. Reverting cannot undo writes or let the
+strict client accept an older server. Published packages, hosts, schema,
+infrastructure and delivery gates remain unchanged.

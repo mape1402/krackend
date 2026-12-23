@@ -1,5 +1,9 @@
 # Compensation task timeout behavior receipt
 
+The client additionally requires the action/wait receipt in
+designer-compensation-task-timeout-response.md; ten combined receipts are now
+required. The behavior/failure contract remains unchanged.
+
 SaveCompensationTask adds timeoutBehaviorApplied with contract
 compensation-task-timeout-behavior-v1. Seven members bind actual task, stage and
 plan-version identities, policy presence, built timeout behavior and the actual
@@ -26,10 +30,10 @@ normalization or control rewrite is introduced. The set is documented in the
 This bounded blank check does not qualify the separate retry-code ordinal casing
 consumer.
 
-All nine current bounded client receipts are required. Every behavior member and
-identity must match the same serialized body. An older eight-receipt or mismatched
+All ten current bounded client receipts are required. Every behavior member and
+identity must match the same serialized body. A missing-behavior or mismatched
 response retains draft/possible-write reconciliation without projection, close
-or success. Every negative test supplies the other eight valid receipts. Existing
+or success. Every negative test supplies the other nine valid receipts. Existing
 owner/context, pending, first-transport checkpoint, newer-field and all matched
 projection fences and generic JSON/history behavior remain unchanged. No whole
 form is marked clean.
@@ -48,7 +52,7 @@ provider/native/assistive behavior, host QA/UAT, human acceptance, transactional
 idempotency or absence of partial effects. The timeout duration contract remains
 separate and unchanged; the retry-code receipt remains server-only.
 
-Next qualify wait/action/reconcile and the deliberate retry-code client contract,
+Next qualify remaining reconcile retry configuration and the deliberate retry-code client contract,
 then schema/provider, membership/relations/activation/placement, trigger/forward
 task fields and clean-ack/session-baseline/idle-close. Renew independent exact
 complete-cohort review with immutable dependencies before adoption. Matched

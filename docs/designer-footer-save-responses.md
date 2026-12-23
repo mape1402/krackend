@@ -1,12 +1,16 @@
 # Modern editor footer JSON responses
 
+The timeout response action/wait receipt in
+designer-compensation-task-timeout-response.md brings the combined current
+client requirement to ten. Reconcile retry configuration remains separate.
+
 Compensation tasks additionally require the timeout mode/applicable failure-code
-receipt in designer-compensation-task-timeout-behavior.md. All nine current
-client receipts are required; wait/action/reconcile fields remain separate.
+receipt in designer-compensation-task-timeout-behavior.md. That receipt remains
+required alongside the response configuration receipt above.
 
 Compensation tasks additionally require the bounded timeout-presence/tick receipt
 in designer-compensation-task-timeout-duration.md as part of that combined
-requirement. Action/reconcile configuration and the
+requirement. Reconcile retry configuration and the
 independent server-only retry-code receipt remain separate scopes.
 
 Compensation tasks also require the request/response payload validation receipt

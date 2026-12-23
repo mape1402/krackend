@@ -1556,6 +1556,15 @@
             const requestedTimeoutBehavior = timeoutBehavior.value;
             if (timeout.state.value && !['Fail', 'Wait', 'Reconcile'].includes(requestedTimeoutBehavior))
                 throw new Error('Select a supported timeout behavior.');
+            const requestedTimeoutAction = timeoutAction.value;
+            if (timeout.state.value && ['Wait', 'Reconcile'].includes(requestedTimeoutBehavior)
+                && !['Block', 'Continue', 'Compensate'].includes(requestedTimeoutAction))
+                throw new Error('Select a supported timeout action.');
+            const requestedTimeoutWaitSeconds = Number(timeoutWait.value || 15);
+            const requestedTimeoutWaitTicks = Math.max(1, requestedTimeoutWaitSeconds) * 10000000;
+            if (timeout.state.value && requestedTimeoutBehavior === 'Wait'
+                && (!Number.isFinite(requestedTimeoutWaitSeconds) || requestedTimeoutWaitTicks > 9223372036854775808))
+                throw new Error('Capture a finite timeout wait within the supported duration range.');
             if (version.value !== '' && (!/^\d+\.\d+\.\d+$/.test(version.value)
                 || version.value.split('.').some(part => !Number.isSafeInteger(Number(part)) || Number(part) > 2147483647)))
                 throw new Error('Capture a messaging version with three whole-number parts between 0 and 2147483647.');
@@ -1588,7 +1597,7 @@
                 retryStrategyType: retryStrategy.value, retryDelaySeconds, retryableErrorCodes: retryCodes.value(), retryStopOnNonRetryableError: retryStop.checked,
                 hasTimeoutPolicy: timeout.state.value, timeoutSeconds: requestedTimeoutSeconds,
                 timeoutBehavior: requestedTimeoutBehavior, timeoutFailErrorCode: timeoutError.value,
-                timeoutWaitSeconds: Number(timeoutWait.value || 15), timeoutAction: timeoutAction.value,
+                timeoutWaitSeconds: requestedTimeoutWaitSeconds, timeoutAction: requestedTimeoutAction,
                 timeoutReconcileRetryStrategyType: reconcileStrategy.value, timeoutReconcileRetries: Number(reconcileRetries.value || 0), timeoutReconcileDelaySeconds: Number(reconcileDelay.value || 0), timeoutReconcileRetryableErrorCodes: reconcileCodes.value(),
                 relations: [...selectedRelations], activationPolicy: activation.value
             }, permit, taskId, (result, sent) => {
@@ -1596,6 +1605,7 @@
                 const delayTicks = Math.max(0, sent.retryDelaySeconds) * 10000000;
                 const timeoutTicks = Math.max(1, sent.timeoutSeconds) * 10000000;
                 const hasTimeoutFailureCode = /[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u.test(sent.timeoutFailErrorCode);
+                const timeoutWaitTicks = Math.max(1, sent.timeoutWaitSeconds) * 10000000;
                 return applied?.contract === 'compensation-task-overview-v1'
                     && applied.id === result.id && applied.stageId === sent.stageId && applied.versionId === sent.versionId
                     && applied.key === sent.key.trim() && applied.name === (sent.name.trim() || sent.key.trim())
@@ -1653,7 +1663,15 @@
                     && result.timeoutBehaviorApplied.hasTimeoutPolicy === sent.hasTimeoutPolicy
                     && result.timeoutBehaviorApplied.behavior === (sent.hasTimeoutPolicy ? sent.timeoutBehavior : '')
                     && result.timeoutBehaviorApplied.failureCode === (sent.hasTimeoutPolicy && sent.timeoutBehavior === 'Fail'
-                        ? hasTimeoutFailureCode ? sent.timeoutFailErrorCode : 'TIMEOUT' : null);
+                        ? hasTimeoutFailureCode ? sent.timeoutFailErrorCode : 'TIMEOUT' : null)
+                    && result.timeoutResponseApplied?.contract === 'compensation-task-timeout-response-v1'
+                    && result.timeoutResponseApplied.id === result.id && result.timeoutResponseApplied.stageId === applied.stageId
+                    && result.timeoutResponseApplied.versionId === applied.versionId
+                    && result.timeoutResponseApplied.hasTimeoutPolicy === sent.hasTimeoutPolicy
+                    && result.timeoutResponseApplied.behavior === (sent.hasTimeoutPolicy ? sent.timeoutBehavior : '')
+                    && result.timeoutResponseApplied.action === (sent.hasTimeoutPolicy && ['Wait', 'Reconcile'].includes(sent.timeoutBehavior) ? sent.timeoutAction : null)
+                    && result.timeoutResponseApplied.waitTicks === (sent.hasTimeoutPolicy && sent.timeoutBehavior === 'Wait'
+                        ? timeoutWaitTicks === 9223372036854775808 ? '9223372036854775807' : Math.trunc(timeoutWaitTicks).toFixed(0) : null);
             });
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);

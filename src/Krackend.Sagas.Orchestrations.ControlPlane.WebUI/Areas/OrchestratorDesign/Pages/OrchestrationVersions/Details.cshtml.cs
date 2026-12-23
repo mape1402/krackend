@@ -1977,6 +1977,20 @@ public sealed class DetailsModel : PageModel
             behavior = task.TimeoutPolicy?.TimeoutBehavior.ToString() ?? string.Empty,
             failureCode = task.TimeoutPolicy?.TimeoutBehaviorPolicy is FailTimeoutBehaviorPolicy timeoutFailure ? timeoutFailure.ErrorCode : null
         };
+        var timeoutResponseApplied = new
+        {
+            contract = "compensation-task-timeout-response-v1", applied.id, applied.stageId, applied.versionId,
+            hasTimeoutPolicy = task.TimeoutPolicy is not null,
+            behavior = task.TimeoutPolicy?.TimeoutBehavior.ToString() ?? string.Empty,
+            action = task.TimeoutPolicy?.TimeoutBehaviorPolicy switch
+            {
+                WaitTimeoutBehaviorPolicy waitResponse => waitResponse.OrchestrationAction.ToString(),
+                ReconcileTimeoutBehaviorPolicy reconcileResponse => reconcileResponse.OrchestrationAction.ToString(),
+                _ => null
+            },
+            waitTicks = task.TimeoutPolicy?.TimeoutBehaviorPolicy is WaitTimeoutBehaviorPolicy waitDuration
+                ? waitDuration.WaitingTime.Value.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture) : null
+        };
         var validationApplied = new
         {
             contract = "compensation-task-validation-v1", applied.id, applied.stageId, applied.versionId,
@@ -1988,7 +2002,7 @@ public sealed class DetailsModel : PageModel
             responseValidationErrorCode = messagingConfiguration.ResponseValidation?.ErrorCode ?? string.Empty
         };
         await _compensationPlanRepository.Upsert(plan, cancellationToken);
-        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied, validationApplied, messagingApplied, retryApplied, retryDelayApplied, retryCodesApplied, timeoutApplied, timeoutBehaviorApplied });
+        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied, validationApplied, messagingApplied, retryApplied, retryDelayApplied, retryCodesApplied, timeoutApplied, timeoutBehaviorApplied, timeoutResponseApplied });
     }
 
     /// <summary>Creates a parallel lane in one compensation stage.</summary>
