@@ -1,3 +1,6 @@
+using FluentValidation;
+using FluentValidation.Results;
+using Krackend.Sagas.Orchestrations.Abstractions.Validation;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TriggerChannels;
 using Krackend.Sagas.Orchestrations.SchemaRegistry;
@@ -55,8 +58,11 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
             await ResolveBindingAsync(
                 eventChannel.SchemaBinding,
                 SchemaContractKind.Event,
+                "TriggerChannel.SchemaBinding",
                 cancellationToken);
         }
+
+        await ResolveCompensationAsync(trigger.CompensationDefinition, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -71,17 +77,19 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
 
         if (IsCommandReference(messaging.SchemaBinding))
         {
-            await ResolveCommandReferenceAsync(messaging, cancellationToken);
+            await ResolveCommandReferenceAsync(messaging, "Configuration", cancellationToken);
             return;
         }
 
         await ResolveBindingAsync(
             messaging.RequestSchemaBinding ?? messaging.SchemaBinding,
             SchemaContractKind.CommandRequest,
+            messaging.RequestSchemaBinding is not null ? "Configuration.RequestSchemaBinding" : "Configuration.SchemaBinding",
             cancellationToken);
         await ResolveBindingAsync(
             messaging.ResponseSchemaBinding,
             SchemaContractKind.CommandResponse,
+            "Configuration.ResponseSchemaBinding",
             cancellationToken);
     }
 
@@ -97,22 +105,25 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
 
         if (IsCommandReference(messaging.SchemaBinding))
         {
-            await ResolveCommandReferenceAsync(messaging, cancellationToken);
+            await ResolveCommandReferenceAsync(messaging, "CompensationDefinition.Configuration", cancellationToken);
             return;
         }
 
         await ResolveBindingAsync(
             messaging.RequestSchemaBinding ?? messaging.SchemaBinding,
             SchemaContractKind.CommandRequest,
+            messaging.RequestSchemaBinding is not null ? "CompensationDefinition.Configuration.RequestSchemaBinding" : "CompensationDefinition.Configuration.SchemaBinding",
             cancellationToken);
         await ResolveBindingAsync(
             messaging.ResponseSchemaBinding,
             SchemaContractKind.CommandResponse,
+            "CompensationDefinition.Configuration.ResponseSchemaBinding",
             cancellationToken);
     }
 
     private async Task ResolveCommandReferenceAsync(
         MessagingTaskConfiguration messaging,
+        string fieldPath,
         CancellationToken cancellationToken)
     {
         var commandBinding = messaging.SchemaBinding;
@@ -132,23 +143,29 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
         await ResolveBindingAsync(
             messaging.RequestSchemaBinding,
             SchemaContractKind.CommandRequest,
+            $"{fieldPath}.RequestSchemaBinding",
             cancellationToken);
         await ResolveBindingAsync(
             messaging.ResponseSchemaBinding,
             SchemaContractKind.CommandResponse,
-            cancellationToken);
+            $"{fieldPath}.ResponseSchemaBinding",
+            cancellationToken,
+            allowMissing: !messaging.HasResponseValidation);
     }
 
     private async Task ResolveBindingAsync(
         SchemaBinding binding,
         SchemaContractKind contractKind,
-        CancellationToken cancellationToken)
+        string fieldPath,
+        CancellationToken cancellationToken,
+        bool allowMissing = false)
     {
         if (binding is null)
         {
             return;
         }
 
+        ValidateReferenceFormat(binding, fieldPath);
         var effectiveKind = contractKind == SchemaContractKind.Unspecified ? binding.ContractKind : contractKind;
         if (HasCurrentSnapshot(binding, effectiveKind))
         {
@@ -160,14 +177,9 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
             if (binding.StrictMode || binding.IsValidationEnabled)
             {
                 throw new SchemaRegistryException(
-                    $"Schema contract '{binding.ContractKey}' v{binding.ContractVersion} does not define a schema registry provider key.");
+                    $"{fieldPath}.RegistryProviderKey: Schema contract '{binding.ContractKey}' v{binding.ContractVersion} does not define a schema registry provider key.");
             }
 
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(binding.ContractKey))
-        {
             return;
         }
 
@@ -205,7 +217,36 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
         if (MustHaveSnapshot(binding, result.Status))
         {
             throw new SchemaRegistryException(
-                $"Schema contract '{binding.ContractKey}' v{binding.ContractVersion} could not be resolved: {result.Message}");
+                $"{fieldPath}.ContractKey: Schema contract '{binding.ContractKey}' v{binding.ContractVersion} could not be resolved: {result.Message}");
+        }
+
+        // A provider-confirmed rejection is different from an unavailable or unconfigured lookup.
+        // Preserve the existing optional command-response policy when response validation is disabled.
+        if (result.Status == SchemaContractResolutionStatus.Invalid ||
+            (result.Status == SchemaContractResolutionStatus.NotFound && !allowMissing))
+        {
+            var code = result.Status == SchemaContractResolutionStatus.NotFound ? "BindingNotFound" : "BindingInvalid";
+            var message = result.Status == SchemaContractResolutionStatus.NotFound
+                ? "The configured registry could not find this contract reference. Check its key, version, kind and provider."
+                : "The configured registry rejected this contract reference. Check its key, version, kind and provider.";
+            throw new ValidationException([new ValidationFailure($"{fieldPath}.ContractKey", message) { ErrorCode = code }]);
+        }
+    }
+
+    private static void ValidateReferenceFormat(SchemaBinding binding, string fieldPath)
+    {
+        var validator = new BindingReferenceValidator();
+        var diagnostics = new List<BindingReferenceDiagnostic>(validator.Validate(new($"{fieldPath}.ContractKey", binding.ContractKey)));
+        if (!string.IsNullOrWhiteSpace(binding.RegistryProviderKey) || binding.RegistryProviderKey?.Any(char.IsControl) == true)
+        {
+            diagnostics.AddRange(validator.Validate(new($"{fieldPath}.RegistryProviderKey", binding.RegistryProviderKey)));
+        }
+
+        var failures = diagnostics.Where(value => value.Severity == BindingDiagnosticSeverity.Error)
+            .Select(value => new ValidationFailure(value.FieldPath, value.Message) { ErrorCode = value.Code }).ToArray();
+        if (failures.Length != 0)
+        {
+            throw new ValidationException(failures);
         }
     }
 
