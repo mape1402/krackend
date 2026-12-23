@@ -23,13 +23,14 @@ function editor(file, updateEnd) {
         return fields.get(id);
     };
     const radios = ['HybridSync', 'RuntimeFetchesFromDesign', 'DesignPublishesToRuntime'].map(value => ({ value, checked: false }));
-    let invalidations = 0, environmentLoads = 0, advances = 0, policyMode, resolve, reloads = 0;
+    let invalidations = 0, environmentLoads = 0, advances = 0, policyMode, resolve, reloads = 0, enables = 0;
     const operations = [];
-    const setupModal = { hidden: true, opens: 0, open() { this.hidden = false; this.opens++; }, close: async () => false };
+    const setupModal = { hidden: true, opens: 0, open() { this.hidden = false; this.opens++; }, close: async () => false, hasUnsavedChanges: () => false };
     const viewModal = { opens: 0, open() { this.opens++; } };
     const context = {
         setupModal, viewModal, field,
         wizardRequests: { invalidate() { invalidations++; } },
+        wizardPersistence: { prepare() {}, requiresReload: false },
         setValue: (id, value) => { field(id).value = value || ''; },
         setText: (id, value) => { field(id).textContent = value || '-'; },
         loadSetupEnvironments(node) { environmentLoads++; field('setupBasicEnvironmentId').value = node?.dataset.environmentId || ''; },
@@ -37,7 +38,7 @@ function editor(file, updateEnd) {
         applySetupPolicy(mode) { policyMode = mode; },
         showSetupStep() {}, updateCardChrome() {}, fillReadOnlyFields() {},
         postWizardForm(form) { operations.push(form); return new Promise(yes => { resolve = yes; }); },
-        moveNextOrClose: async () => { advances++; }, enablePendingNodeIfReady: async () => {},
+        moveNextOrClose: async () => { advances++; }, enablePendingNodeIfReady: async () => { enables++; },
         canCheckConnectionFor: () => true, notify: async () => {},
         document: { querySelectorAll: () => radios, getElementById: field, dispatchEvent() {} },
         CustomEvent: class {}, window: { OrchestratorMessages: { validateForm: () => true }, location: { reload() { reloads++; } } }
@@ -55,7 +56,7 @@ function editor(file, updateEnd) {
     return {
         ...context.api, field, radios, setupModal, viewModal, operations,
         invalidations: () => invalidations, environmentLoads: () => environmentLoads,
-        advances: () => advances, policyMode: () => policyMode, reloads: () => reloads,
+        advances: () => advances, policyMode: () => policyMode, reloads: () => reloads, enables: () => enables,
         respond(payload) { resolve(payload); }
     };
 }
@@ -149,4 +150,30 @@ for (const [name, file, editableId, hiddenId, updateEnd] of cases) {
         await pending;
         assert.equal(page.reloads(), 0);
     });
+
+    test(`${name}: Finish refuses unsaved edits before enabling or closing the node`, async () => {
+        const page = editor(file, updateEnd); page.open(node());
+        page.setupModal.hasUnsavedChanges = () => true;
+        let closeCalls = 0;
+        page.setupModal.close = async () => { closeCalls++; return true; };
+        await assert.rejects(page.complete(), /Save the remaining node edits/);
+        assert.equal(closeCalls, 0); assert.equal(page.operations.length, 0); assert.equal(page.enables(), 0);
+        assert.equal(page.setupModal.hidden, false); assert.equal(page.reloads(), 0);
+    });
+
+    for (const owned of [true, false]) {
+        test(`${name}: an uncertain save reloads only after its own completed dialog close (${owned ? 'owned' : 'foreign'})`, () => {
+            const source = fs.readFileSync(path.join(root, file), 'utf8');
+            const start = source.indexOf("setupModalElement?.addEventListener('zoorce:dialog:close'");
+            const end = source.indexOf('\n', source.indexOf('});', start));
+            assert.ok(start > 0 && end > start);
+            let callback, reloads = 0, invalidations = 0;
+            const setupModalElement = { addEventListener(_, listener) { callback = listener; } };
+            vm.runInNewContext(source.slice(start, end), { setupModalElement,
+                currentNode: { isConnected: true }, wizardPersistence: { requiresReload: true },
+                wizardRequests: { invalidate() { invalidations++; } }, window: { location: { reload() { reloads++; } } } });
+            callback({ target: owned ? setupModalElement : {} });
+            assert.equal(reloads, owned ? 1 : 0); assert.equal(invalidations, owned ? 1 : 0);
+        });
+    }
 }

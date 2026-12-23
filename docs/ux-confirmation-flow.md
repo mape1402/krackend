@@ -53,5 +53,6 @@ new version/artifact action cases. These exercise the actual action factories
 and retained shared-adapter contracts through DOM ports; no deployment,
 deprecation, archive, abandon, standup or rollback request reaches a real host.
 Reverting these action attributes restores the previous confirmation behavior
-and does not undo any server mutation. Unsaved editor close and persisted-step
-dirty acknowledgement remain separate source/dependency work.
+and does not undo any server mutation. The node wizard adopts the paired Foundation dirty guard and confirmed-panel
+acknowledgement documented in node-wizard-state.md. Unrelated designer field
+receipt/provider expansion is outside EC-116.
