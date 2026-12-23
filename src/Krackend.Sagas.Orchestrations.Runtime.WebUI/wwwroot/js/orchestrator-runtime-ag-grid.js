@@ -139,7 +139,7 @@
                 : `${total.toLocaleString()} matching instances`;
         } catch (error) {
             if (!closed) params.failCallback();
-            if (!closed && requestRevision === revision && requestLayout === layoutRevision && error.name !== 'AbortError') {
+            if (!closed && requestRevision === revision && requestLayout === layoutRevision && !controller.signal.aborted) {
                 root.querySelector('[data-runtime-loaded-copy]').textContent = '';
                 feedback.fail('Unable to load instances. Try refreshing again.');
             }
