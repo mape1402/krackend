@@ -369,8 +369,8 @@
                 const rect = sentinel.getBoundingClientRect();
                 if (currentGeneration === generation && !cardView.hidden && rect.top <= window.innerHeight + 200 && rect.bottom >= -200) load(false);
             });
-        } catch (error) {
-            if (error.name !== 'AbortError' && generation === currentGeneration && request === controller) {
+        } catch {
+            if (generation === currentGeneration && request === controller && !controller.signal.aborted) {
                 feedback.fail(`Unable to load ${label}. Please try again.`);
                 more.hidden = false;
                 hasMore = true;

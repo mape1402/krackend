@@ -94,6 +94,22 @@ for (const kind of ['catalog', 'versions']) {
         assert.equal(page.status.textContent, `No matching ${label}. Try another search.`);
         assert.equal(page.empty.hidden, true);
     });
+    test(`${kind} cards show an error when the active search rejects with AbortError without cancellation`, async () => {
+        const page = createPage(kind);
+        page.resolve(0); await settle();
+        page.search('active'); page.debounce();
+        assert.equal(page.status.textContent, 'Searching…');
+        assert.equal(page.status.progress.hidden, false);
+
+        const request = page.pending[1];
+        assert.equal(request.options.signal.aborted, false);
+        request.reject(new DOMException('Fetch rejected', 'AbortError')); await settle();
+
+        assert.match(page.status.textContent, /could not be loaded|Unable to load/);
+        assert.equal(page.status.hidden, false);
+        assert.equal(page.status.progress.hidden, true);
+        assert.equal(page.empty.hidden, true);
+    });
     test(`${kind} stale failures cannot replace current search feedback`, async () => {
         const page = createPage(kind);
         page.search('latest');
