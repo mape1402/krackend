@@ -1,5 +1,6 @@
 using Krackend.Sagas.Orchestrations.ControlPlane.Security.Storage;
 using Pelican.Mediator;
+using Krackend.Sagas.Orchestrations.ControlPlane.Auditing;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
 
@@ -22,8 +23,9 @@ public sealed class SetTeamIsActiveCommandHandler : IRequestHandler<SetTeamIsAct
     /// <inheritdoc />
     public async Task<bool> Handle(SetTeamIsActiveCommand request, CancellationToken cancellationToken)
     {
+        var audit = new StatusChangeAudit(request.Actor, DateTime.UtcNow);
         var teamId = PrimitiveParser.ParseId(request.TeamId);
-        await _repository.SetIsActive(teamId, request.IsActive, cancellationToken);
+        await _repository.SetIsActive(teamId, request.IsActive, audit, cancellationToken);
         return true;
     }
 }

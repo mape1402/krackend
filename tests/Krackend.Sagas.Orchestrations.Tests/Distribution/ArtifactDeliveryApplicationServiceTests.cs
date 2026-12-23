@@ -63,7 +63,54 @@ public sealed class ArtifactDeliveryApplicationServiceTests
         Assert.Equal("AvailableForPull", result.Status);
         Assert.Equal(ReleaseTargetStatus.AvailableForPull, state.Target.Status);
         Assert.NotNull(state.Target.AvailableAtUtc);
+        var attempt = Assert.Single(state.Attempts);
+        Assert.Equal("MakeAvailableForPull", attempt.Action);
+        Assert.Equal("tester", attempt.InitiatedBy);
+        Assert.Equal(state.Target.Id, attempt.ReleaseTargetId);
+        Assert.True(attempt.Succeeded);
+        Assert.True(attempt.FinishedAtUtc >= attempt.StartedAtUtc);
+        Assert.Empty(attempt.ExternalReference);
+        Assert.NotEqual(state.Release.RequestedBy, attempt.InitiatedBy);
+        var recorded = Assert.Single(await new ReleaseTargetApplicationService(state.ReleaseTargets).GetAttempts(state.Target.Id.ToString()));
+        Assert.Equal("tester", recorded.InitiatedBy);
+        Assert.Equal("MakeAvailableForPull", recorded.Action);
+    }
+
+    [Fact]
+    public async Task RepeatedPullAvailabilityRequestsRecordEachInitiatorWithoutChangingOriginalAvailability()
+    {
+        var state = CreateState(DistributionMode.RuntimeFetchesFromDesign);
+        var service = CreateService(state);
+
+        await service.Push(state.Target.Id.ToString(), "first-operator");
+        var availableAt = state.Target.AvailableAtUtc;
+        await service.Push(state.Target.Id.ToString(), "second-operator");
+
+        Assert.Equal(availableAt, state.Target.AvailableAtUtc);
+        Assert.Equal(["first-operator", "second-operator"], state.Attempts.Select(attempt => attempt.InitiatedBy));
+        Assert.All(state.Attempts, attempt => Assert.Equal("MakeAvailableForPull", attempt.Action));
+        Assert.False(state.Artifact.IsPublished);
+    }
+
+    [Theory]
+    [InlineData("storage")]
+    [InlineData("unsupported")]
+    [InlineData("cancelled")]
+    public async Task PullAvailabilityFailureDoesNotFallbackToIndependentTargetOrFailureAttemptWrites(string failure)
+    {
+        var state = CreateState(DistributionMode.RuntimeFetchesFromDesign);
+        state.AtomicFailure = failure switch
+        {
+            "unsupported" => new NotSupportedException("Atomic provider missing"),
+            "cancelled" => new OperationCanceledException(),
+            _ => new InvalidOperationException("Attempt insert interrupted")
+        };
+        await Assert.ThrowsAsync(state.AtomicFailure.GetType(), () => CreateService(state).Push(state.Target.Id.ToString(), "operator"));
+        Assert.Equal(ReleaseTargetStatus.Pending, state.Target.Status);
+        Assert.Null(state.Target.AvailableAtUtc);
         Assert.Empty(state.Attempts);
+        Assert.Equal(0, state.LegacyWrites);
+        Assert.False(state.Artifact.IsPublished);
     }
 
     [Fact]
@@ -647,6 +694,8 @@ public sealed class ArtifactDeliveryApplicationServiceTests
         public IReleaseRepository Releases { get; }
 
         public IReleaseTargetRepository ReleaseTargets { get; }
+        public Exception AtomicFailure { get; set; }
+        public int LegacyWrites { get; set; }
     }
 
     private sealed class RuntimeNodeRepository : IRuntimeNodeRepository
@@ -733,14 +782,27 @@ public sealed class ArtifactDeliveryApplicationServiceTests
 
         public Task Update(ReleaseTarget assignment, CancellationToken cancellationToken = default)
         {
+            _state.LegacyWrites++;
             _state.Targets[assignment.Id] = assignment;
             return Task.CompletedTask;
         }
 
         public Task AddAttempt(ReleaseAttempt attempt, CancellationToken cancellationToken = default)
         {
+            _state.LegacyWrites++;
             _state.Attempts.Add(attempt);
             return Task.CompletedTask;
+        }
+
+        public Task<ReleaseTarget> MakeAvailableForPull(Id assignmentId, ReleaseAttempt attempt, CancellationToken cancellationToken = default)
+        {
+            if (_state.AtomicFailure is not null) throw _state.AtomicFailure;
+            cancellationToken.ThrowIfCancellationRequested();
+            var target = _state.Targets[assignmentId];
+            target.Status = ReleaseTargetStatus.AvailableForPull;
+            target.AvailableAtUtc ??= attempt.FinishedAtUtc;
+            _state.Attempts.Add(attempt);
+            return Task.FromResult(target);
         }
 
         public Task<ReleaseTarget> GetById(Id assignmentId, CancellationToken cancellationToken = default) => Task.FromResult(_state.Targets[assignmentId]);

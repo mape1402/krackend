@@ -43,6 +43,12 @@ public sealed class OrchestrationDefinitionEntity
     /// </summary>
     public bool IsActive { get; set; }
 
+    /// <summary>Gets or sets the nullable latest status transition actor.</summary>
+    public string StatusChangedBy { get; set; }
+
+    /// <summary>Gets or sets the nullable UTC latest status transition time.</summary>
+    public DateTime? StatusChangedOnUtc { get; set; }
+
     [Sieve(CanFilter = true, CanSort = true, Name = "createdOnUtc")]
     /// <summary>
     /// Gets or sets CreatedOnUtc.

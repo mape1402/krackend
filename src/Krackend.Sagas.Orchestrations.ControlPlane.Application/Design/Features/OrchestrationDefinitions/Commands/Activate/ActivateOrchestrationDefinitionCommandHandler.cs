@@ -1,5 +1,6 @@
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Pelican.Mediator;
+using Krackend.Sagas.Orchestrations.ControlPlane.Auditing;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 
@@ -27,7 +28,8 @@ public sealed class ActivateOrchestrationDefinitionCommandHandler : IRequestHand
     /// <returns>True when the operation completes successfully.</returns>
     public async Task<bool> Handle(ActivateOrchestrationDefinitionCommand request, CancellationToken cancellationToken)
     {
-        await _repository.SetIsActive(PrimitiveParser.ParseId(request.Id), true, cancellationToken);
+        var audit = new StatusChangeAudit(request.Actor, DateTime.UtcNow);
+        await _repository.SetIsActive(PrimitiveParser.ParseId(request.Id), true, audit, cancellationToken);
         return true;
     }
 }

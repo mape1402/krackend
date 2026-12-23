@@ -30,6 +30,10 @@ public interface IOrchestrationDefinitionRepository
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     Task SetIsActive(Id orchestrationDefinitionId, bool isActive, CancellationToken cancellationToken = default);
 
+    /// <summary>Atomically changes status and its attribution; unsupported providers must fail before mutation.</summary>
+    Task SetIsActive(Id orchestrationDefinitionId, bool isActive, Auditing.StatusChangeAudit audit, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This definition storage provider does not support audited status changes.");
+
     /// <summary>
     /// Returns orchestration definitions using paging, filtering, and sorting settings.
     /// </summary>

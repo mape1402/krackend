@@ -1,5 +1,6 @@
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Distribution;
 using Microsoft.AspNetCore.Mvc;
+using System.Text.Json;
 using NSubstitute;
 using AssignmentsIndexModel = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Distribution.Areas.OrchestratorDistribution.Pages.Assignments.IndexModel;
 
@@ -42,6 +43,27 @@ public sealed class ControlPlaneAssignmentsPageModelTests
 
         Assert.IsType<BadRequestObjectResult>(await page.OnGetAttemptListAsync("invalid"));
         await service.DidNotReceive().SearchAttempts(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task AttemptListExposesTheRecordedAvailabilityInitiatorAndTime()
+    {
+        var service = Substitute.For<IReleaseTargetApplicationService>();
+        var id = Ulid.NewUlid().ToString();
+        service.SearchAttempts(id, 1, 25, "", false, Arg.Any<CancellationToken>()).Returns(
+            new ApplicationPagedResult<ReleaseAttemptModel>
+            {
+                PageNumber = 1, PageSize = 25, TotalRows = 1, TotalPages = 1,
+                Rows = [new ReleaseAttemptModel { Id = "attempt", Action = "MakeAvailableForPull", InitiatedBy = "signed-in-operator",
+                    StartedAtUtc = new DateTime(2026, 12, 22, 11, 0, 0, DateTimeKind.Utc), Succeeded = true }]
+            });
+
+        var result = Assert.IsType<JsonResult>(await new AssignmentsIndexModel(service).OnGetAttemptListAsync(id));
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(result.Value));
+        var item = Assert.Single(json.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal("signed-in-operator", item.GetProperty("initiatedBy").GetString());
+        Assert.Equal("MakeAvailableForPull", item.GetProperty("action").GetString());
+        Assert.Equal("2026-12-22 11:00", item.GetProperty("started").GetString());
     }
 
     [Fact]
