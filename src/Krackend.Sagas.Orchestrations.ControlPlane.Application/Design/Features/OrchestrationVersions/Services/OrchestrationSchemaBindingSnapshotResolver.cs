@@ -38,12 +38,34 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
             await ResolveTriggerAsync(trigger, cancellationToken);
         }
 
-        foreach (var stage in version.StageDefinitions)
+        foreach (var stage in version.StageDefinitions.Where(x => x.IsEnabled))
         {
             foreach (var task in stage.TaskDefinitions.Where(x => x.IsEnabled))
             {
                 await ResolveTaskAsync(task, cancellationToken);
                 await ResolveCompensationAsync(task.CompensationDefinition, cancellationToken);
+            }
+        }
+
+        var compensationStages = version.CompensationPlan?.StageDefinitions;
+        for (var stageIndex = 0; stageIndex < (compensationStages?.Count ?? 0); stageIndex++)
+        {
+            var stage = compensationStages[stageIndex];
+            if (!stage.IsEnabled)
+            {
+                continue;
+            }
+
+            var tasks = stage.TaskDefinitions ?? [];
+            for (var taskIndex = 0; taskIndex < tasks.Count; taskIndex++)
+            {
+                var task = tasks[taskIndex];
+                if (task.IsEnabled && task.Configuration is MessagingTaskConfiguration messaging)
+                {
+                    await ResolveMessagingAsync(messaging,
+                        $"CompensationPlan.StageDefinitions[{stageIndex}].TaskDefinitions[{taskIndex}].Configuration",
+                        cancellationToken);
+                }
             }
         }
     }
@@ -70,27 +92,10 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
         TaskDefinition task,
         CancellationToken cancellationToken = default)
     {
-        if (task.Configuration is not MessagingTaskConfiguration messaging)
+        if (task.Configuration is MessagingTaskConfiguration messaging)
         {
-            return;
+            await ResolveMessagingAsync(messaging, "Configuration", cancellationToken);
         }
-
-        if (IsCommandReference(messaging.SchemaBinding))
-        {
-            await ResolveCommandReferenceAsync(messaging, "Configuration", cancellationToken);
-            return;
-        }
-
-        await ResolveBindingAsync(
-            messaging.RequestSchemaBinding ?? messaging.SchemaBinding,
-            SchemaContractKind.CommandRequest,
-            messaging.RequestSchemaBinding is not null ? "Configuration.RequestSchemaBinding" : "Configuration.SchemaBinding",
-            cancellationToken);
-        await ResolveBindingAsync(
-            messaging.ResponseSchemaBinding,
-            SchemaContractKind.CommandResponse,
-            "Configuration.ResponseSchemaBinding",
-            cancellationToken);
     }
 
     /// <inheritdoc />
@@ -98,26 +103,33 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
         CompensationDefinition compensation,
         CancellationToken cancellationToken = default)
     {
-        if (compensation?.Configuration is not MessagingTaskConfiguration messaging)
+        if (compensation?.Configuration is MessagingTaskConfiguration messaging)
         {
-            return;
+            await ResolveMessagingAsync(messaging, "CompensationDefinition.Configuration", cancellationToken);
         }
+    }
 
+    private async Task ResolveMessagingAsync(
+        MessagingTaskConfiguration messaging,
+        string fieldPath,
+        CancellationToken cancellationToken)
+    {
         if (IsCommandReference(messaging.SchemaBinding))
         {
-            await ResolveCommandReferenceAsync(messaging, "CompensationDefinition.Configuration", cancellationToken);
+            await ResolveCommandReferenceAsync(messaging, fieldPath, cancellationToken);
             return;
         }
 
+        var requestField = messaging.RequestSchemaBinding is not null ? "RequestSchemaBinding" : "SchemaBinding";
         await ResolveBindingAsync(
             messaging.RequestSchemaBinding ?? messaging.SchemaBinding,
             SchemaContractKind.CommandRequest,
-            messaging.RequestSchemaBinding is not null ? "CompensationDefinition.Configuration.RequestSchemaBinding" : "CompensationDefinition.Configuration.SchemaBinding",
+            $"{fieldPath}.{requestField}",
             cancellationToken);
         await ResolveBindingAsync(
             messaging.ResponseSchemaBinding,
             SchemaContractKind.CommandResponse,
-            "CompensationDefinition.Configuration.ResponseSchemaBinding",
+            $"{fieldPath}.ResponseSchemaBinding",
             cancellationToken);
     }
 
