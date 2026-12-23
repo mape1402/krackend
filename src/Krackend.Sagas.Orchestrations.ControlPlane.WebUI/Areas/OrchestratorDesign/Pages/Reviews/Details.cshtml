@@ -117,7 +117,10 @@
                     <span class="od-review-section-label">Available actions</span>
                     @if (Model.CanApprove)
                     {
-                        <form method="post" asp-page-handler="Approve" class="od-inline-form" data-orchestrator-validate="false">
+                        <form method="post" asp-page-handler="Approve" class="od-inline-form" data-orchestrator-validate="false"
+                              data-confirm="true" data-confirm-title="Approve review"
+                              data-confirm-message="@($"Approve the {Model.Review?.Operation} review for {reviewTarget}?")"
+                              data-confirm-accept="Approve" data-confirm-cancel="Cancel" data-confirm-type="warning">
                             <input type="hidden" name="reviewId" value="@Model.ReviewId" />
                             <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
                             <button type="submit" class="z-button z-button-primary od-review-primary-action"><i class="bi bi-check2" aria-hidden="true"></i>Approve review</button>
@@ -144,7 +147,11 @@
                         }
                         else
                         {
-                            <form method="post" asp-page-handler="Apply" class="od-inline-form" data-orchestrator-validate="false" data-orchestrator-busy="true" data-busy-title="Applying review" data-busy-message="Design is creating the deployed artifact.">
+                            <form method="post" asp-page-handler="Apply" class="od-inline-form" data-orchestrator-validate="false"
+                                  data-confirm="true" data-confirm-title="@applyLabel"
+                                  data-confirm-message="@($"Apply the approved {Model.Review?.Operation} review to {reviewTarget}?")"
+                                  data-confirm-accept="Apply" data-confirm-cancel="Cancel" data-confirm-type="warning"
+                                  data-orchestrator-busy="true" data-busy-title="Applying review" data-busy-message="Design is applying the approved lifecycle decision.">
                                 <input type="hidden" name="reviewId" value="@Model.ReviewId" />
                                 <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
                                 <button type="submit" class="z-button z-button-primary od-review-primary-action">@applyLabel</button>

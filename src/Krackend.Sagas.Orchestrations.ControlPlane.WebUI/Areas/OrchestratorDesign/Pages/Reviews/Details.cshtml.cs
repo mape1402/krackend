@@ -1,4 +1,5 @@
 using Krackend.Sagas.Orchestrations.WebUI.Shell.Authentication;
+using Krackend.Sagas.Orchestrations.WebUI.Shell.Feedback;
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -153,7 +154,10 @@ public sealed class DetailsModel : PageModel
     {
         try
         {
-            await operation(cancellationToken);
+            if (await operation(cancellationToken))
+            {
+                TempData.SetOrchestratorSuccess("Review updated", "The lifecycle review was updated.");
+            }
             return ReturnToCatalog
                 ? RedirectToPage("/Reviews/Index", new { area = "OrchestratorDesign" })
                 : RedirectToPage("/Reviews/Details", new { area = "OrchestratorDesign", reviewId, returnUrl = ReturnUrl });
