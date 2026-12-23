@@ -2025,6 +2025,14 @@ public sealed class DetailsModel : PageModel
             targets = plan.Relations.Where(relation => relation.CompensationTaskId == task.Id)
                 .Select(relation => $"{relation.ForwardElementType}:{relation.ForwardElementId}").ToArray()
         };
+        var schemaControlsApplied = new
+        {
+            contract = "compensation-task-schema-controls-v1", applied.id, applied.stageId, applied.versionId,
+            hasSchemaValidation = messagingConfiguration.HasSchemaValidation,
+            hasSchemaBinding = messagingConfiguration.SchemaBinding is not null,
+            isValidationEnabled = messagingConfiguration.SchemaBinding?.IsValidationEnabled,
+            strictMode = messagingConfiguration.SchemaBinding?.StrictMode
+        };
         var validationApplied = new
         {
             contract = "compensation-task-validation-v1", applied.id, applied.stageId, applied.versionId,
@@ -2036,7 +2044,7 @@ public sealed class DetailsModel : PageModel
             responseValidationErrorCode = messagingConfiguration.ResponseValidation?.ErrorCode ?? string.Empty
         };
         await _compensationPlanRepository.Upsert(plan, cancellationToken);
-        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied, validationApplied, messagingApplied, retryApplied, retryDelayApplied, retryCodesApplied, timeoutApplied, timeoutBehaviorApplied, timeoutResponseApplied, timeoutReconcileApplied, timeoutReconcileDelayApplied, activationApplied, groupApplied, relationTargetsApplied });
+        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied, validationApplied, messagingApplied, retryApplied, retryDelayApplied, retryCodesApplied, timeoutApplied, timeoutBehaviorApplied, timeoutResponseApplied, timeoutReconcileApplied, timeoutReconcileDelayApplied, activationApplied, groupApplied, relationTargetsApplied, schemaControlsApplied });
     }
 
     /// <summary>Creates a parallel lane in one compensation stage.</summary>

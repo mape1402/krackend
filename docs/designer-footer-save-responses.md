@@ -1,7 +1,8 @@
 # Modern editor footer JSON responses
 
-The relation target receipt in designer-compensation-task-targets.md brings the
-combined current client requirement to fifteen, including group membership in
+The messaging schema control receipt in designer-compensation-task-schema-controls.md
+brings the combined current client requirement to sixteen, including targets in
+designer-compensation-task-targets.md and group membership in
 designer-compensation-task-group.md and activation in
 designer-compensation-task-activation.md and delay in
 designer-compensation-task-timeout-reconcile-delay.md, controls in

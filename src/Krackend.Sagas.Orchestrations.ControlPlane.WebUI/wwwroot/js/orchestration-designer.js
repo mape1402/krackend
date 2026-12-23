@@ -1621,6 +1621,8 @@
                 const timeoutTicks = Math.max(1, sent.timeoutSeconds) * 10000000;
                 const hasTimeoutFailureCode = /[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u.test(sent.timeoutFailErrorCode);
                 const timeoutWaitTicks = Math.max(1, sent.timeoutWaitSeconds) * 10000000;
+                const hasSchemaBinding = sent.hasMessagingSchemaValidation
+                    || /[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u.test(sent.messagingSchemaContractKey);
                 return applied?.contract === 'compensation-task-overview-v1'
                     && applied.id === result.id && applied.stageId === sent.stageId && applied.versionId === sent.versionId
                     && applied.key === sent.key.trim() && applied.name === (sent.name.trim() || sent.key.trim())
@@ -1717,7 +1719,14 @@
                     && result.relationTargetsApplied.id === result.id && result.relationTargetsApplied.stageId === applied.stageId
                     && result.relationTargetsApplied.versionId === applied.versionId
                     && Array.isArray(result.relationTargetsApplied.targets) && result.relationTargetsApplied.targets.length === sent.relations.length
-                    && result.relationTargetsApplied.targets.every((target, index) => target === sent.relations[index]);
+                    && result.relationTargetsApplied.targets.every((target, index) => target === sent.relations[index])
+                    && result.schemaControlsApplied?.contract === 'compensation-task-schema-controls-v1'
+                    && result.schemaControlsApplied.id === result.id && result.schemaControlsApplied.stageId === applied.stageId
+                    && result.schemaControlsApplied.versionId === applied.versionId
+                    && result.schemaControlsApplied.hasSchemaValidation === sent.hasMessagingSchemaValidation
+                    && result.schemaControlsApplied.hasSchemaBinding === hasSchemaBinding
+                    && result.schemaControlsApplied.isValidationEnabled === (hasSchemaBinding ? sent.hasMessagingSchemaValidation : null)
+                    && result.schemaControlsApplied.strictMode === (hasSchemaBinding ? sent.messagingSchemaStrictMode : null);
             });
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);

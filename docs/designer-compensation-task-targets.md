@@ -7,7 +7,8 @@ and the built ForwardElementId. The array includes only the saved task's rows in
 their built order and is copied before awaiting repository Upsert. Request,
 relation or collection mutation across awaits cannot relabel this snapshot.
 
-The modern callback requires all fifteen bounded compensation-task receipts.
+The modern callback requires all sixteen bounded compensation-task receipts,
+including messaging flags in designer-compensation-task-schema-controls.md.
 Every returned target must exactly match the same serialized relation at that
 position, with the actual returned task/stage/version IDs. Matching activation
 policies and counts alone cannot acknowledge a different target, type, dropped

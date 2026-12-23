@@ -24,8 +24,87 @@ using VersionDetailsModel = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Des
 
 namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
+/// <summary>Verifies version designer mutations and bounded save response contracts.</summary>
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    /// <summary>Declares actual messaging schema presence, validation and strictness without acknowledging other binding fields.</summary>
+    [Theory]
+    [InlineData(false, "", false, false, false)]
+    [InlineData(false, "", true, false, true)]
+    [InlineData(true, "commands.undo", true, true, true)]
+    [InlineData(false, "commands.undo", true, true, false)]
+    [InlineData(true, "", false, true, true)]
+    [InlineData(false, "\u0085", true, false, false)]
+    [InlineData(false, "\ufeff", true, true, true)]
+    public async Task CompensationTaskDeclaresItsBuiltSchemaControls(bool enabled, string contractKey, bool strict, bool hasBinding, bool editing)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = editing ? CreateCompensationTask(stage, "old") : null;
+        if (task?.Configuration is MessagingTaskConfiguration previous)
+        {
+            previous.HasSchemaValidation = true;
+            previous.SchemaBinding = new SchemaBinding { Id = Id.New(), ElementType = ElementType.Task, ElementId = task.Id,
+                ContractId = Id.New(), ContractKey = "previous", StrictMode = true, IsValidationEnabled = true };
+        }
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            TaskId = task?.Id.ToString() ?? "", Key = "recovery.key", Topic = "commands.recover",
+            HasMessagingSchemaValidation = enabled, MessagingSchemaContractKey = contractKey, MessagingSchemaStrictMode = strict
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("schemaControlsApplied");
+        Assert.Equal(8, applied.EnumerateObject().Count());
+        Assert.Equal("compensation-task-schema-controls-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.Equal(enabled, applied.GetProperty("hasSchemaValidation").GetBoolean());
+        Assert.Equal(hasBinding, applied.GetProperty("hasSchemaBinding").GetBoolean());
+        if (hasBinding)
+        {
+            Assert.Equal(enabled, applied.GetProperty("isValidationEnabled").GetBoolean());
+            Assert.Equal(strict, applied.GetProperty("strictMode").GetBoolean());
+        }
+        else
+        {
+            Assert.Equal(JsonValueKind.Null, applied.GetProperty("isValidationEnabled").ValueKind);
+            Assert.Equal(JsonValueKind.Null, applied.GetProperty("strictMode").ValueKind);
+        }
+    }
+
+    /// <summary>Copies schema control values before callers, binding objects and repositories mutate across awaits.</summary>
+    [Fact]
+    public async Task CompensationTaskSchemaControlReceiptRetainsItsCapturedScopeAcrossAwaits()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasMessagingSchemaValidation = true,
+            MessagingSchemaContractKey = "commands.undo", MessagingSchemaStrictMode = true
+        };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            request.HasMessagingSchemaValidation = false; request.MessagingSchemaContractKey = ""; request.MessagingSchemaStrictMode = false;
+            return Task.FromResult(plan);
+        });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            var configuration = Assert.IsType<MessagingTaskConfiguration>(Assert.Single(stage.TaskDefinitions).Configuration);
+            configuration.HasSchemaValidation = false; configuration.SchemaBinding.StrictMode = false;
+            configuration.SchemaBinding.IsValidationEnabled = false; configuration.SchemaBinding = null;
+            return Task.CompletedTask;
+        });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("schemaControlsApplied");
+        foreach (var field in new[] { "hasSchemaValidation", "hasSchemaBinding", "isValidationEnabled", "strictMode" })
+            Assert.True(applied.GetProperty(field).GetBoolean());
+    }
+
     /// <summary>Declares actual ordered targets for the saved task and excludes unrelated relation rows.</summary>
     [Theory]
     [InlineData(false)]

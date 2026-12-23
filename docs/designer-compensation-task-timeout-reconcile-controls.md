@@ -20,10 +20,10 @@ choice. It compares the built clamped count and effective settings against the
 same serialized body. Inactive strategy remains unacknowledged and is not
 rewritten. Client-side checks do not replace server authorization or validation.
 
-All fifteen current bounded client receipts are required. A missing, older or
+All sixteen current bounded client receipts are required. A missing, older or
 mismatched response keeps the draft and possible-write reload/reconciliation
 state without projection, close, success or automatic retry. Tests supply the
-other fourteen valid receipts when isolating each new mismatch. Existing context,
+other fifteen valid receipts when isolating each new mismatch. Existing context,
 owner, strict JSON, pending, newer-field and projection/history fences remain.
 
 PageModel/repository ports cover create/edit, zero/negative/int32-maximum counts,
