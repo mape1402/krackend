@@ -75,7 +75,7 @@
                 options.onLoaded?.(result, loaded.size);
             } catch (error) {
                 if (!disposed) params.failCallback();
-                if (error.name !== 'AbortError' && current === revision && !disposed) settledMessage = 'Unable to load records. Try again.';
+                if (current === revision && !disposed && !controller.signal.aborted) settledMessage = 'Unable to load records. Try again.';
             } finally {
                 requests.delete(controller);
                 if (current === revision && !disposed) {

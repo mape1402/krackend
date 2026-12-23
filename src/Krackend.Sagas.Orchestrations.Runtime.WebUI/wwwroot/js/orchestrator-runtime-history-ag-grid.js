@@ -76,7 +76,7 @@
             feedback.complete([active.search, active.orchestration, active.version, active.status].join(' '), loadedRows, versionNote);
         } catch (exception) {
             if (!closed) params.failCallback();
-            if (!closed && revision === requestRevision && exception.name !== 'AbortError') {
+            if (!closed && revision === requestRevision && !controller.signal.aborted) {
                 count.textContent = '';
                 feedback.fail('Unable to load history. Try applying the filters again.');
             }

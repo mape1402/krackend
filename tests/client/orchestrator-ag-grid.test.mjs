@@ -109,6 +109,18 @@ test('a failed block shows one error rather than an empty-result claim', async (
     assert.equal(grid.callbacks[0].failed, 1);
 });
 
+for (const reason of [Object.assign(new Error('timeout'), { name: 'AbortError' }), null, 'offline']) {
+    test(`an active failed block retains error feedback for ${String(reason)}`, async () => {
+        const grid = createGrid();
+        const load = grid.load();
+        grid.pending[0].reject(reason);
+        await load;
+        assert.equal(grid.status.textContent, 'Unable to load records. Try again.');
+        assert.equal(grid.progress.hidden, true);
+        assert.equal(grid.callbacks[0].failed, 1);
+    });
+}
+
 test('grid-specific empty messages preserve the no-data versus no-match distinction', async () => {
     const grid = createGrid({ emptyText: 'No releases yet.', noResultsText: 'No releases match.' });
     const initial = grid.load(); grid.resolve(0); await initial;

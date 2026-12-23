@@ -106,6 +106,16 @@ test('history errors clear progress without claiming an empty result', async () 
     assert.equal(page.progress.hidden, true); assert.equal(page.busy, 'false');
 });
 
+for (const reason of [Object.assign(new Error('timeout'), { name: 'AbortError' }), null, 'offline']) {
+    test(`current history failures stay visible for ${String(reason)}`, async () => {
+        const page = createHistory(); const load = page.load();
+        page.pending[0].reject(reason); await load;
+        assert.equal(page.message, 'Unable to load history. Try applying the filters again.');
+        assert.equal(page.progress.hidden, true); assert.equal(page.busy, 'false');
+        assert.equal(page.callbacks[0].failed, 1);
+    });
+}
+
 test('current pending blocks keep progress visible after another block settles', async () => {
     const page = createHistory(); const first = page.load(); const second = page.load(25);
     page.resolve(0, [{ id: 'one' }]); await first;

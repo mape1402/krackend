@@ -133,6 +133,16 @@ test('failed monitor blocks expose one error and stop progress', async () => {
     assert.equal(page.get('[data-runtime-loaded-copy]').textContent, '');
 });
 
+for (const reason of [Object.assign(new Error('timeout'), { name: 'AbortError' }), null, 'offline']) {
+    test(`current monitor failures stay visible for ${String(reason)}`, async () => {
+        const page = createMonitor(); const load = page.load();
+        page.requests[0].reject(reason); await load;
+        assert.equal(page.message, 'Unable to load instances. Try refreshing again.');
+        assert.equal(page.busy, 'false'); assert.equal(page.progress.hidden, true);
+        assert.equal(page.callbacks[0].failed, 1);
+    });
+}
+
 test('disposed monitor ignores late snapshot responses and callbacks', async () => {
     const page = createMonitor(); const load = page.load(); page.close(); page.resolve(0); await load;
     assert.equal(page.destroyed, true); assert.equal(page.callbacks[0].rows, null); assert.equal(page.callbacks[0].failed, 0);
