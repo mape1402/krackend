@@ -27,14 +27,54 @@ Finish awaits the dialog's dismissal result. Reload for a newly created detached
 card belongs to the actual setup-close event, covering every dismissal route and
 avoiding reload after a rejected close. The event is scoped to its own root.
 
-This does not yet opt the hosts into the changed Foundation dirty guard or mark
-any panel clean. Current Foundation 1.4.0 lacks that API. A later matched cohort
-must acknowledge exact persisted form values only when no newer edit is being
-acknowledged accidentally. Control Plane basic/policy posts share hidden fields;
-inspect their complete persistence scope before assuming each saves one panel.
-Credentials and connection probes cannot acknowledge unrelated basic/policy
-edits. Reopening a closed editor deliberately reloads its server values; this
-change alone does not provide the pending discard-confirmation adoption.
+The setup wizard source now opts into the shared Foundation dirty guard after
+checking actual captured-persistence, synchronous-close and ignored-helper
+capabilities. Current published Foundation 1.4.0 lacks this contract; setting an
+option cannot upgrade it. Pending operations veto both before-close and final
+post-confirmation dismissal. Existing shared confirmation, focus and Escape
+handling are reused; no host-specific dirty algorithm is introduced.
+
+`OrchestratorNodeWizardPersistence` declares contracts for the exact Basic and
+Policy form elements and handlers. The request coordinator constructs one actual
+FormData body, passes that same object to capture immediately before transport
+and requires a synchronous true response validator. Before transport the adapter
+checks submitted node identity, unique string fields and attached scope.
+The declared same-origin form destination is pinned at adapter construction and
+rechecked before posting, as well as its handler. After
+the existing HTTP/node-identity checks, it requires every declared authoritative
+node property to match the submitted value after the server's trim normalization.
+Missing/mistyped/mismatched fields or an explicit non-true success cannot confirm
+the save. Only then does it acknowledge the captured baseline; newer edits and
+other panels remain dirty.
+Finish refuses remaining dirty state before issuing the enable operation or
+requesting dismissal. Cancelling a close never rolls back a prior server effect;
+this gate prevents beginning Finish's side effect with unpersisted editor data.
+
+Control Plane Basic and Policy both call WizardUpsert, which persists all hidden
+and visible Input fields. Basic may acknowledge the corresponding visible policy
+only when its submitted hidden mode matches that selection. Policy acknowledges
+its radios, never unsent visible Basic edits merely because the form contains
+last-server hidden Basic values. Runtime Basic and Policy have separate fields
+and acknowledgement scope. The Control Plane environment-option search is an
+explicit nonpersisted helper excluded from dirty tracking. Credentials, status
+operations and probes do not acknowledge unrelated Basic or Policy fields.
+
+Once a declared save was submitted, an unconfirmed outcome retains fields and
+requires a page reload before another wizard operation. There is no replay or
+claim the server made no change. Only a completed owned dialog close triggers
+that reconciliation reload; cancelling discard preserves the editor. A new open
+cannot reuse the stale card after an uncertain save. Failures before transport
+do not establish uncertainty. Unrelated operations retain the coordinator's
+existing behavior and cannot mark configuration fields clean.
+
+These assets, both host controllers/markup and matched Foundation/Layout must
+travel in one qualified immutable dependency/image candidate. No local project
+reference or installed package upgrade is implied by source edits. Portable tests
+pin actual Foundation source `86c6c14aefe2960e116a4b8b0ab168c59a4c6568`, not the
+published 1.4.0 package. They execute actual per-host contract factories, adapters
+and state service through controlled ports; no real mutation or credential is
+created by these tests. Reverting requires the matched client/dependency set and
+preservation of data, uncertain server effects, edits and evidence.
 
 Server authorization, CSRF validation and service mutation ordering remain
 unchanged. DOM-port controller and transport tests establish source behavior;
