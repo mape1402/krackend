@@ -669,8 +669,8 @@
 
         const overview = section('Task', 'Only fields relevant to this task are shown.');
         const overviewGrid = el('div', 'od-element-editor-grid');
-        const key = bind(input(), hidden.Key); key.required = true;
-        const name = bind(input(), hidden.Name); name.required = true;
+        const key = bind(input(), hidden.Key); key.required = true; key.dataset.bindingFieldPath = 'NewTask.Key';
+        const name = bind(input(), hidden.Name); name.required = true; name.dataset.bindingFieldPath = 'NewTask.Name';
         const kind = bind(select(['Messaging']), hidden.Kind);
         const dispatch = bind(select(['FireAndForget', 'FireAndWaitCallback']), hidden.DispatchType);
         const onError = bind(select(['Continue', 'Stop', 'StopAndCompensate']), hidden.OnErrorPolicy);
@@ -696,7 +696,7 @@
         const version = bind(input(), hidden.MessagingVersion);
         messagingGrid.append(
             field('Subscription / exchange (optional)', routingScope, true),
-            field('Topic', topic, true),
+            bindingReferenceField('Topic', topic, 'Destination existence is unverified by this save. Confirm it with its provider before activation.', true, 'NewTask.MessagingTopic'),
             field('Message version', version));
         const httpGrid = el('div', 'od-element-editor-grid');
         const httpBase = bind(input(), hidden.HttpBaseUrlVariableRef);
@@ -722,7 +722,7 @@
         messagingContract.dataset.schemaContractKey = 'true';
         messagingContract.dataset.schemaContractKind = 'Command';
         messagingContract.dataset.schemaVersionTarget = messagingContractVersion.id;
-        messagingSchemaGrid.append(field('Command key', messagingContract), field('Command version', messagingContractVersion));
+        messagingSchemaGrid.append(bindingReferenceField('Command key', messagingContract, 'Contract existence is unverified by this save. Confirm the key, version and provider before activation.', false, 'NewTask.MessagingSchemaContractKey'), field('Command version', messagingContractVersion));
         const httpSchemaGrid = el('div', 'od-element-editor-grid');
         const httpContract = bind(input(), hidden.HttpSchemaContractKey);
         const httpContractVersion = bind(input(), hidden.HttpSchemaContractVersion);
@@ -800,8 +800,11 @@
         const save = el('button', 'z-button z-button-primary', 'Save task'); save.type = 'submit';
         buttons.append(save); footer.append(status, buttons); form.append(footer);
 
+        let requiresReload = false;
         form.addEventListener('submit', async event => {
             event.preventDefault();
+            if (requiresReload) return;
+            clearBindingDiagnostics(form);
             syncSchemaBindings();
             save.disabled = true; status.textContent = 'Saving…';
             try {
@@ -810,14 +813,29 @@
                     headers: { ...(token ? { RequestVerificationToken: token } : {}), Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
                     body: new FormData(form)
                 });
-                if (!response.ok) throw new Error((await response.text()) || 'The task could not be saved.');
+                const payload = await response.clone().json().catch(() => null);
+                renderBindingDiagnostics(form, payload);
+                if (!response.ok) throw new Error(await responseError(response));
+                const savedId = value(payload, 'id', '');
+                if (value(payload, 'success', false) !== true || typeof savedId !== 'string' || !savedId.trim()) {
+                    requiresReload = true;
+                    throw new Error('The task save could not be confirmed. Reload the editor before retrying.');
+                }
+                hidden.TaskId.value = savedId;
+                taskIdRaw.value = savedId;
                 status.textContent = 'Saved';
                 await refreshRoadmap('forward');
+                if (form.querySelector('[data-binding-diagnostic="warning"]')) {
+                    status.textContent = 'Saved. Review the binding warnings before activation.';
+                    save.disabled = false;
+                    notify('Saved with binding warnings.', 'warning');
+                    return;
+                }
                 closeEditor();
                 notify('Task saved.', 'success');
             } catch (error) {
                 status.textContent = error.message || 'The task could not be saved.';
-                save.disabled = false;
+                save.disabled = requiresReload;
             }
         });
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);

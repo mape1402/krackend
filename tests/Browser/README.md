@@ -22,3 +22,13 @@ python tests/Browser/trigger-binding-diagnostics.py --script src/Krackend.Sagas.
 ```
 
 The same optional `--executable` flag selects an existing Chromium. Trigger and compensation suites use isolated shell/HTTP fixtures; neither proves broker/schema-provider existence or full application integration.
+
+## Task AJAX and multipart diagnostics
+
+The task suite drives the original form submission and parses real multipart FormData. It covers field errors, successful-save warnings, repeated updates of a newly created identity, stale-message cleanup and generic failures. Successful HTTP responses containing HTML or lacking the expected save identity must remain unconfirmed and block further submits until reload.
+
+```sh
+python tests/Browser/task-binding-diagnostics.py --script src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/wwwroot/js/orchestration-designer.js --output artifacts/browser/task-binding-diagnostics.json
+```
+
+Use the same optional `--executable` argument for a system Chromium. The shell and HTTP responses are intercepted fixtures; this is not full application, authentication, database or provider qualification.
