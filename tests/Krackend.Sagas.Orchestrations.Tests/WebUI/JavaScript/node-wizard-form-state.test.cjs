@@ -38,7 +38,7 @@ function editor(file, updateEnd) {
         applySetupPolicy(mode) { policyMode = mode; },
         showSetupStep() {}, updateCardChrome() {}, fillReadOnlyFields() {},
         postWizardForm(form) { operations.push(form); return new Promise(yes => { resolve = yes; }); },
-        moveNextOrClose: async () => { advances++; }, enablePendingNodeIfReady: async () => { enables++; },
+        moveNextOrClose: async () => { advances++; }, enablePendingNodeIfReady: async () => { enables++; return true; },
         canCheckConnectionFor: () => true, notify: async () => {},
         document: { querySelectorAll: () => radios, getElementById: field, dispatchEvent() {} },
         CustomEvent: class {}, window: { OrchestratorMessages: { validateForm: () => true }, location: { reload() { reloads++; } } }
@@ -170,7 +170,7 @@ for (const [name, file, editableId, hiddenId, updateEnd] of cases) {
             let callback, reloads = 0, invalidations = 0;
             const setupModalElement = { addEventListener(_, listener) { callback = listener; } };
             vm.runInNewContext(source.slice(start, end), { setupModalElement,
-                currentNode: { isConnected: true }, wizardPersistence: { requiresReload: true },
+                currentNode: { isConnected: true }, activationConfirmation: null, wizardPersistence: { requiresReload: true },
                 wizardRequests: { invalidate() { invalidations++; } }, window: { location: { reload() { reloads++; } } } });
             callback({ target: owned ? setupModalElement : {} });
             assert.equal(reloads, owned ? 1 : 0); assert.equal(invalidations, owned ? 1 : 0);
