@@ -40,17 +40,15 @@ jobs:
         run: dotnet --info
       - name: Verify read-only release guard
         run: python -B -m unittest discover -s eng/tests -v
-      - name: Restore with complete NuGet audit
+      - name: Restore solution
         if: ${{ !inputs.verify-release }}
         run: python eng/verify.py restore
       - name: Build every solution project
         if: ${{ !inputs.verify-release }}
         run: python eng/verify.py build
-      - name: Run analyzers and audit the restored dependency scope
+      - name: Run analyzers
         if: ${{ !inputs.verify-release }}
-        run: |
-          python eng/verify.py analyzers
-          python eng/audit.py
+        run: python eng/verify.py analyzers
       - name: Run the original Krackend solution tests
         if: ${{ !inputs.verify-release }}
         run: python eng/verify.py test

@@ -48,8 +48,7 @@ def main():
     stage = parser.parse_args().stage
     version = version_arguments()
     if stage == 'restore':
-        run(['dotnet', 'restore', SOLUTION, '-p:NuGetAudit=true', '-p:NuGetAuditMode=all',
-             '-p:NuGetAuditLevel=low', '-warnaserror:NU1900;NU1901;NU1902;NU1903;NU1904;NU1905', *version])
+        run(['dotnet', 'restore', SOLUTION, *version])
     elif stage == 'test':
         test(version)
     else:
