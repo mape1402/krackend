@@ -86,6 +86,7 @@ public sealed class OrchestrationVersionArtifactSnapshotBuilder : IOrchestration
                 .ToList();
         }
 
+        new OrchestrationMessagingBindingValidationService().EnsureValid(version);
         await _schemaBindingSnapshotResolver.ResolveAsync(version, cancellationToken);
         ValidateCompensationPlan(version);
         ValidateSnapshot(version);
