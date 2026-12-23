@@ -12,7 +12,7 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 /// <summary>
 /// Default schema binding snapshot resolver used during artifact publication.
 /// </summary>
-public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationSchemaBindingSnapshotResolver
+public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationSchemaBindingDiagnosticResolver
 {
     private readonly ISchemaContractResolverCatalog _resolverCatalog;
 
@@ -27,23 +27,47 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
     }
 
     /// <inheritdoc />
-    public async Task ResolveAsync(
+    public Task ResolveAsync(OrchestrationVersion version, CancellationToken cancellationToken = default)
+        => ResolveVersionAsync(version, null, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<BindingReferenceDiagnostic>> ResolveWithDiagnosticsAsync(
         OrchestrationVersion version,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(version);
+        cancellationToken.ThrowIfCancellationRequested();
+        var diagnostics = new List<BindingReferenceDiagnostic>();
+        await ResolveVersionAsync(version, diagnostics, cancellationToken);
+        return diagnostics.AsReadOnly();
+    }
 
-        foreach (var trigger in version.TriggerBindings.Where(x => x.IsEnabled))
+    private async Task ResolveVersionAsync(
+        OrchestrationVersion version,
+        List<BindingReferenceDiagnostic> diagnostics,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+        for (var triggerIndex = 0; triggerIndex < version.TriggerBindings.Count; triggerIndex++)
         {
-            await ResolveTriggerAsync(trigger, cancellationToken);
+            var trigger = version.TriggerBindings[triggerIndex];
+            if (trigger.IsEnabled)
+            {
+                await ResolveTriggerCoreAsync(trigger, $"TriggerBindings[{triggerIndex}].", diagnostics, cancellationToken);
+            }
         }
 
-        foreach (var stage in version.StageDefinitions.Where(x => x.IsEnabled))
+        for (var stageIndex = 0; stageIndex < version.StageDefinitions.Count; stageIndex++)
         {
-            foreach (var task in stage.TaskDefinitions.Where(x => x.IsEnabled))
+            var stage = version.StageDefinitions[stageIndex];
+            if (!stage.IsEnabled) continue;
+            for (var taskIndex = 0; taskIndex < stage.TaskDefinitions.Count; taskIndex++)
             {
-                await ResolveTaskAsync(task, cancellationToken);
-                await ResolveCompensationAsync(task.CompensationDefinition, cancellationToken);
+                var task = stage.TaskDefinitions[taskIndex];
+                if (!task.IsEnabled) continue;
+                var prefix = $"StageDefinitions[{stageIndex}].TaskDefinitions[{taskIndex}].";
+                await ResolveTaskCoreAsync(task, prefix, diagnostics, cancellationToken);
+                await ResolveCompensationCoreAsync(task.CompensationDefinition, prefix, diagnostics, cancellationToken);
             }
         }
 
@@ -51,11 +75,7 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
         for (var stageIndex = 0; stageIndex < (compensationStages?.Count ?? 0); stageIndex++)
         {
             var stage = compensationStages[stageIndex];
-            if (!stage.IsEnabled)
-            {
-                continue;
-            }
-
+            if (!stage.IsEnabled) continue;
             var tasks = stage.TaskDefinitions ?? [];
             for (var taskIndex = 0; taskIndex < tasks.Count; taskIndex++)
             {
@@ -64,59 +84,64 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
                 {
                     await ResolveMessagingAsync(messaging,
                         $"CompensationPlan.StageDefinitions[{stageIndex}].TaskDefinitions[{taskIndex}].Configuration",
-                        cancellationToken);
+                        cancellationToken, diagnostics);
                 }
             }
         }
     }
 
     /// <inheritdoc />
-    public async Task ResolveTriggerAsync(
-        TriggerBinding trigger,
-        CancellationToken cancellationToken = default)
+    public Task ResolveTriggerAsync(TriggerBinding trigger, CancellationToken cancellationToken = default)
+        => ResolveTriggerCoreAsync(trigger, string.Empty, null, cancellationToken);
+
+    private async Task ResolveTriggerCoreAsync(TriggerBinding trigger, string prefix,
+        List<BindingReferenceDiagnostic> diagnostics, CancellationToken cancellationToken)
     {
         if (trigger.TriggerChannel is EventTriggerChannel eventChannel)
         {
-            await ResolveBindingAsync(
-                eventChannel.SchemaBinding,
-                SchemaContractKind.Event,
-                "TriggerChannel.SchemaBinding",
-                cancellationToken);
+            await ResolveBindingAsync(eventChannel.SchemaBinding, SchemaContractKind.Event,
+                "TriggerChannel.SchemaBinding", cancellationToken,
+                diagnostics: diagnostics, diagnosticPrefix: prefix);
         }
-
-        await ResolveCompensationAsync(trigger.CompensationDefinition, cancellationToken);
+        await ResolveCompensationCoreAsync(trigger.CompensationDefinition, prefix, diagnostics, cancellationToken);
     }
 
     /// <inheritdoc />
-    public async Task ResolveTaskAsync(
-        TaskDefinition task,
-        CancellationToken cancellationToken = default)
+    public Task ResolveTaskAsync(TaskDefinition task, CancellationToken cancellationToken = default)
+        => ResolveTaskCoreAsync(task, string.Empty, null, cancellationToken);
+
+    private async Task ResolveTaskCoreAsync(TaskDefinition task, string prefix,
+        List<BindingReferenceDiagnostic> diagnostics, CancellationToken cancellationToken)
     {
         if (task.Configuration is MessagingTaskConfiguration messaging)
         {
-            await ResolveMessagingAsync(messaging, "Configuration", cancellationToken);
+            await ResolveMessagingAsync(messaging, "Configuration", cancellationToken, diagnostics, prefix);
         }
     }
 
     /// <inheritdoc />
-    public async Task ResolveCompensationAsync(
-        CompensationDefinition compensation,
-        CancellationToken cancellationToken = default)
+    public Task ResolveCompensationAsync(CompensationDefinition compensation, CancellationToken cancellationToken = default)
+        => ResolveCompensationCoreAsync(compensation, string.Empty, null, cancellationToken);
+
+    private async Task ResolveCompensationCoreAsync(CompensationDefinition compensation, string prefix,
+        List<BindingReferenceDiagnostic> diagnostics, CancellationToken cancellationToken)
     {
         if (compensation?.Configuration is MessagingTaskConfiguration messaging)
         {
-            await ResolveMessagingAsync(messaging, "CompensationDefinition.Configuration", cancellationToken);
+            await ResolveMessagingAsync(messaging, "CompensationDefinition.Configuration", cancellationToken, diagnostics, prefix);
         }
     }
 
     private async Task ResolveMessagingAsync(
         MessagingTaskConfiguration messaging,
         string fieldPath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        List<BindingReferenceDiagnostic> diagnostics = null,
+        string diagnosticPrefix = "")
     {
         if (IsCommandReference(messaging.SchemaBinding))
         {
-            await ResolveCommandReferenceAsync(messaging, fieldPath, cancellationToken);
+            await ResolveCommandReferenceAsync(messaging, fieldPath, cancellationToken, diagnostics, diagnosticPrefix);
             return;
         }
 
@@ -125,18 +150,20 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
             messaging.RequestSchemaBinding ?? messaging.SchemaBinding,
             SchemaContractKind.CommandRequest,
             $"{fieldPath}.{requestField}",
-            cancellationToken);
+            cancellationToken, diagnostics: diagnostics, diagnosticPrefix: diagnosticPrefix);
         await ResolveBindingAsync(
             messaging.ResponseSchemaBinding,
             SchemaContractKind.CommandResponse,
             $"{fieldPath}.ResponseSchemaBinding",
-            cancellationToken);
+            cancellationToken, diagnostics: diagnostics, diagnosticPrefix: diagnosticPrefix);
     }
 
     private async Task ResolveCommandReferenceAsync(
         MessagingTaskConfiguration messaging,
         string fieldPath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        List<BindingReferenceDiagnostic> diagnostics,
+        string diagnosticPrefix)
     {
         var commandBinding = messaging.SchemaBinding;
         messaging.RequestSchemaBinding = CreateCommandSideBinding(
@@ -156,13 +183,14 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
             messaging.RequestSchemaBinding,
             SchemaContractKind.CommandRequest,
             $"{fieldPath}.RequestSchemaBinding",
-            cancellationToken);
+            cancellationToken, diagnostics: diagnostics, diagnosticPrefix: diagnosticPrefix);
         await ResolveBindingAsync(
             messaging.ResponseSchemaBinding,
             SchemaContractKind.CommandResponse,
             $"{fieldPath}.ResponseSchemaBinding",
             cancellationToken,
-            allowMissing: !messaging.HasResponseValidation);
+            allowMissing: !messaging.HasResponseValidation,
+            diagnostics: diagnostics, diagnosticPrefix: diagnosticPrefix);
     }
 
     private async Task ResolveBindingAsync(
@@ -170,7 +198,9 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
         SchemaContractKind contractKind,
         string fieldPath,
         CancellationToken cancellationToken,
-        bool allowMissing = false)
+        bool allowMissing = false,
+        List<BindingReferenceDiagnostic> diagnostics = null,
+        string diagnosticPrefix = "")
     {
         if (binding is null)
         {
@@ -192,6 +222,7 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
                     $"{fieldPath}.RegistryProviderKey: Schema contract '{binding.ContractKey}' v{binding.ContractVersion} does not define a schema registry provider key.");
             }
 
+            AddWarning(diagnostics, binding, diagnosticPrefix + fieldPath, BindingReferenceResolution.Unverified);
             return;
         }
 
@@ -247,6 +278,29 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
                 ? "The configured registry could not find this contract reference. Check its key, version, kind and provider."
                 : "The configured registry rejected this contract reference. Check its key, version, kind and provider.";
             throw new ValidationException([new ValidationFailure($"{fieldPath}.ContractKey", message) { ErrorCode = code }]);
+        }
+
+        if (result.Status == SchemaContractResolutionStatus.NotFound && allowMissing)
+        {
+            diagnostics?.Add(new(diagnosticPrefix + fieldPath + ".ContractKey", "BindingOptionalResponseMissing",
+                "The optional response contract was not found. Confirm its key, version and provider before enabling response validation.",
+                BindingDiagnosticSeverity.Warning));
+        }
+        else
+        {
+            AddWarning(diagnostics, binding, diagnosticPrefix + fieldPath,
+                result.Status == SchemaContractResolutionStatus.Unavailable
+                    ? BindingReferenceResolution.Unavailable : BindingReferenceResolution.Unverified);
+        }
+    }
+
+    private static void AddWarning(List<BindingReferenceDiagnostic> diagnostics, SchemaBinding binding,
+        string fieldPath, BindingReferenceResolution resolution)
+    {
+        if (diagnostics is not null)
+        {
+            diagnostics.AddRange(new BindingReferenceValidator().Validate(
+                new(fieldPath + ".ContractKey", binding.ContractKey, resolution)));
         }
     }
 
