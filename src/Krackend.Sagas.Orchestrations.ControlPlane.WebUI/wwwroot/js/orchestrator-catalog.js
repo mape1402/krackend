@@ -59,6 +59,7 @@
         element.type = 'button';
         element.className = 'z-button z-button-ghost od-icon-action';
         element.title = label;
+        element.dataset.zTooltipText = label;
         element.setAttribute('aria-label', label);
         const glyph = document.createElement('i');
         glyph.className = `bi ${icon}`;
@@ -175,6 +176,7 @@
             link.href = item.openUrl;
             link.title = kind === 'reviews' ? 'Open review' : kind === 'assignments' ? 'View attempts' : 'Open releases';
             link.setAttribute('aria-label', `${link.title} for ${item.displayName}`);
+            link.dataset.zTooltipText = `${link.title} for ${item.displayName}`;
             const icon = document.createElement('i');
             icon.className = 'bi bi-eye';
             icon.setAttribute('aria-hidden', 'true');

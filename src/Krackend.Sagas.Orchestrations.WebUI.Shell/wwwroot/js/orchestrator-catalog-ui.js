@@ -60,6 +60,13 @@
         return icon;
     };
     window.KrackendCatalogUI = { badge, status, cardIcon };
+    // Static view controls use the same focus/hover contract as dynamically rendered actions.
+    const describeViewControls = root => root.querySelectorAll('.od-catalog-controls button[aria-label], .od-catalog-controls a[aria-label]').forEach(control => {
+        const label = control.getAttribute('aria-label')?.trim();
+        if (!label) return;
+        if (!control.hasAttribute('data-z-tooltip-text')) control.dataset.zTooltipText = label;
+        if (!control.hasAttribute('title')) control.setAttribute('title', label);
+    });
     const start = () => {
         const roots = document.querySelectorAll('[data-catalog], [data-version-catalog], [data-runtime-catalog], [data-artifact-catalog], [data-design-node-catalog]');
         let frame = 0;
@@ -80,10 +87,13 @@
                 }
             })));
         };
-        const decorate = root => root.querySelectorAll('[data-z-grid-field="status"], [data-z-grid-field="statusLabel"], [data-z-grid-field="approval"], [data-z-grid-field="application"], [data-z-grid-field="lifecycleStatus"]').forEach(cell => {
-            if (cell.firstElementChild || !cell.textContent.trim() || cell.textContent.trim() === '-') return;
-            cell.replaceChildren(status(cell.textContent));
-        });
+        const decorate = root => {
+            describeViewControls(root);
+            root.querySelectorAll('[data-z-grid-field="status"], [data-z-grid-field="statusLabel"], [data-z-grid-field="approval"], [data-z-grid-field="application"], [data-z-grid-field="lifecycleStatus"]').forEach(cell => {
+                if (cell.firstElementChild || !cell.textContent.trim() || cell.textContent.trim() === '-') return;
+                cell.replaceChildren(status(cell.textContent));
+            });
+        };
         roots.forEach(root => {
             root.querySelectorAll('[data-z-data-grid]').forEach(grid => {
                 registerGridSource(grid);

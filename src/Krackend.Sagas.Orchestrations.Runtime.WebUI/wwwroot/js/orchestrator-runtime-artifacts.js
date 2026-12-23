@@ -58,6 +58,7 @@
         const toggle = make('button', 'z-button z-button-ghost');
         toggle.type = 'button'; toggle.title = 'Artifact actions';
         toggle.setAttribute('aria-label', `Actions for ${kind === 'groups' ? item.key : `version ${item.version}`}`);
+        toggle.dataset.zTooltipText = `Actions for ${kind === 'groups' ? item.key : `version ${item.version}`}`;
         toggle.setAttribute('data-bs-toggle', 'dropdown'); toggle.setAttribute('aria-expanded', 'false');
         const dots = make('i', 'bi bi-three-dots-vertical'); dots.setAttribute('aria-hidden', 'true'); toggle.append(dots);
         const menu = make('ul', 'dropdown-menu dropdown-menu-end');

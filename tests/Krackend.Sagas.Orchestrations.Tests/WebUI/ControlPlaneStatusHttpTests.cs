@@ -23,6 +23,37 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneStatusHttpTests
 {
     [Theory]
+    [InlineData("teams", "Teams")]
+    [InlineData("orchestrations", "Orchestrations")]
+    [InlineData("domains", "Domains")]
+    [InlineData("metadata", "Metadata")]
+    public async Task CatalogPagesRenderOneVisiblePrimaryHeading(string catalog, string title)
+    {
+        await using var host = await BuildHost("team");
+        using var client = host.App.GetTestClient();
+        client.DefaultRequestHeaders.Add("X-Identity", "mixed");
+        using var response = await client.GetAsync($"/test/{catalog}");
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(html, "<h1(?:\\s|>)"));
+        Assert.Contains($"<header class=\"od-page-heading\"><h1>{title}</h1></header>", html);
+    }
+
+    [Fact]
+    public async Task DynamicPageHeadingEncodesTheOrchestrationName()
+    {
+        await using var host = await BuildHost("deactivate", definitionName: "Title <unsafe>");
+        using var client = host.App.GetTestClient();
+        client.DefaultRequestHeaders.Add("X-Identity", "mixed");
+        using var response = await client.GetAsync("/test/definition?orchestrationId=definition");
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var heading = System.Text.RegularExpressions.Regex.Match(html, "<h1>(.*?)</h1>").Groups[1].Value;
+        Assert.Contains("Title &lt;unsafe&gt;", heading);
+        Assert.DoesNotContain("<unsafe>", heading);
+    }
+
+    [Theory]
     [InlineData("team")]
     [InlineData("activate")]
     [InlineData("deactivate")]
@@ -211,7 +242,7 @@ public sealed class ControlPlaneStatusHttpTests
         Assert.DoesNotContain("Team saved", await refresh.Content.ReadAsStringAsync());
     }
 
-    private static async Task<Host> BuildHost(string operation, bool unsupported = false, bool recorded = true, bool succeeded = true)
+    private static async Task<Host> BuildHost(string operation, bool unsupported = false, bool recorded = true, bool succeeded = true, string definitionName = "Definition")
     {
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -235,7 +266,7 @@ public sealed class ControlPlaneStatusHttpTests
         var actor = recorded ? "actor-canary<unsafe>" : "";
         DateTime? time = recorded ? new DateTime(2026, 12, 22, 11, 0, 0, DateTimeKind.Utc) : null;
         var definition = new CPDesign.OrchestrationDefinitionModel
-        { Id = "definition", Name = "Definition", Key = "definition", IsActive = operation != "toggle-on", StatusChangedBy = actor, StatusChangedOnUtc = time };
+        { Id = "definition", Name = definitionName, Key = "definition", IsActive = operation != "toggle-on", StatusChangedBy = actor, StatusChangedOnUtc = time };
         definitions.GetById(Arg.Any<CPDesign.GetOrchestrationDefinitionByIdQuery>(), Arg.Any<CancellationToken>()).Returns(definition);
         definitions.GetAll(Arg.Any<CPDesign.GetOrchestrationDefinitionsQuery>(), Arg.Any<CancellationToken>())
             .Returns(new CPDesign.ApplicationPagedResult<CPDesign.OrchestrationDefinitionModel>(1, 1, 1, 25, [definition]));

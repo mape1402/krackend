@@ -43,6 +43,12 @@
     <input name="mode" value="@mode" />
     <input name="returnUrl" value="@returnUrl" />
 </form>
+@* The shell supplies a visible primary heading unless the page owns its contextual H1. *@
+@if (ViewData["OrchestratorOwnsPageHeading"] is not true)
+{
+    var heading = ViewData["Title"]?.ToString();
+    <header class="od-page-heading"><h1>@(string.IsNullOrWhiteSpace(heading) ? ThemeOptions.Value.Title : heading)</h1></header>
+}
 @RenderBody()
 
 @section Scripts {
