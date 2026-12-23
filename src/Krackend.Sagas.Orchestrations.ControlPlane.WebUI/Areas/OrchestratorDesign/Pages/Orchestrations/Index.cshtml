@@ -20,7 +20,7 @@
         {
             Id = "orchestrations-grid", AriaLabel = "orchestrations", Binding = new KrackendGridBinding { Source = Url.Page(null, "List") },
             PageSize = 25,
-            Columns = [new("displayName", "Name"), new("key", "Key"), new("domain", "Domain"), new("status", "Definition state"), new("actions", "Actions", false)]
+            Columns = [new("displayName", "Name"), new("key", "Key"), new("domain", "Domain"), new("status", "Status"), new("statusChangedBy", "Status changed by", false), new("statusChangedOnUtc", "Status changed (UTC)", false), new("actions", "Actions", false)]
         })
     </div>
     <div data-catalog-cards hidden>
