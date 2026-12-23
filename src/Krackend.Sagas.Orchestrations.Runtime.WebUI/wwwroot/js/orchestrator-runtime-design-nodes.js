@@ -66,8 +66,12 @@
         const glyph = make('i', `bi ${icon}`); glyph.setAttribute('aria-hidden', 'true'); button.append(glyph);
         return button;
     };
-    const actionForm = (url, values, label) => {
+    const actionForm = (url, values, label, subject) => {
         const form = make('form', 'od-inline-form'); form.method = 'post'; form.action = url;
+        if (values.status) Object.assign(form.dataset, {
+            confirm: 'true', confirmTitle: label, confirmMessage: `${label} "${subject}"?`,
+            confirmAccept: label, confirmType: 'warning'
+        });
         const token = document.querySelector('#design-node-token input[name="__RequestVerificationToken"]');
         if (token) form.append(token.cloneNode());
         Object.entries(values).forEach(([name, value]) => {
@@ -86,10 +90,10 @@
         const menu = make('ul', 'dropdown-menu dropdown-menu-end');
         const add = form => { const li = document.createElement('li'); li.append(form); menu.append(li); };
         if (item.status === 'Suspend') {
-            add(actionForm(root.dataset.statusUrl, { designNodeId: item.id, status: 'Pending' }, 'Mark pending'));
-            add(actionForm(root.dataset.statusUrl, { designNodeId: item.id, status: 'Enabled' }, 'Enable node'));
+            add(actionForm(root.dataset.statusUrl, { designNodeId: item.id, status: 'Pending' }, 'Mark pending', item.name));
+            add(actionForm(root.dataset.statusUrl, { designNodeId: item.id, status: 'Enabled' }, 'Enable node', item.name));
         } else if (item.status === 'Pending' || item.status === 'Enabled') {
-            add(actionForm(root.dataset.statusUrl, { designNodeId: item.id, status: 'Suspend' }, 'Suspend node'));
+            add(actionForm(root.dataset.statusUrl, { designNodeId: item.id, status: 'Suspend' }, 'Suspend node', item.name));
         }
         const pull = item.distributionMode === 'RuntimeFetchesFromDesign' || item.distributionMode === 'HybridSync';
         if (item.status === 'Enabled' && pull) {

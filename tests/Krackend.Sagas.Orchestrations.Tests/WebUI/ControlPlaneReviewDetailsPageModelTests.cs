@@ -14,6 +14,42 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneReviewDetailsPageModelTests
 {
     [Theory]
+    [InlineData("Approve", true)]
+    [InlineData("Approve", false)]
+    [InlineData("Reject", true)]
+    [InlineData("Reject", false)]
+    [InlineData("Abort", true)]
+    [InlineData("Abort", false)]
+    [InlineData("Apply", true)]
+    [InlineData("Apply", false)]
+    public async Task ReviewFeedbackRequiresAConfirmedSuccessfulMutation(string action, bool succeeded)
+    {
+        var context = CreateContext();
+        context.Page.ApplyInput.Version = "1.4.0";
+        context.ReviewService.Approve(Arg.Any<ApproveOrchestrationVersionReviewCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(succeeded));
+        context.ReviewService.Reject(Arg.Any<RejectOrchestrationVersionReviewCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(succeeded));
+        context.ReviewService.Abort(Arg.Any<AbortOrchestrationVersionReviewCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(succeeded));
+        context.ReviewService.Apply(Arg.Any<ApplyOrchestrationVersionReviewCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(succeeded));
+
+        var result = action switch
+        {
+            "Approve" => await context.Page.OnPostApproveAsync("review-1"),
+            "Reject" => await context.Page.OnPostRejectAsync("review-1"),
+            "Abort" => await context.Page.OnPostAbortAsync("review-1"),
+            _ => await context.Page.OnPostApplyAsync("review-1")
+        };
+
+        Assert.IsType<RedirectToPageResult>(result);
+        Assert.Equal(succeeded ? "success" : null, context.Page.TempData.Peek("OrchestratorMessage.Type"));
+        Assert.Equal(succeeded ? "Review updated" : null, context.Page.TempData.Peek("OrchestratorMessage.Title"));
+        Assert.Equal(succeeded ? "The lifecycle review was updated." : null, context.Page.TempData.Peek("OrchestratorMessage.Body"));
+    }
+
+    [Theory]
     [InlineData("Approve")]
     [InlineData("Reject")]
     [InlineData("Abort")]
@@ -354,6 +390,8 @@ public sealed class ControlPlaneReviewDetailsPageModelTests
         Assert.Equal("The review was already decided.", invalid.Page.ErrorMessage);
         Assert.IsType<PageResult>(unexpectedResult);
         Assert.Equal("The lifecycle review could not be updated. Review the data and try again.", unexpected.Page.ErrorMessage);
+        Assert.Empty(invalid.Page.TempData);
+        Assert.Empty(unexpected.Page.TempData);
     }
 
     [Fact]
@@ -430,7 +468,7 @@ public sealed class ControlPlaneReviewDetailsPageModelTests
             .Returns(Task.FromResult<IEnumerable<TriggerBindingModel>>([]));
 
         return new TestContext(new ReviewDetailsModel(reviewService, versionService, orchestrationService,
-            stageService, taskService, triggerService, new ReviewRoadmapBuilder()), reviewService, versionService,
+            stageService, taskService, triggerService, new ReviewRoadmapBuilder()).WithTempData(), reviewService, versionService,
             stageService, taskService, review);
     }
 

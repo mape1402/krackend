@@ -267,6 +267,7 @@
 }
 
 @section Scripts {
+<script src="~/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-confirmed-change.js" asp-append-version="true"></script>
 <script src="~/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestrator-roadmap-clipboard.js" asp-append-version="true"></script>
 <script src="/_content/ButterMorph.Web.Razor/buttermorph/buttermorph-host.js?v=2.1.5"></script>
 <script src="/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestrator-buttermorph-contrast.js" asp-append-version="true"></script>
@@ -320,6 +321,10 @@ function setStageModalReadOnly(modalElement, readOnly, submitButton) {
     if (!pipeline) return;
 
     const canEdit = orchestrationStageCanEdit;
+    const confirmedStageChanges = typeof window.OrchestratorConfirmedChange === 'function' ? new window.OrchestratorConfirmedChange({
+        confirm: typeof window.OrchestratorMessages?.confirm === 'function' ? options => window.OrchestratorMessages.confirm(options) : null,
+        notify: options => window.OrchestratorMessages?.notify(options)
+    }) : null;
 
     const antiForgeryToken = document.querySelector('meta[name="request-verification-token"]')?.getAttribute('content') || '';
     const editGroupModalElement = document.getElementById('editParallelGroupModal');
@@ -431,6 +436,7 @@ function setStageModalReadOnly(modalElement, readOnly, submitButton) {
     }
 
     async function postJson(handler, payload) {
+        if (confirmedStageChanges?.requiresReload) return null;
         const response = await fetch(`${window.location.pathname}?handler=${handler}`, {
             method: 'POST',
             headers: {
@@ -789,24 +795,36 @@ function setStageModalReadOnly(modalElement, readOnly, submitButton) {
             return;
         }
 
-        const deleteResult = await postJson('DeleteParallelGroup', { stageId: '@Model.StageId', groupId });
-        if (!deleteResult?.success) {
+        if (!confirmedStageChanges || removeButton.disabled) {
             return;
         }
-
+        const groupName = group.querySelector('.od-item-title')?.textContent || 'Parallel group';
         const tasks = Array.from(group.querySelectorAll('.od-pipeline-item[data-task-id]'));
-        const addGroupCard = pipeline.querySelector('.od-add-group-item');
-        tasks.forEach(task => {
-            if (addGroupCard) {
-                pipeline.insertBefore(task, addGroupCard);
-            } else {
-                pipeline.appendChild(task);
-            }
+        const taskIds = tasks.map(task => task.getAttribute('data-task-id'));
+        const owned = () => canEdit && removeButton.isConnected && group.isConnected && pipeline.contains(group)
+            && removeButton.closest('.od-parallel-group') === group && group.getAttribute('data-group-id') === groupId;
+        const current = () => {
+            const selected = Array.from(group.querySelectorAll('.od-pipeline-item[data-task-id]'));
+            return owned() && (group.querySelector('.od-item-title')?.textContent || 'Parallel group') === groupName
+                && selected.length === tasks.length && selected.every((task, index) => task === tasks[index]
+                    && task.getAttribute('data-task-id') === taskIds[index]);
+        };
+        await confirmedStageChanges.run({ current,
+            confirmation: { title: 'Remove parallel group', message: `Remove “${groupName}”? Its tasks will remain in the stage.`,
+                confirmText: 'Remove group', cancelText: 'Cancel', type: 'warning' },
+            change: () => postJson('DeleteParallelGroup', { stageId: '@Model.StageId', groupId }),
+            setPending: pending => { if (owned()) removeButton.disabled = pending; },
+            apply: async () => {
+                const addGroupCard = pipeline.querySelector('.od-add-group-item');
+                tasks.forEach(task => {
+                    if (addGroupCard) pipeline.insertBefore(task, addGroupCard);
+                    else pipeline.appendChild(task);
+                });
+                group.remove(); updateGroupEmptyStates();
+                return await persistOrder() === true;
+            },
+            success: { title: 'Parallel group removed', message: 'Its tasks remain in the stage.' }
         });
-
-        group.remove();
-        updateGroupEmptyStates();
-        await persistOrder();
     });
 
     pipeline.addEventListener('change', async event => {
@@ -826,20 +844,25 @@ function setStageModalReadOnly(modalElement, readOnly, submitButton) {
         }
 
         const previousValue = !toggle.checked;
+        const requestedValue = toggle.checked;
         const card = toggle.closest('.od-pipeline-card');
-        toggle.disabled = true;
-        const updateResult = await postJson('SetTaskEnabled', {
-            taskId,
-            isEnabled: toggle.checked
+        if (toggle.disabled) return;
+        toggle.checked = previousValue;
+        if (!confirmedStageChanges) return;
+        const owned = () => canEdit && toggle.isConnected && pipeline.contains(toggle)
+            && toggle.getAttribute('data-task-id') === taskId && toggle.closest('.od-pipeline-card') === card;
+        await confirmedStageChanges.run({ current: () => owned() && toggle.checked === previousValue,
+            confirmation: { title: requestedValue ? 'Enable task' : 'Disable task', message: 'Change the enabled state of this task?',
+                confirmText: requestedValue ? 'Enable' : 'Disable', cancelText: 'Cancel', type: 'warning' },
+            change: () => postJson('SetTaskEnabled', { taskId, isEnabled: requestedValue }),
+            setPending: pending => { if (owned()) toggle.disabled = pending; },
+            apply: () => {
+                toggle.checked = requestedValue;
+                card?.classList.toggle('od-task-disabled', !requestedValue);
+                return true;
+            },
+            success: { title: requestedValue ? 'Task enabled' : 'Task disabled', message: 'The task state was saved.' }
         });
-
-        if (!updateResult?.success) {
-            toggle.checked = previousValue;
-        } else if (card) {
-            card.classList.toggle('od-task-disabled', !toggle.checked);
-        }
-
-        toggle.disabled = false;
     });
 
     window.addEventListener('message', event => {
@@ -925,7 +948,7 @@ function setStageModalReadOnly(modalElement, readOnly, submitButton) {
 
     async function persistOrder() {
         if (!canEdit) {
-            return;
+            return false;
         }
 
         const items = [];
@@ -955,10 +978,11 @@ function setStageModalReadOnly(modalElement, readOnly, submitButton) {
         });
 
         if (items.length === 0) {
-            return;
+            return true;
         }
 
-        await postJson('ReorderTasks', { stageId: '@Model.StageId', items });
+        const result = await postJson('ReorderTasks', { stageId: '@Model.StageId', items });
+        return result?.success === true;
     }
 
     updateGroupEmptyStates();
