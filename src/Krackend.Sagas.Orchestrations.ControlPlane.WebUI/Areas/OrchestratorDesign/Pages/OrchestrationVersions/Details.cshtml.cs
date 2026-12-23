@@ -2019,6 +2019,12 @@ public sealed class DetailsModel : PageModel
             contract = "compensation-task-group-v1", applied.id, applied.stageId, applied.versionId,
             parallelGroupId = task.ParallelGroupId?.ToString() ?? string.Empty, executionMode = task.ExecutionMode.ToString()
         };
+        var relationTargetsApplied = new
+        {
+            contract = "compensation-task-targets-v1", applied.id, applied.stageId, applied.versionId,
+            targets = plan.Relations.Where(relation => relation.CompensationTaskId == task.Id)
+                .Select(relation => $"{relation.ForwardElementType}:{relation.ForwardElementId}").ToArray()
+        };
         var validationApplied = new
         {
             contract = "compensation-task-validation-v1", applied.id, applied.stageId, applied.versionId,
@@ -2030,7 +2036,7 @@ public sealed class DetailsModel : PageModel
             responseValidationErrorCode = messagingConfiguration.ResponseValidation?.ErrorCode ?? string.Empty
         };
         await _compensationPlanRepository.Upsert(plan, cancellationToken);
-        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied, validationApplied, messagingApplied, retryApplied, retryDelayApplied, retryCodesApplied, timeoutApplied, timeoutBehaviorApplied, timeoutResponseApplied, timeoutReconcileApplied, timeoutReconcileDelayApplied, activationApplied, groupApplied });
+        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied, validationApplied, messagingApplied, retryApplied, retryDelayApplied, retryCodesApplied, timeoutApplied, timeoutBehaviorApplied, timeoutResponseApplied, timeoutReconcileApplied, timeoutReconcileDelayApplied, activationApplied, groupApplied, relationTargetsApplied });
     }
 
     /// <summary>Creates a parallel lane in one compensation stage.</summary>

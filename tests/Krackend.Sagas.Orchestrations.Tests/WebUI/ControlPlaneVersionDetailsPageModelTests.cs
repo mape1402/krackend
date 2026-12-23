@@ -26,6 +26,122 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    /// <summary>Declares actual ordered targets for the saved task and excludes unrelated relation rows.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CompensationTaskDeclaresItsBuiltRelationTargets(bool editing)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = editing ? CreateCompensationTask(stage, "old") : null;
+        var other = CreateCompensationTask(stage, "other");
+        var unrelated = new CompensationRelation { Id = Id.New(), CompensationPlanId = plan.Id, CompensationTaskId = other.Id,
+            ForwardElementType = ForwardElementType.Task, ForwardElementId = Id.New() };
+        plan.Relations.Add(unrelated);
+        if (task is not null) plan.Relations.Add(new CompensationRelation { Id = Id.New(), CompensationPlanId = plan.Id,
+            CompensationTaskId = task.Id, ForwardElementType = ForwardElementType.Task, ForwardElementId = Id.New() });
+        var targets = new[] { $"Trigger:{Id.New()}", $"Task:{Id.New()}" };
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            TaskId = task?.Id.ToString() ?? "", Key = "recovery.key", Topic = "commands.recover", Relations = [.. targets]
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("relationTargetsApplied");
+        Assert.Equal(5, applied.EnumerateObject().Count());
+        Assert.Equal("compensation-task-targets-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.Equal(targets, applied.GetProperty("targets").EnumerateArray().Select(value => value.GetString()).ToArray());
+        Assert.Contains(unrelated, plan.Relations);
+        Assert.Equal(3, plan.Relations.Count);
+    }
+
+    /// <summary>Declares an empty target collection for new standalone tasks or removal of existing links.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CompensationTaskWithoutRelationsDeclaresNoTargets(bool editing)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = editing ? CreateCompensationTask(stage, "old") : null;
+        if (task is not null) plan.Relations.Add(new CompensationRelation { Id = Id.New(), CompensationPlanId = plan.Id,
+            CompensationTaskId = task.Id, ForwardElementType = ForwardElementType.Task, ForwardElementId = Id.New() });
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            TaskId = task?.Id.ToString() ?? "", Key = "recovery.key", Topic = "commands.recover", Relations = []
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        Assert.Empty(document.RootElement.GetProperty("relationTargetsApplied").GetProperty("targets").EnumerateArray());
+        Assert.Empty(plan.Relations);
+    }
+
+    /// <summary>Reports actual legacy type parsing and distinct filtering rather than echoing submitted strings.</summary>
+    [Theory]
+    [InlineData("task", "Task")]
+    [InlineData(" Trigger ", "Trigger")]
+    [InlineData("999", "999")]
+    public async Task CompensationTaskTargetReceiptPreservesLegacyParsing(string submittedType, string effectiveType)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0); var targetId = Id.New();
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", Relations = ["unparsed", $"{submittedType}:{targetId}", $"{submittedType}:{targetId}"]
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var target = Assert.Single(document.RootElement.GetProperty("relationTargetsApplied").GetProperty("targets").EnumerateArray());
+        Assert.Equal($"{effectiveType}:{targetId}", target.GetString());
+        Assert.Single(plan.Relations);
+    }
+
+    /// <summary>Reports the existing generated-ID fallback instead of falsely acknowledging malformed target IDs.</summary>
+    [Fact]
+    public async Task CompensationTaskTargetReceiptReportsTheActualFallbackIdentifier()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", Relations = ["Task:not-a-ulid"]
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var target = Assert.Single(document.RootElement.GetProperty("relationTargetsApplied").GetProperty("targets").EnumerateArray());
+        Assert.Equal($"Task:{Assert.Single(plan.Relations).ForwardElementId}", target.GetString());
+        Assert.NotEqual("Task:not-a-ulid", target.GetString());
+    }
+
+    /// <summary>Copies target identities before request, relation and collection mutation across repository awaits.</summary>
+    [Fact]
+    public async Task CompensationTaskTargetReceiptRetainsItsCapturedScopeAcrossAwaits()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var targets = new[] { $"Trigger:{Id.New()}", $"Task:{Id.New()}" };
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", Relations = [.. targets]
+        };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        { request.Relations.Clear(); return Task.FromResult(plan); });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            foreach (var relation in plan.Relations) { relation.ForwardElementType = ForwardElementType.Task; relation.ForwardElementId = Id.New(); }
+            plan.Relations.Clear(); return Task.CompletedTask;
+        });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        Assert.Equal(targets, document.RootElement.GetProperty("relationTargetsApplied").GetProperty("targets")
+            .EnumerateArray().Select(value => value.GetString()).ToArray());
+    }
+
     /// <summary>Declares the built group and execution mode when creating, moving or ungrouping a task.</summary>
     [Theory]
     [InlineData(false, false)]

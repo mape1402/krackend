@@ -4,7 +4,8 @@ The client additionally requires action/wait in
 designer-compensation-task-timeout-response.md and reconcile controls in
 designer-compensation-task-timeout-reconcile-controls.md, plus delay in
 designer-compensation-task-timeout-reconcile-delay.md. Together with activation
-and group membership in designer-compensation-task-group.md, fourteen combined
+and group membership in designer-compensation-task-group.md and target identities
+in designer-compensation-task-targets.md, fifteen combined
 receipts are now required. The behavior/failure contract remains unchanged.
 
 SaveCompensationTask adds timeoutBehaviorApplied with contract
@@ -33,10 +34,10 @@ normalization or control rewrite is introduced. The set is documented in the
 This bounded blank check does not qualify the separate retry-code ordinal casing
 consumer.
 
-All fourteen current bounded client receipts are required. Every behavior member and
+All fifteen current bounded client receipts are required. Every behavior member and
 identity must match the same serialized body. A missing-behavior or mismatched
 response retains draft/possible-write reconciliation without projection, close
-or success. Every negative test supplies the other thirteen valid receipts. Existing
+or success. Every negative test supplies the other fourteen valid receipts. Existing
 owner/context, pending, first-transport checkpoint, newer-field and all matched
 projection fences and generic JSON/history behavior remain unchanged. No whole
 form is marked clean.

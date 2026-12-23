@@ -14,7 +14,7 @@ removing membership use the same receipt. Other tasks' membership does not
 contribute. Groups absent from the selected stage retain the existing bad-request
 path; this does not establish transactionality or absence of in-memory effects.
 
-The modern compensation-task callback now requires all fourteen bounded
+The modern compensation-task callback now requires all fifteen bounded
 receipts. Group identity and mode must match the same serialized request, with
 the actual returned task/stage/version IDs. It does not approximate ULID parsing
 or normalize an unexpected server response. A missing, older, noncanonical or
@@ -30,8 +30,9 @@ responses, malformed values and mutation after serialization. These ports do
 not prove native UI, real HTTP/provider/database/runtime behavior or QA/UAT.
 
 This receipt acknowledges group membership and its effective execution mode.
-Task placement/order, relation target identity/membership/order, code-list
-contracts, provider binding, remaining fields and whole-form captured clean
+Relation identity/order is independently acknowledged by
+designer-compensation-task-targets.md. Task placement/order, target domain
+membership, code-list contracts, provider binding, remaining fields and whole-form captured clean
 acknowledgement remain separate work. retryCodesApplied remains server-only.
 Renew independent review and qualification of the complete immutable
 source/dependency cohort before adoption. No package, host, infrastructure,

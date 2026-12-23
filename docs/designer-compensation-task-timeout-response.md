@@ -37,10 +37,10 @@ server parsing are unchanged. This closes that option-list inconsistency; the
 forward-task captured-save and inactive/legacy-input lifecycle remain separate
 qualification work.
 
-All fourteen current bounded client receipts are required. Every new member and
+All fifteen current bounded client receipts are required. Every new member and
 identity must match. An older or mismatched response retains draft/
 possible-write reconciliation without projection, close or success. Every
-negative test supplies the other thirteen valid receipts, independently of the
+negative test supplies the other fourteen valid receipts, independently of the
 mutated receipt. Existing owner/context, pending, first-transport checkpoint,
 newer-field, strict JSON, matched projections and generic history fences remain.
 No whole-form clean acknowledgement is introduced.

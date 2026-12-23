@@ -1712,7 +1712,12 @@
                     && result.groupApplied.id === result.id && result.groupApplied.stageId === applied.stageId
                     && result.groupApplied.versionId === applied.versionId
                     && result.groupApplied.parallelGroupId === sent.parallelGroupId
-                    && result.groupApplied.executionMode === (sent.parallelGroupId ? 'Parallel' : 'Sequential');
+                    && result.groupApplied.executionMode === (sent.parallelGroupId ? 'Parallel' : 'Sequential')
+                    && result.relationTargetsApplied?.contract === 'compensation-task-targets-v1'
+                    && result.relationTargetsApplied.id === result.id && result.relationTargetsApplied.stageId === applied.stageId
+                    && result.relationTargetsApplied.versionId === applied.versionId
+                    && Array.isArray(result.relationTargetsApplied.targets) && result.relationTargetsApplied.targets.length === sent.relations.length
+                    && result.relationTargetsApplied.targets.every((target, index) => target === sent.relations[index]);
             });
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);
