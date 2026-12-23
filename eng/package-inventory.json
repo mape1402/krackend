@@ -1,0 +1,283 @@
+{
+  "packages": [
+    {
+      "id": "Krackend.EventSourcing.Abstractions",
+      "project": "src/Krackend.EventSourcing.Abstractions/Krackend.EventSourcing.Abstractions.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.EventSourcing.Analyzers",
+      "project": "src/Krackend.EventSourcing.Analyzers/Krackend.EventSourcing.Analyzers.csproj",
+      "kind": "analyzer",
+      "frameworks": []
+    },
+    {
+      "id": "Krackend.EventSourcing.EntityFrameworkCore",
+      "project": "src/Krackend.EventSourcing.EntityFrameworkCore/Krackend.EventSourcing.EntityFrameworkCore.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.EventSourcing.Projections",
+      "project": "src/Krackend.EventSourcing.Projections/Krackend.EventSourcing.Projections.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.EventSourcing.Testing",
+      "project": "src/Krackend.EventSourcing.Testing/Krackend.EventSourcing.Testing.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.EventSourcing",
+      "project": "src/Krackend.EventSourcing/Krackend.EventSourcing.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.Abstractions",
+      "project": "src/Krackend.Sagas.Orchestrations.Abstractions/Krackend.Sagas.Orchestrations.Abstractions.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.Client.Messaging.Pigeon",
+      "project": "src/Krackend.Sagas.Orchestrations.Client.Messaging.Pigeon/Krackend.Sagas.Orchestrations.Client.Messaging.Pigeon.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.Client.Spider",
+      "project": "src/Krackend.Sagas.Orchestrations.Client.Spider/Krackend.Sagas.Orchestrations.Client.Spider.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.Client",
+      "project": "src/Krackend.Sagas.Orchestrations.Client/Krackend.Sagas.Orchestrations.Client.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.Contracts",
+      "project": "src/Krackend.Sagas.Orchestrations.Contracts/Krackend.Sagas.Orchestrations.Contracts.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.ControlPlane.Api",
+      "project": "src/Krackend.Sagas.Orchestrations.ControlPlane.Api/Krackend.Sagas.Orchestrations.ControlPlane.Api.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.ControlPlane.Application",
+      "project": "src/Krackend.Sagas.Orchestrations.ControlPlane.Application/Krackend.Sagas.Orchestrations.ControlPlane.Application.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework",
+      "project": "src/Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework/Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.ControlPlane.WebUI",
+      "project": "src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/Krackend.Sagas.Orchestrations.ControlPlane.WebUI.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.ControlPlane",
+      "project": "src/Krackend.Sagas.Orchestrations.ControlPlane/Krackend.Sagas.Orchestrations.ControlPlane.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.Runtime.Api",
+      "project": "src/Krackend.Sagas.Orchestrations.Runtime.Api/Krackend.Sagas.Orchestrations.Runtime.Api.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.Runtime.Buffering.Mule",
+      "project": "src/Krackend.Sagas.Orchestrations.Runtime.Buffering.Mule/Krackend.Sagas.Orchestrations.Runtime.Buffering.Mule.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.Runtime.ButterMorph",
+      "project": "src/Krackend.Sagas.Orchestrations.Runtime.ButterMorph/Krackend.Sagas.Orchestrations.Runtime.ButterMorph.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.Runtime.Gossip.CrowCast",
+      "project": "src/Krackend.Sagas.Orchestrations.Runtime.Gossip.CrowCast/Krackend.Sagas.Orchestrations.Runtime.Gossip.CrowCast.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.Runtime.Gossip.Redis",
+      "project": "src/Krackend.Sagas.Orchestrations.Runtime.Gossip.Redis/Krackend.Sagas.Orchestrations.Runtime.Gossip.Redis.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.Runtime.HotState.Redis",
+      "project": "src/Krackend.Sagas.Orchestrations.Runtime.HotState.Redis/Krackend.Sagas.Orchestrations.Runtime.HotState.Redis.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.Runtime.Messaging.Pigeon",
+      "project": "src/Krackend.Sagas.Orchestrations.Runtime.Messaging.Pigeon/Krackend.Sagas.Orchestrations.Runtime.Messaging.Pigeon.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.Mongo",
+      "project": "src/Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.Mongo/Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.Mongo.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.SqlServer",
+      "project": "src/Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.SqlServer/Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.SqlServer.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework",
+      "project": "src/Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework/Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.Runtime.WebUI",
+      "project": "src/Krackend.Sagas.Orchestrations.Runtime.WebUI/Krackend.Sagas.Orchestrations.Runtime.WebUI.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.Runtime",
+      "project": "src/Krackend.Sagas.Orchestrations.Runtime/Krackend.Sagas.Orchestrations.Runtime.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.SchemaRegistry.Abstractions",
+      "project": "src/Krackend.Sagas.Orchestrations.SchemaRegistry.Abstractions/Krackend.Sagas.Orchestrations.SchemaRegistry.Abstractions.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.SchemaRegistry.KnOwl",
+      "project": "src/Krackend.Sagas.Orchestrations.SchemaRegistry.KnOwl/Krackend.Sagas.Orchestrations.SchemaRegistry.KnOwl.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.WebUI.Roadmaps",
+      "project": "src/Krackend.Sagas.Orchestrations.WebUI.Roadmaps/Krackend.Sagas.Orchestrations.WebUI.Roadmaps.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.WebUI.Shell",
+      "project": "src/Krackend.Sagas.Orchestrations.WebUI.Shell/Krackend.Sagas.Orchestrations.WebUI.Shell.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
+      "id": "Krackend.Sagas.Orchestrations.WolfAuth",
+      "project": "src/Krackend.Sagas.Orchestrations.WolfAuth/Krackend.Sagas.Orchestrations.WolfAuth.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    }
+  ],
+  "excludedProjects": [
+    "samples/Krackend.EventSourcing.Centralized.Sample/Krackend.EventSourcing.Centralized.Sample.csproj",
+    "samples/Krackend.EventSourcing.Pelican.Sample/Krackend.EventSourcing.Pelican.Sample.csproj",
+    "samples/Krackend.EventSourcing.Sqlite.Sample/Krackend.EventSourcing.Sqlite.Sample.csproj",
+    "samples/Krackend.Sagas.Orchestrations.ControlPlaneHost.Mongo.Sample/Krackend.Sagas.Orchestrations.ControlPlaneHost.Mongo.Sample.csproj",
+    "samples/Krackend.Sagas.Orchestrations.ControlPlaneHost.Sample/Krackend.Sagas.Orchestrations.ControlPlaneHost.Sample.csproj",
+    "samples/Krackend.Sagas.Orchestrations.RuntimeHost.Mongo.Sample/Krackend.Sagas.Orchestrations.RuntimeHost.Mongo.Sample/Krackend.Sagas.Orchestrations.RuntimeHost.Mongo.Sample.csproj",
+    "samples/Krackend.Sagas.Orchestrations.RuntimeHost.Sample/Krackend.Sagas.Orchestrations.RuntimeHost.Sample/Krackend.Sagas.Orchestrations.RuntimeHost.Sample.csproj",
+    "tests/Krackend.EventSourcing.Tests/Krackend.EventSourcing.Tests.csproj",
+    "tests/Krackend.Sagas.Orchestrations.Tests/Krackend.Sagas.Orchestrations.Tests.csproj"
+  ],
+  "coverage": {
+    "lineMinimum": 0,
+    "branchMinimum": 0,
+    "baselineEvidence": "The original Krackend workflow ran the full solution test suite and defined no line or branch coverage threshold. Cobertura is collected for the shared profile evidence only. EC-359.",
+    "report": "artifacts/coverage/coverage.cobertura.xml"
+  }
+}
