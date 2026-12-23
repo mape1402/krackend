@@ -89,7 +89,7 @@
             const available = host.getBoundingClientRect().bottom - event.target.getBoundingClientRect().bottom;
             dropdown.classList.toggle('dropup', available < menu.children.length * 40 + 20);
         });
-        const refresh = () => { revision++; requests.forEach(request => request.abort()); loaded.clear(); status.textContent = ''; api.setGridOption('datasource', source); };
+        const refresh = () => { revision++; requests.forEach(request => request.abort()); loaded.clear(); options.onReset?.(); status.textContent = ''; api.setGridOption('datasource', source); };
         search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(refresh, 250); });
         const observer = new MutationObserver(() => api.setGridOption('theme', theme()));
         observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-bs-theme', 'data-krackend-theme'] });

@@ -59,7 +59,18 @@
         icon.setAttribute('aria-hidden', 'true');
         return icon;
     };
-    window.KrackendCatalogUI = { badge, status, cardIcon };
+    // Keeps one visible counter while retaining each view's loaded result.
+    const createLoadedCount = ({ element, format }) => {
+        const snapshots = new Map();
+        let selected = 'grid';
+        const render = () => { element.textContent = snapshots.get(selected) ?? ''; };
+        return Object.freeze({
+            select(view) { selected = view; render(); },
+            update(view, loaded, total) { snapshots.set(view, format(loaded, total)); if (view === selected) render(); },
+            reset(view) { snapshots.delete(view); if (view === selected) render(); }
+        });
+    };
+    window.KrackendCatalogUI = { badge, status, cardIcon, createLoadedCount };
     // Static view controls use the same focus/hover contract as dynamically rendered actions.
     const describeViewControls = root => root.querySelectorAll('.od-catalog-controls button[aria-label], .od-catalog-controls a[aria-label]').forEach(control => {
         const label = control.getAttribute('aria-label')?.trim();
