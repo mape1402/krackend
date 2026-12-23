@@ -995,16 +995,18 @@
             const beforeModel = { ...model };
             if (!key.value.trim()) throw new Error('Capture the trigger key.');
             if (triggerType.value === 'Event' && !topic.value.trim()) throw new Error('Capture the event topic.');
-            model.Key = key.value; model.TriggerType = triggerType.value;
-            model.EventTopic = topic.value; model.EventVersion = version.value;
-            model.Description = description.value; model.IsEnabled = enabled.checked;
-            model.EventSchemaContractKey = contract.value;
-            model.EventSchemaContractVersion = contractVersion.value;
+            const nextModel = {
+                ...model, Key: key.value, TriggerType: triggerType.value,
+                EventTopic: topic.value, EventVersion: version.value,
+                Description: description.value, IsEnabled: enabled.checked,
+                EventSchemaContractKey: contract.value,
+                EventSchemaContractVersion: contractVersion.value
+            };
             const url = new URL(workspace.dataset.saveTriggerUrl, window.location.origin);
             url.searchParams.set('orchestrationId', orchestrationId); url.searchParams.set('versionId', versionId);
-            const response = await postJson(url, model, form);
+            const response = await postJson(url, nextModel, form);
             const saved = await response.json();
-            model.TriggerId = value(saved, 'id', model.TriggerId);
+            Object.assign(model, nextModel, { TriggerId: value(saved, 'id', model.TriggerId) });
             const savedModel = { ...model };
             return beforeModel.TriggerId ? {
                 label: 'trigger edit',

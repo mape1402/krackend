@@ -15,7 +15,7 @@ Use `--executable /path/to/chromium` to select an existing Chromium installation
 
 ## Trigger save diagnostics
 
-The trigger suite exercises the original forward-trigger editor and its save-response contract, including field errors, warning persistence, returned identity on creation, cleanup and literal messages, plus the real keyboard undo/redo handlers across successive saves. The fixture toolbar only reflects history availability; keyboard actions invoke the production handlers.
+The trigger suite exercises the original forward-trigger editor and its save-response contract, including field errors, warning persistence, returned identity on creation, cleanup and literal messages, plus the real keyboard undo/redo handlers across successive saves. It also rejects a draft with400 or500, saves a corrected draft and verifies that undo restores the last successful state while redo restores the corrected state. Failed attempts must neither create history nor become undo snapshots. The fixture toolbar only reflects history availability; keyboard actions invoke the production handlers.
 
 ```sh
 python tests/Browser/trigger-binding-diagnostics.py --script src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/wwwroot/js/orchestration-designer.js --output artifacts/browser/trigger-binding-diagnostics.json
