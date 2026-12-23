@@ -606,10 +606,13 @@ public sealed class RuntimeEntityFrameworkRepositoryTests
         var instance = Instance(artifact.Id, OrchestrationInstanceStatus.DeadLettered, DateTime.UtcNow.AddDays(-2));
         await instances.Create(instance);
         Assert.NotNull(await instances.TryAcquireLease(instance.Id, "recovering", DateTime.UtcNow, DateTime.UtcNow.AddMinutes(1)));
+        var applicationContext = new RuntimeArtifactApplicationContext();
+        using var reviewed = applicationContext.Begin("runtime-operator", artifact.Id, 7);
         var service = new RuntimeArtifactDeploymentService(artifacts, services.GetRequiredService<IRuntimeStorageUnitOfWork>(),
             Substitute.For<IRuntimeArtifactProjectionScheduler>(), Substitute.For<IRuntimeArtifactCompatibilityValidator>(),
             services.GetRequiredService<IRuntimeIngressConfigurationRepository>(), new DefaultRuntimeArtifactSerializer(), instances,
-            services.GetRequiredService<IRuntimeArtifactDeploymentHistoryRepository>(), services.GetRequiredService<IRuntimeTriggerClaimRepository>());
+            services.GetRequiredService<IRuntimeArtifactDeploymentHistoryRepository>(), services.GetRequiredService<IRuntimeTriggerClaimRepository>(),
+            applicationContext: applicationContext);
         var package = new RuntimeArtifactDeliveryPackage
         {
             ArtifactId = Id.New().ToString(), ArtifactType = "orchestration-version.archived", ReleaseStrategy = "Direct",
@@ -2753,9 +2756,12 @@ public sealed class RuntimeEntityFrameworkRepositoryTests
         Assert.Equal(first.Id, Assert.Single((await catalog.GetVersions(first.OrchestrationDefinitionKey, 1, 25, first.Id.ToString())).Items).Id);
         await historyRepository.Append(new RuntimeArtifactDeploymentRecord { Id = Id.New(), RuntimeOrchestrationArtifactId = first.Id,
             OrchestrationDefinitionKey = first.OrchestrationDefinitionKey, OrchestrationVersion = "1.0.0", ControlPlaneArtifactId = "artifact",
-            ArtifactType = "orchestration-version.new", ReleaseId = "release-1", ReleaseStrategy = "Direct", AppliedOnUtc = DateTime.UtcNow });
+            ArtifactType = "orchestration-version.new", ReleaseId = "release-1", ReleaseStrategy = "Direct", AppliedOnUtc = DateTime.UtcNow,
+            AppliedBy = "runtime-operator", PromotedBy = "release-operator" });
         var history = await historyCatalog.GetPage(first.Id, 1, 1);
         Assert.Equal(1, history.TotalCount); Assert.Equal("release-1", Assert.Single(history.Items).ReleaseId);
+        Assert.Equal("runtime-operator", Assert.Single(history.Items).AppliedBy);
+        Assert.Equal("release-operator", Assert.Single(history.Items).PromotedBy);
         Assert.Empty((await historyCatalog.GetPage(second.Id, 1, 25)).Items);
     }
 
