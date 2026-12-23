@@ -16,6 +16,7 @@
     // presented in the fixed saga overview, so duplicating it in the top bar
     // makes the detail page harder to scan.
     ViewData["Title"] = "Saga details";
+    ViewData["OrchestratorOwnsPageHeading"] = true;
     string Timestamp(DateTime? value) => value.HasValue ? $"{value.Value:yyyy-MM-dd HH:mm:ss.fff} UTC" : "—";
     string Duration(DateTime? start, DateTime? end) => start.HasValue && end.HasValue && end >= start ? (end.Value - start.Value).TotalSeconds < 1 ? $"{(end.Value - start.Value).TotalMilliseconds:0} ms" : $"{(end.Value - start.Value).TotalSeconds:0.##} s" : "—";
     string JsonPart(string json, string key) { try { return (JsonNode.Parse(json)?[key])?.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) ?? string.Empty; } catch { return string.Empty; } }

@@ -30,22 +30,38 @@
         const columns = config.columns.map(column => ({ field: column.field, headerName: column.title,
             sortable: !!column.sortable, resizable: true, flex: 1, minWidth: column.field === 'actions' ? 100 : 120,
             cellRenderer: params => {
+                const cell = params.eGridCell;
+                if (cell?.dataset.krackendTooltip === 'true') {
+                    delete cell.dataset.zTooltipText;
+                    delete cell.dataset.krackendTooltip;
+                    // An explicit empty fallback prevents a managed popup restoring a recycled label.
+                    cell.setAttribute('title', '');
+                }
                 if (!params.data) return '';
+                const describe = content => {
+                    const label = content instanceof Element ? content.textContent : String(params.value ?? '');
+                    if (column.field !== 'actions' && cell && label?.trim()) {
+                        cell.dataset.zTooltipText = label;
+                        cell.dataset.krackendTooltip = 'true';
+                        cell.setAttribute('title', label);
+                    }
+                    return content;
+                };
                 const result = options.renderCell?.(column.field, params.data, params);
                 if (result != null) {
                     if (result instanceof Element) result.querySelectorAll('[data-bs-toggle="dropdown"]').forEach(button => button.setAttribute('data-bs-boundary', 'viewport'));
-                    return result;
+                    return describe(result);
                 }
                 if (['status', 'statusLabel', 'lifecycleStatus', 'approval', 'application', 'activation'].includes(column.field)
                     && params.value != null && String(params.value).trim() && window.KrackendCatalogUI) {
                     const badge = window.KrackendCatalogUI.status(column.field === 'statusLabel' ? params.data.status ?? params.value : params.value);
                     badge.textContent = String(params.value);
                     badge.classList.add('od-grid-status');
-                    return badge;
+                    return describe(badge);
                 }
                 const text = document.createElement('span');
                 text.textContent = params.value == null ? '' : String(params.value);
-                return text;
+                return describe(text);
             } }));
         const source = { getRows: async params => {
             if (disposed) return;

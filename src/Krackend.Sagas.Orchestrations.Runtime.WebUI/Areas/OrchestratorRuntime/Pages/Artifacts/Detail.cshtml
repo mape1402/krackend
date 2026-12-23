@@ -5,6 +5,7 @@
 @{
     ViewData["Title"] = "Artifact details";
     var artifact = Model.Artifact;
+    ViewData["OrchestratorOwnsPageHeading"] = artifact is not null;
     var artifactId = artifact?.Id.ToString() ?? string.Empty;
     var runtimeStateClass = Model.RuntimeState.Replace(' ', '-').ToLowerInvariant();
     string Timestamp(DateTime? value) => value.HasValue ? $"{value.Value:yyyy-MM-dd HH:mm:ss} UTC" : "—";

@@ -14,37 +14,9 @@ shared message script and resolved published Layout 1.4.0 API. They verify encod
 nonblocking feedback, focus preservation, legacy fallback and failure isolation.
 These controlled DOM ports do not establish browser/assistive/host qualification.
 
-The modern custom element drawer is separate from the guarded native stage task
-modal and version properties drawer. Its actual openEditor, closeEditor and two
-save paths need lifecycle work before the complete cohort can be qualified:
-
-- Forward task uses a native form constructed in createTaskForm and an async
-  submit handler. Stage/trigger/group and compensation editors use editorFooter
-  callbacks. Both currently close after awaiting their save/roadmap refresh.
-- Async loaders for forward task/stage/trigger, parallel groups and compensation
-  elements can reach openEditor. Read-only branches share these routes, so they
-  must retain inspection without mutation capability.
-- openEditor replaces drawer content; closeEditor hides and clears it. Close
-  buttons, backdrop and Escape reach that function. Existing undo callbacks also
-  call it before server mutations. A guarded close must be awaited deliberately
-  by such callers, not changed to async without updating their control flow.
-- editorFooter callbacks report commands or null/undefined, not a uniform
-  persisted-field acknowledgement. The task submit currently checks HTTP success
-  without validating the returned JSON. refreshRoadmap catches failures into
-  feedback, so awaiting it alone does not prove a refreshed projection.
-- Forward SaveStage/SaveTrigger handlers return success/id after create/update;
-  several service Boolean results are not propagated. Task CreateTask has JSON
-  and native redirect behavior. Qualify these exact contracts before introducing
-  clean-baseline acknowledgements or interpreting HTTP 200 as persistence.
-
-The planned lifecycle must use shared private FormState/captured persistence,
-explicit owner/context and pending-write boundaries. Newer edits must survive a
-save, stale loads/results must not replace another editor, and an unconfirmed
-write must not be replayed or treated as absent. Generated hidden task fields and
-custom relation/chip values require deliberate persistence scope; marking only
-visible fields is insufficient. No new page-wide transaction or execution lock
-is inferred from the native task dialog's existing gate. Static _StageForm and
-_TriggerForm partial names are not evidence that they render in this modern page.
+The EC-116 change is limited to the shared success-feedback pattern. It does not
+expand designer save protocols, field receipts, provider semantics or persistence
+verification. Node wizard dismissal is handled by the shared dialog/form guard.
 
 Rollback of this feedback change removes only success delegation and its tests.
 Preserve saved data, editor drafts, audit and evidence. It cannot undo operations

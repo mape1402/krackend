@@ -26,25 +26,25 @@ test('card icons use the requested icon and are hidden from assistive technology
 test('success states receive a success chip', () => {
     const { status } = setup();
     for (const value of ['Active', 'Completed', 'Deployed', 'Approved']) {
-        assert.match(status(value).className, /od-list-status--success/);
+        assert.match(status(value).className, /\bz-badge-success\b/);
     }
 });
 
 test('pending states and failed states have distinct semantic colors', () => {
     const { status } = setup();
-    assert.match(status('In Review').className, /od-list-status--warning/);
+    assert.match(status('In Review').className, /\bz-badge-warning\b/);
     for (const value of ['Pending deployment', 'Pending deprecation', 'Pending archive']) {
-        assert.match(status(value).className, /od-list-status--warning/);
+        assert.match(status(value).className, /\bz-badge-warning\b/);
     }
-    assert.match(status('DeadLettered').className, /od-list-status--danger/);
-    assert.match(status('Rejected').className, /od-list-status--danger/);
+    assert.match(status('DeadLettered').className, /\bz-badge-danger\b/);
+    assert.match(status('Rejected').className, /\bz-badge-danger\b/);
 });
 
 test('unknown states are neutral and their text is not interpreted as markup', () => {
     const { status } = setup();
     const value = '<img src=x onerror=alert(1)>';
     const badge = status(value);
-    assert.equal(badge.className, 'od-list-status');
+    assert.equal(badge.className, 'z-badge');
     assert.equal(badge.textContent, value);
     assert.equal(status(null).textContent, '');
 });
