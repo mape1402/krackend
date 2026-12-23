@@ -79,13 +79,24 @@
         document.addEventListener('keydown', onKeyDown);
     };
 
-    const notify = ({ title, message, type, okText }) => showMessage({
-        mode: 'notify',
-        title,
-        message,
-        type,
-        okText
-    });
+    const notify = ({ title, message, type, okText }) => {
+        if ((type || '').toLowerCase() === 'success'
+            && typeof window.Zoorce?.success === 'function'
+            && document.querySelector('[data-z-toast-stack]')) {
+            return Promise.resolve().then(() => {
+                window.Zoorce.success(title || 'Saved', message || '');
+                return true;
+            });
+        }
+
+        return showMessage({
+            mode: 'notify',
+            title,
+            message,
+            type,
+            okText
+        });
+    };
 
     const confirm = ({ title, message, confirmText, cancelText, type }) => showMessage({
         mode: 'confirm',

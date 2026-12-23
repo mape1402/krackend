@@ -543,12 +543,12 @@ public sealed class ControlPlaneOrchestrationsPageModelTests
         }
 
         public OrchestrationsIndexPageModel CreateIndexPage()
-            => new(OrchestrationService, DomainService, TeamService);
+            => new OrchestrationsIndexPageModel(OrchestrationService, DomainService, TeamService).WithTempData();
 
         public CreateOrchestrationPageModel CreateCreatePage()
-            => new(OrchestrationService, DomainService, TeamService);
+            => new CreateOrchestrationPageModel(OrchestrationService, DomainService, TeamService).WithTempData();
 
         public OrchestrationDetailsPageModel CreateDetailsPage()
-            => new(OrchestrationService, VersionService, ReviewService, PackageService, StageService, TaskService, TriggerService);
+            => new OrchestrationDetailsPageModel(OrchestrationService, VersionService, ReviewService, PackageService, StageService, TaskService, TriggerService).WithTempData();
     }
 }

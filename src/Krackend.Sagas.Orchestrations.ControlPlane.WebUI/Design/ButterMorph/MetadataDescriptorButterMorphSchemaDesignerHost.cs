@@ -157,13 +157,15 @@ public sealed class MetadataDescriptorButterMorphSchemaDesignerHost : IButterMor
 
         try
         {
-            await _service.Upsert(new UpsertMetadataDescriptorCommand(
+            var savedId = await _service.Upsert(new UpsertMetadataDescriptorCommand(
                 id,
                 key,
                 sourceKey,
                 string.IsNullOrWhiteSpace(definition.Name) ? key : definition.Name.Trim(),
                 definition.Description?.Trim() ?? string.Empty,
                 jsonSchema));
+            if (string.IsNullOrWhiteSpace(savedId))
+                return CreateSaveFailure("The metadata schema could not be saved.");
         }
         catch (InvalidOperationException exception)
         {

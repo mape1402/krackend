@@ -4,7 +4,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-function createMessages(elements = {}) {
+function createMessages(elements = {}, sharedToasts = null) {
     const listeners = new Map();
     const buttons = new Map();
     const host = {
@@ -31,7 +31,7 @@ function createMessages(elements = {}) {
             if (tag === 'span') return { dataset: {}, classList: { add() {}, remove() {} }, textContent: '' };
             return host;
         },
-        querySelector() { return null; },
+        querySelector(selector) { return selector === '[data-z-toast-stack]' && sharedToasts?.host !== false ? sharedToasts : null; },
         querySelectorAll() { return []; },
         addEventListener(name, listener) {
             if (!listeners.has(name)) listeners.set(name, new Set());
@@ -39,7 +39,7 @@ function createMessages(elements = {}) {
         },
         removeEventListener(name, listener) { listeners.get(name)?.delete(listener); }
     };
-    const window = { addEventListener() {} };
+    const window = { addEventListener() {}, Zoorce: sharedToasts?.api };
     const script = path.resolve(__dirname, '../../../../src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/js/orchestrator-messages.js');
     vm.runInNewContext(fs.readFileSync(script, 'utf8'), { document, window });
     return {
@@ -48,6 +48,7 @@ function createMessages(elements = {}) {
         closeDialog(dialog) { for (const listener of listeners.get('zoorce:dialog:close') || []) listener({ target: dialog }); },
         key(key) { for (const listener of [...(listeners.get('keydown') || [])]) listener({ key, preventDefault() {} }); },
         accept() { host.querySelector('.orchestrator-message-accept').click(); },
+        modalContent() { return host.content || ''; },
         keyListeners() { return listeners.get('keydown')?.size || 0; }
     };
 }
@@ -124,4 +125,44 @@ test('closing a message removes its listener before the next message', async () 
     ui.key('Escape');
     assert.equal(await second, false);
     assert.equal(ui.keyListeners(), 0);
+});
+
+test('success uses the shared Zoorce toast without entering the blocking dialog queue', async () => {
+    const calls = [];
+    const ui = createMessages({}, { api: { success(title, message) { calls.push([title, message]); } } });
+    assert.equal(await ui.messages.notify({ title: 'Saved <team>', message: '<script>literal</script>', type: 'success' }), true);
+    assert.deepEqual(calls, [['Saved <team>', '<script>literal</script>']]);
+    assert.equal(ui.modalContent(), '');
+    assert.equal(ui.keyListeners(), 0);
+    const confirmation = ui.messages.confirm({ title: 'Disable', message: 'Continue?' });
+    ui.key('Escape');
+    assert.equal(await confirmation, false);
+});
+
+test('success does not consume or replace a pending destructive confirmation', async () => {
+    const calls = [];
+    const ui = createMessages({}, { api: { success(title) { calls.push(title); } } });
+    const confirmation = ui.messages.confirm({ title: 'Delete', message: 'Continue?' });
+    await ui.messages.notify({ title: 'Saved', type: 'SUCCESS' });
+    assert.deepEqual(calls, ['Saved']);
+    assert.equal(ui.keyListeners(), 1);
+    assert.ok(ui.modalContent().includes('Delete'));
+    ui.key('Escape');
+    assert.equal(await confirmation, false);
+});
+
+test('success on a legacy host without a toast region retains visible feedback', async () => {
+    const ui = createMessages({}, { host: false, api: { success() { throw new Error('Should not silently drop feedback'); } } });
+    const result = ui.messages.notify({ title: 'Legacy saved', type: 'success' });
+    assert.ok(ui.modalContent().includes('Legacy saved'));
+    ui.accept();
+    assert.equal(await result, true);
+});
+
+test('error notifications remain explicit and do not report toast success', async () => {
+    const ui = createMessages({}, { api: { success() { throw new Error('Error must not become success'); } } });
+    const result = ui.messages.notify({ title: 'Save failed', type: 'error' });
+    assert.ok(ui.modalContent().includes('Save failed'));
+    ui.accept();
+    assert.equal(await result, true);
 });

@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Krackend.Sagas.Orchestrations.WebUI.Shell.Feedback;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Domains;
@@ -88,11 +89,12 @@ public sealed class IndexModel : PageModel
             return Page();
         }
 
-        await _service.Upsert(new UpsertDomainCommand(
+        var savedId = await _service.Upsert(new UpsertDomainCommand(
             Input.DomainId,
             Input.Key.Trim(),
             Input.DisplayName.Trim(),
             Input.Description?.Trim() ?? string.Empty), cancellationToken);
+        if (!string.IsNullOrWhiteSpace(savedId)) TempData.SetOrchestratorSuccess("Domain saved", "The domain was saved.");
 
         return RedirectToPage();
     }
@@ -106,7 +108,8 @@ public sealed class IndexModel : PageModel
     /// <returns>Redirect result.</returns>
     public async Task<IActionResult> OnPostSetIsActiveAsync(string domainId, bool isActive, CancellationToken cancellationToken = default)
     {
-        await _service.SetIsActive(new SetDomainIsActiveCommand(domainId, isActive), cancellationToken);
+        if (await _service.SetIsActive(new SetDomainIsActiveCommand(domainId, isActive), cancellationToken))
+            TempData.SetOrchestratorSuccess("Domain updated", "The domain state was saved.");
         return RedirectToPage();
     }
 

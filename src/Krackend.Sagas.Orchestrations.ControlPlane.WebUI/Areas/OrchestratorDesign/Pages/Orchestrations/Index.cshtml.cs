@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Krackend.Sagas.Orchestrations.WebUI.Shell.Feedback;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
 using DesignPagedSettings = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design.ApplicationPagedSettings;
@@ -126,7 +127,7 @@ public sealed class IndexModel : PageModel
 
         if (IsValidUlid(NewOrchestration.OrchestrationId))
         {
-            await _orchestrationService.Update(
+            var saved = await _orchestrationService.Update(
                 new UpdateOrchestrationDefinitionCommand(
                     NewOrchestration.OrchestrationId,
                     NewOrchestration.Name.Trim(),
@@ -136,11 +137,12 @@ public sealed class IndexModel : PageModel
                     ParseTags(NewOrchestration.Tags),
                     NewOrchestration.UpdatedBy.Trim()),
                 cancellationToken);
+            if (saved) TempData.SetOrchestratorSuccess("Orchestration saved", "The orchestration was saved.");
 
             return RedirectToPage("/Orchestrations/Index", new { area = "OrchestratorDesign" });
         }
 
-        await _orchestrationService.Create(
+        var savedId = await _orchestrationService.Create(
             new CreateOrchestrationDefinitionCommand(
                 NewOrchestration.Key.Trim(),
                 NewOrchestration.Name.Trim(),
@@ -150,6 +152,7 @@ public sealed class IndexModel : PageModel
                 ParseTags(NewOrchestration.Tags),
                 NewOrchestration.CreatedBy.Trim()),
             cancellationToken);
+        if (!string.IsNullOrWhiteSpace(savedId)) TempData.SetOrchestratorSuccess("Orchestration saved", "The orchestration was saved.");
 
         return RedirectToPage("/Orchestrations/Index", new { area = "OrchestratorDesign" });
     }
@@ -165,7 +168,11 @@ public sealed class IndexModel : PageModel
         string actor;
         try { actor = User.GetOrchestratorActor(); }
         catch (InvalidOperationException) { return StatusCode(403); }
-        try { await _orchestrationService.Activate(new ActivateOrchestrationDefinitionCommand(orchestrationId, actor), cancellationToken); }
+        try
+        {
+            if (await _orchestrationService.Activate(new ActivateOrchestrationDefinitionCommand(orchestrationId, actor), cancellationToken))
+                TempData.SetOrchestratorSuccess("Orchestration updated", "The orchestration state was saved.");
+        }
         catch (NotSupportedException) { return StatusCode(503, "The configured storage does not support audited status changes."); }
         return RedirectToPage("/Orchestrations/Index", new { area = "OrchestratorDesign", pageNumber = PageNumber });
     }
@@ -181,7 +188,11 @@ public sealed class IndexModel : PageModel
         string actor;
         try { actor = User.GetOrchestratorActor(); }
         catch (InvalidOperationException) { return StatusCode(403); }
-        try { await _orchestrationService.Deactivate(new DeactivateOrchestrationDefinitionCommand(orchestrationId, actor), cancellationToken); }
+        try
+        {
+            if (await _orchestrationService.Deactivate(new DeactivateOrchestrationDefinitionCommand(orchestrationId, actor), cancellationToken))
+                TempData.SetOrchestratorSuccess("Orchestration updated", "The orchestration state was saved.");
+        }
         catch (NotSupportedException) { return StatusCode(503, "The configured storage does not support audited status changes."); }
         return RedirectToPage("/Orchestrations/Index", new { area = "OrchestratorDesign", pageNumber = PageNumber });
     }
