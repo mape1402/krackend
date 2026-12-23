@@ -114,9 +114,18 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
             targetVersion.Id,
             cancellationToken);
 
-        return previousVersion is null
-            ? null
-            : await _snapshotBuilder.Build(previousVersion, cancellationToken);
+        if (previousVersion is null) return null;
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_snapshotBuilder is IOrchestrationVersionArtifactPreparationBuilder preparationBuilder)
+        {
+            var prepared = await preparationBuilder.Prepare(previousVersion, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            return prepared.CreateSnapshot();
+        }
+
+        // Preserve custom legacy builders; their existing mutation contract is not owned preparation.
+        return await _snapshotBuilder.Build(previousVersion, cancellationToken);
     }
 
     private async Task<IReadOnlyDictionary<Id, Id>> CloneTriggers(
