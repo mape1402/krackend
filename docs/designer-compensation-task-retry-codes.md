@@ -1,12 +1,12 @@
 # Compensation task retry code server snapshot
 
 The independent action/wait contract in designer-compensation-task-timeout-response.md
-and reconcile controls/delay contracts bring the current client requirement to twelve receipts. The retry-code receipt
+and reconcile controls/delay plus activation contracts bring the current client requirement to thirteen receipts. The retry-code receipt
 remains server-only and is not included in that requirement.
 
 Timeout mode/failure selection is now independently qualified by
 designer-compensation-task-timeout-behavior.md. The combined client requires nine
-receipts at that checkpoint, now twelve with action/wait and reconcile controls/delay; the retry-code consumer
+receipts at that checkpoint, now thirteen with action/wait, reconcile controls/delay and activation; the retry-code consumer
 gate remains unfinished.
 
 The current client additionally requires the independent timeout-duration receipt
@@ -37,7 +37,7 @@ and mutation of both the caller input during lookup and the built mutable list
 during Upsert.
 
 This is an intermediate server checkpoint. The modern callback now requires
-twelve other bounded contracts; it does not yet validate this additional
+thirteen other bounded contracts; it does not yet validate this additional
 receipt or acknowledge code-list persistence. Finish that consumer contract
 against its one serialized body before claiming an end-to-end applied-code
 scope. JavaScript trim and full uppercase conversion are not interchangeable

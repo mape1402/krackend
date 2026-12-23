@@ -1583,6 +1583,10 @@
             if (taskKind.value === 'Messaging' && !topic.value.trim()) throw new Error('Capture the messaging destination.');
             if (taskKind.value === 'Http' && (!httpBase.value.trim() || !httpPath.value.trim())) throw new Error('Capture the HTTP base URL variable and relative path.');
             if (taskKind.value === 'Plugin' && !pluginId.value.trim()) throw new Error('Capture the plugin id.');
+            const requestedRelations = [...selectedRelations];
+            const requestedActivation = activation.value;
+            if (requestedRelations.length && !['AnyCompleted', 'AllCompleted'].includes(requestedActivation))
+                throw new Error('Select a supported compensation activation policy.');
             syncSchemaBindings();
             await postEditorJson(workspace.dataset.saveCompensationTaskUrl, {
                 orchestrationId, versionId, stageId, taskId, key: key.value, name: name.value,
@@ -1610,7 +1614,7 @@
                 timeoutBehavior: requestedTimeoutBehavior, timeoutFailErrorCode: timeoutError.value,
                 timeoutWaitSeconds: requestedTimeoutWaitSeconds, timeoutAction: requestedTimeoutAction,
                 timeoutReconcileRetryStrategyType: requestedReconcileStrategy, timeoutReconcileRetries: requestedReconcileRetries, timeoutReconcileDelaySeconds: requestedReconcileDelaySeconds, timeoutReconcileRetryableErrorCodes: reconcileCodes.value(),
-                relations: [...selectedRelations], activationPolicy: activation.value
+                relations: requestedRelations, activationPolicy: requestedActivation
             }, permit, taskId, (result, sent) => {
                 const applied = result.applied;
                 const delayTicks = Math.max(0, sent.retryDelaySeconds) * 10000000;
@@ -1696,7 +1700,14 @@
                     && result.timeoutReconcileDelayApplied.hasReconcilePolicy === (sent.hasTimeoutPolicy && sent.timeoutBehavior === 'Reconcile')
                     && result.timeoutReconcileDelayApplied.delayTicks === (sent.hasTimeoutPolicy && sent.timeoutBehavior === 'Reconcile'
                         ? Math.max(0, sent.timeoutReconcileDelaySeconds) * 10000000 === 9223372036854775808 ? '9223372036854775807'
-                            : Math.trunc(Math.max(0, sent.timeoutReconcileDelaySeconds) * 10000000).toFixed(0) : null);
+                            : Math.trunc(Math.max(0, sent.timeoutReconcileDelaySeconds) * 10000000).toFixed(0) : null)
+                    && result.activationApplied?.contract === 'compensation-task-activation-v1'
+                    && result.activationApplied.id === result.id && result.activationApplied.stageId === applied.stageId
+                    && result.activationApplied.versionId === applied.versionId
+                    && result.activationApplied.hasRelations === (sent.relations.length > 0)
+                    && result.activationApplied.relationCount === sent.relations.length
+                    && Array.isArray(result.activationApplied.policies) && result.activationApplied.policies.length === sent.relations.length
+                    && result.activationApplied.policies.every(policy => policy === sent.activationPolicy);
             });
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);

@@ -1,8 +1,8 @@
 # Modern editor footer JSON responses
 
-The reconcile retry delay receipt in
-designer-compensation-task-timeout-reconcile-delay.md brings the combined current
-client requirement to twelve, including controls in
+The relation activation controls receipt in designer-compensation-task-activation.md
+brings the combined current client requirement to thirteen, including delay in
+designer-compensation-task-timeout-reconcile-delay.md, controls in
 designer-compensation-task-timeout-reconcile-controls.md and action/wait in
 designer-compensation-task-timeout-response.md. Reconcile codes remain separate.
 

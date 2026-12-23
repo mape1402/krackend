@@ -37,10 +37,10 @@ server parsing are unchanged. This closes that option-list inconsistency; the
 forward-task captured-save and inactive/legacy-input lifecycle remain separate
 qualification work.
 
-All twelve current bounded client receipts are required. Every new member and
+All thirteen current bounded client receipts are required. Every new member and
 identity must match. An older or mismatched response retains draft/
 possible-write reconciliation without projection, close or success. Every
-negative test supplies the other eleven valid receipts, independently of the
+negative test supplies the other twelve valid receipts, independently of the
 mutated receipt. Existing owner/context, pending, first-transport checkpoint,
 newer-field, strict JSON, matched projections and generic history fences remain.
 No whole-form clean acknowledgement is introduced.
@@ -67,7 +67,7 @@ separate. Finished timeout
 duration and behavior/failure receipts retain their bounded scopes.
 
 Next qualify reconcile code configuration and deliberate retry-code consumer,
-then schema/provider, membership/relations/activation/placement, trigger/forward
+then schema/provider, membership/relation targets/placement, trigger/forward
 task fields and clean-ack/session-baseline/idle-close. Renew independent exact
 complete-cohort review with immutable dependencies before adoption. Matched
 server/client/helper/state/Shell/Roadmaps rollback preserves definitions, drafts,

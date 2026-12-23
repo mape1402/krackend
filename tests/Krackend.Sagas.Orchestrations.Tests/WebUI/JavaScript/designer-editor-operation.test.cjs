@@ -420,7 +420,7 @@ for (const [factory, terminator, view] of [
         if (values.joinPolicy) values.joinPolicy.value = 'WaitAll';
         if (values.triggerType) values.triggerType.value = 'Event';
         if (values.taskKind) values.taskKind.value = 'Messaging';
-        if (factory === 'createCompensationTaskForm') { values.dispatch.value = 'FireAndForget'; values.onError.value = 'Stop'; values.version.value = '1.0.0'; }
+        if (factory === 'createCompensationTaskForm') { values.dispatch.value = 'FireAndForget'; values.onError.value = 'Stop'; values.version.value = '1.0.0'; values.activation.value = 'AnyCompleted'; }
         if (factory === 'createTriggerForm') values.version.value = '1.0.0';
         let writes = 0, gate;
         const owner = {}, window = { location: { origin: 'https://test.invalid' } };

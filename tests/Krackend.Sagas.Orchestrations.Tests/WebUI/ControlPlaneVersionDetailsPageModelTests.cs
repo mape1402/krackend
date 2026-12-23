@@ -26,6 +26,120 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    /// <summary>Declares the built activation policy for every relation owned by the saved task.</summary>
+    [Theory]
+    [InlineData("AnyCompleted", "AnyCompleted", false)]
+    [InlineData("AllCompleted", "AllCompleted", true)]
+    [InlineData("allcompleted", "AllCompleted", false)]
+    [InlineData("unknown", "AnyCompleted", true)]
+    [InlineData("999", "999", false)]
+    [InlineData("AnyCompleted", "AnyCompleted", true)]
+    public async Task CompensationTaskDeclaresItsBuiltActivationPolicies(string selection, string expected, bool editing)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = editing ? CreateCompensationTask(stage, "old") : null;
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), TaskId = task?.Id.ToString() ?? "",
+            Key = "recovery.key", Topic = "commands.recover", ActivationPolicy = selection,
+            Relations = [$"Task:{Id.New()}", $"Trigger:{Id.New()}"]
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("activationApplied");
+        Assert.Equal("compensation-task-activation-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.True(applied.GetProperty("hasRelations").GetBoolean());
+        Assert.Equal(2, applied.GetProperty("relationCount").GetInt32());
+        Assert.Equal(new[] { expected, expected }, applied.GetProperty("policies").EnumerateArray().Select(value => value.GetString()).ToArray());
+        Assert.All(plan.Relations, relation => Assert.Equal(expected, relation.ActivationPolicy.ToString()));
+    }
+
+    /// <summary>Does not acknowledge an unused activation selection for a standalone recovery task.</summary>
+    [Fact]
+    public async Task CompensationTaskWithoutRelationsHasNoEffectiveActivationPolicy()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", ActivationPolicy = "unused"
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("activationApplied");
+        Assert.False(applied.GetProperty("hasRelations").GetBoolean());
+        Assert.Equal(0, applied.GetProperty("relationCount").GetInt32());
+        Assert.Empty(applied.GetProperty("policies").EnumerateArray());
+    }
+
+    /// <summary>Declares removal of activation rows when an existing task becomes standalone.</summary>
+    [Fact]
+    public async Task CompensationTaskRemovingRelationsHasNoEffectiveActivationPolicy()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0); var task = CreateCompensationTask(stage, "old");
+        plan.Relations.Add(new CompensationRelation { Id = Id.New(), CompensationPlanId = plan.Id, CompensationTaskId = task.Id,
+            ForwardElementType = ForwardElementType.Task, ForwardElementId = Id.New(), ActivationPolicy = CompensationActivationPolicy.AllCompleted });
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), TaskId = task.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", ActivationPolicy = "unused", Relations = []
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("activationApplied");
+        Assert.False(applied.GetProperty("hasRelations").GetBoolean()); Assert.Equal(0, applied.GetProperty("relationCount").GetInt32());
+        Assert.Empty(applied.GetProperty("policies").EnumerateArray()); Assert.Empty(plan.Relations);
+    }
+
+    /// <summary>Excludes other tasks' activation rows from the saved task's receipt.</summary>
+    [Fact]
+    public async Task CompensationTaskActivationReceiptExcludesOtherTasks()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = CreateCompensationTask(stage, "old"); var other = CreateCompensationTask(stage, "other");
+        plan.Relations.Add(new CompensationRelation { Id = Id.New(), CompensationPlanId = plan.Id, CompensationTaskId = other.Id,
+            ForwardElementType = ForwardElementType.Task, ForwardElementId = Id.New(), ActivationPolicy = CompensationActivationPolicy.AllCompleted });
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), TaskId = task.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", Relations = [$"Task:{Id.New()}"], ActivationPolicy = "AnyCompleted"
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("activationApplied");
+        Assert.Equal(1, applied.GetProperty("relationCount").GetInt32());
+        Assert.Equal("AnyCompleted", Assert.Single(applied.GetProperty("policies").EnumerateArray()).GetString());
+        Assert.Equal(2, plan.Relations.Count);
+    }
+
+    /// <summary>Copies built activation rows before repositories or callers mutate their collections.</summary>
+    [Fact]
+    public async Task CompensationTaskActivationRetainsItsCapturedScopeAcrossAwaits()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", ActivationPolicy = "AllCompleted", Relations = [$"Task:{Id.New()}", $"Trigger:{Id.New()}"]
+        };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        { request.ActivationPolicy = "AnyCompleted"; request.Relations.Clear(); return Task.FromResult(plan); });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            foreach (var relation in plan.Relations) relation.ActivationPolicy = CompensationActivationPolicy.AnyCompleted;
+            plan.Relations.Clear(); return Task.CompletedTask;
+        });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("activationApplied");
+        Assert.True(applied.GetProperty("hasRelations").GetBoolean()); Assert.Equal(2, applied.GetProperty("relationCount").GetInt32());
+        Assert.Equal(new[] { "AllCompleted", "AllCompleted" }, applied.GetProperty("policies").EnumerateArray().Select(value => value.GetString()).ToArray());
+    }
+
     /// <summary>Declares literal built reconcile delay ticks without JSON numeric precision loss.</summary>
     [Theory]
     [InlineData(-3d, 0L, false)]

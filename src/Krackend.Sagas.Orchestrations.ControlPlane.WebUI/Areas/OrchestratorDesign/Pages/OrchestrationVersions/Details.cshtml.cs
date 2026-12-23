@@ -2007,6 +2007,13 @@ public sealed class DetailsModel : PageModel
             delayTicks = reconcileRetry?.Strategy is FixedRetryStrategy reconcileDelay
                 ? reconcileDelay.Delay.Value.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture) : null
         };
+        var activationPolicies = plan.Relations.Where(relation => relation.CompensationTaskId == task.Id)
+            .Select(relation => relation.ActivationPolicy.ToString()).ToArray();
+        var activationApplied = new
+        {
+            contract = "compensation-task-activation-v1", applied.id, applied.stageId, applied.versionId,
+            hasRelations = activationPolicies.Length > 0, relationCount = activationPolicies.Length, policies = activationPolicies
+        };
         var validationApplied = new
         {
             contract = "compensation-task-validation-v1", applied.id, applied.stageId, applied.versionId,
@@ -2018,7 +2025,7 @@ public sealed class DetailsModel : PageModel
             responseValidationErrorCode = messagingConfiguration.ResponseValidation?.ErrorCode ?? string.Empty
         };
         await _compensationPlanRepository.Upsert(plan, cancellationToken);
-        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied, validationApplied, messagingApplied, retryApplied, retryDelayApplied, retryCodesApplied, timeoutApplied, timeoutBehaviorApplied, timeoutResponseApplied, timeoutReconcileApplied, timeoutReconcileDelayApplied });
+        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied, validationApplied, messagingApplied, retryApplied, retryDelayApplied, retryCodesApplied, timeoutApplied, timeoutBehaviorApplied, timeoutResponseApplied, timeoutReconcileApplied, timeoutReconcileDelayApplied, activationApplied });
     }
 
     /// <summary>Creates a parallel lane in one compensation stage.</summary>
