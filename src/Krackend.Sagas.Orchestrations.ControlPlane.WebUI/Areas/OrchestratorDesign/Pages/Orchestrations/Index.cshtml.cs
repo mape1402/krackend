@@ -5,6 +5,7 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
 using DesignPagedSettings = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design.ApplicationPagedSettings;
 using SecurityPagedSettings = Krackend.Sagas.Orchestrations.ControlPlane.Application.Security.ApplicationPagedSettings;
+using Krackend.Sagas.Orchestrations.WebUI.Shell.Authentication;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Orchestrations;
 
@@ -99,6 +100,8 @@ public sealed class IndexModel : PageModel
             {
                 id = item.Id, key = item.Key, displayName = item.Name, description = item.Description,
                 isActive = item.IsActive, status = item.IsActive ? "Active" : "Inactive",
+                statusChangedBy = string.IsNullOrWhiteSpace(item.StatusChangedBy) ? "Not recorded" : item.StatusChangedBy,
+                statusChangedOnUtc = item.StatusChangedOnUtc?.ToString("u") ?? "Not recorded",
                 domainId = item.DomainId, domain = string.IsNullOrWhiteSpace(item.DomainDisplayName) ? item.Domain : item.DomainDisplayName,
                 ownerTeamId = item.OwnerTeamId, ownerTeam = string.IsNullOrWhiteSpace(item.OwnerTeamDisplayName) ? item.OwnerTeam : item.OwnerTeamDisplayName,
                 tags = item.Tags,
@@ -159,7 +162,11 @@ public sealed class IndexModel : PageModel
     /// <returns>Redirect result.</returns>
     public async Task<IActionResult> OnPostSetActiveAsync(string orchestrationId, CancellationToken cancellationToken = default)
     {
-        await _orchestrationService.Activate(new ActivateOrchestrationDefinitionCommand(orchestrationId), cancellationToken);
+        string actor;
+        try { actor = User.GetOrchestratorActor(); }
+        catch (InvalidOperationException) { return StatusCode(403); }
+        try { await _orchestrationService.Activate(new ActivateOrchestrationDefinitionCommand(orchestrationId, actor), cancellationToken); }
+        catch (NotSupportedException) { return StatusCode(503, "The configured storage does not support audited status changes."); }
         return RedirectToPage("/Orchestrations/Index", new { area = "OrchestratorDesign", pageNumber = PageNumber });
     }
 
@@ -171,7 +178,11 @@ public sealed class IndexModel : PageModel
     /// <returns>Redirect result.</returns>
     public async Task<IActionResult> OnPostSetInactiveAsync(string orchestrationId, CancellationToken cancellationToken = default)
     {
-        await _orchestrationService.Deactivate(new DeactivateOrchestrationDefinitionCommand(orchestrationId), cancellationToken);
+        string actor;
+        try { actor = User.GetOrchestratorActor(); }
+        catch (InvalidOperationException) { return StatusCode(403); }
+        try { await _orchestrationService.Deactivate(new DeactivateOrchestrationDefinitionCommand(orchestrationId, actor), cancellationToken); }
+        catch (NotSupportedException) { return StatusCode(503, "The configured storage does not support audited status changes."); }
         return RedirectToPage("/Orchestrations/Index", new { area = "OrchestratorDesign", pageNumber = PageNumber });
     }
 

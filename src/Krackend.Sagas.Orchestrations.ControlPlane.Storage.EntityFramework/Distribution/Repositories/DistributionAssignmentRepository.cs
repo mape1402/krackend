@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
+using Krackend.Sagas.Orchestrations.ControlPlane.Auditing;
 using Krackend.Sagas.Orchestrations.ControlPlane.Distribution.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Distribution.Enums;
 using Krackend.Sagas.Orchestrations.ControlPlane.Distribution.Storage;
@@ -11,6 +12,7 @@ using Sieve.Services;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Distribution.Repositories;
 
+/// <summary>Persists release targets, operation attempts and atomic pull availability attribution.</summary>
 public sealed class ReleaseTargetRepository : IReleaseTargetRepository
 {
     private readonly ControlPlaneDbContext _dbContext;
@@ -86,6 +88,66 @@ public sealed class ReleaseTargetRepository : IReleaseTargetRepository
         });
 
         await _dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<ReleaseTarget> MakeAvailableForPull(Id assignmentId, ReleaseAttempt attempt, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(attempt);
+        _ = new StatusChangeAudit(attempt.InitiatedBy, attempt.StartedAtUtc);
+        if (attempt.ReleaseTargetId != assignmentId || attempt.Action != "MakeAvailableForPull" || !attempt.Succeeded
+            || attempt.FinishedAtUtc is not { Kind: DateTimeKind.Utc } finished || finished < attempt.StartedAtUtc
+            || !string.IsNullOrEmpty(attempt.ErrorCode) || !string.IsNullOrEmpty(attempt.ErrorMessage)
+            || !string.IsNullOrEmpty(attempt.ExternalReference))
+            throw new ArgumentException("A completed pull-availability attempt for this target is required.", nameof(attempt));
+
+        if (!_dbContext.Database.IsRelational())
+            throw new NotSupportedException("Atomic pull availability audit requires relational storage.");
+        if (_dbContext.ChangeTracker.HasChanges())
+            throw new InvalidOperationException("Atomic pull availability requires a context without pending changes.");
+        var existing = _dbContext.Database.CurrentTransaction;
+        if (existing is not null && !existing.SupportsSavepoints)
+            throw new NotSupportedException("Atomic pull availability requires transaction savepoint support.");
+
+        // Snapshot caller-owned mutable data before any asynchronous work.
+        var entity = new ReleaseAttemptEntity
+        {
+            Id = attempt.Id, ReleaseTargetId = assignmentId, Action = attempt.Action, InitiatedBy = attempt.InitiatedBy,
+            StartedAtUtc = attempt.StartedAtUtc, FinishedAtUtc = finished, Succeeded = true,
+            ErrorCode = string.Empty, ErrorMessage = string.Empty, ExternalReference = string.Empty
+        };
+        await using var owned = existing is null ? await _dbContext.Database.BeginTransactionAsync(cancellationToken) : null;
+        var transaction = existing ?? owned;
+        var savepoint = existing is null ? null : "PullAudit_" + Guid.NewGuid().ToString("N")[..20];
+        if (savepoint is not null) await transaction.CreateSavepointAsync(savepoint, cancellationToken);
+        try
+        {
+            var changed = await _dbContext.ReleaseTargets
+                .Where(row => row.Id == assignmentId && row.Status != ReleaseTargetStatus.Activated)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Status, ReleaseTargetStatus.AvailableForPull)
+                    .SetProperty(row => row.AvailableAtUtc, row => row.AvailableAtUtc ?? finished), cancellationToken);
+            if (changed != 1) throw new InvalidOperationException("The target is missing or already activated.");
+            _dbContext.ReleaseAttempts.Add(entity);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            var result = await GetById(assignmentId, cancellationToken);
+            if (savepoint is not null) await transaction.ReleaseSavepointAsync(savepoint, cancellationToken);
+            else await transaction.CommitAsync(cancellationToken);
+            return result;
+        }
+        catch
+        {
+            try
+            {
+                if (savepoint is not null)
+                {
+                    await transaction.RollbackToSavepointAsync(savepoint, CancellationToken.None);
+                    await transaction.ReleaseSavepointAsync(savepoint, CancellationToken.None);
+                }
+                else await transaction.RollbackAsync(CancellationToken.None);
+            }
+            finally { _dbContext.Entry(entity).State = EntityState.Detached; }
+            throw;
+        }
     }
 
     public async Task<ReleaseTarget> GetById(Id assignmentId, CancellationToken cancellationToken = default)

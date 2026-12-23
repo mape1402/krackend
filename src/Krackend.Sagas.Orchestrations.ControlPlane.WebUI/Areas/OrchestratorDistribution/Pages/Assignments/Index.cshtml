@@ -38,7 +38,7 @@
             Id = "assignment-attempts-grid", AriaLabel = "assignment attempts",
             Binding = new KrackendGridBinding { Source = Url.Page(null, "AttemptList", new { assignmentId = Model.AssignmentId }) },
             PageSize = 25,
-            Columns = [new("action", "Action", false), new("initiatedBy", "By", false), new("started", "Start"), new("succeeded", "Success", false), new("error", "Error", false)]
+            Columns = [new("action", "Action", false), new("initiatedBy", "Initiated by", false), new("started", "Started (UTC)"), new("succeeded", "Success", false), new("error", "Error", false)]
         })
     </section>
 }

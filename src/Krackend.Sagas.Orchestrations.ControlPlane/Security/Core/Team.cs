@@ -32,6 +32,12 @@ public sealed class Team
     /// </summary>
     public bool IsActive { get; set; }
 
+    /// <summary>Gets or sets the latest status transition actor, or null when it was not recorded.</summary>
+    public string StatusChangedBy { get; set; }
+
+    /// <summary>Gets or sets the latest status transition time in UTC, or null for legacy rows.</summary>
+    public DateTime? StatusChangedOnUtc { get; set; }
+
     /// <summary>
     /// Gets or sets created timestamp in UTC.
     /// </summary>

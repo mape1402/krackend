@@ -327,6 +327,15 @@
             [item.approval, item.application].filter(Boolean).forEach(value => states.append(window.KrackendCatalogUI.status(value)));
             card.append(states);
         }
+        if (kind === 'teams' || kind === 'orchestrations') {
+            const actor = document.createElement('p');
+            actor.className = 'od-item-meta';
+            actor.textContent = `Status changed by: ${item.statusChangedBy?.trim() || 'Not recorded'}`;
+            const changed = document.createElement('p');
+            changed.className = 'od-item-meta';
+            changed.textContent = `Status changed (UTC): ${item.statusChangedOnUtc?.trim() || 'Not recorded'}`;
+            card.append(actor, changed);
+        }
         cards.append(card);
     };
     const load = async reset => {

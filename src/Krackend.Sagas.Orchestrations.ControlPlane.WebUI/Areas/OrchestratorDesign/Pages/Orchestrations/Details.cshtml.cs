@@ -209,6 +209,9 @@ public sealed class DetailsModel : PageModel
     /// </summary>
     public async Task<IActionResult> OnPostToggleActiveAsync(string orchestrationId, CancellationToken cancellationToken = default)
     {
+        string actor;
+        try { actor = User.GetOrchestratorActor(); }
+        catch (InvalidOperationException) { return StatusCode(403); }
         try
         {
             var orchestration = await _orchestrationService.GetById(new GetOrchestrationDefinitionByIdQuery(orchestrationId), cancellationToken);
@@ -219,14 +222,18 @@ public sealed class DetailsModel : PageModel
 
             if (orchestration.IsActive)
             {
-                await _orchestrationService.Deactivate(new DeactivateOrchestrationDefinitionCommand(orchestrationId), cancellationToken);
+                await _orchestrationService.Deactivate(new DeactivateOrchestrationDefinitionCommand(orchestrationId, actor), cancellationToken);
             }
             else
             {
-                await _orchestrationService.Activate(new ActivateOrchestrationDefinitionCommand(orchestrationId), cancellationToken);
+                await _orchestrationService.Activate(new ActivateOrchestrationDefinitionCommand(orchestrationId, actor), cancellationToken);
             }
 
             return RedirectToPage("/Orchestrations/Details", new { area = "OrchestratorDesign", orchestrationId });
+        }
+        catch (NotSupportedException)
+        {
+            return StatusCode(503, "The configured storage does not support audited status changes.");
         }
         catch (Exception ex)
         {

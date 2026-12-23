@@ -49,8 +49,8 @@ public sealed class ApplicationServiceFacadeTests
 
         var create = new DesignApp.CreateOrchestrationDefinitionCommand("sales.sale.created", "Sale Created", "domain-1", "", "team-1", ["sales"], "tester");
         var update = new DesignApp.UpdateOrchestrationDefinitionCommand("orch-1", "Sale Created", "domain-1", "", "team-1", ["sales"], "tester");
-        var activate = new DesignApp.ActivateOrchestrationDefinitionCommand("orch-1");
-        var deactivate = new DesignApp.DeactivateOrchestrationDefinitionCommand("orch-1");
+        var activate = new DesignApp.ActivateOrchestrationDefinitionCommand("orch-1", "operator");
+        var deactivate = new DesignApp.DeactivateOrchestrationDefinitionCommand("orch-1", "operator");
         var getById = new DesignApp.GetOrchestrationDefinitionByIdQuery("orch-1");
         var getAll = new DesignApp.GetOrchestrationDefinitionsQuery(new DesignApp.ApplicationPagedSettings { PageNumber = 1, PageSize = 20 });
 

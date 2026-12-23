@@ -51,6 +51,8 @@ public sealed class GetTeamsQueryHandler : IRequestHandler<GetTeamsQuery, Applic
                 DisplayName = team.DisplayName,
                 Description = team.Description ?? string.Empty,
                 IsActive = team.IsActive,
+                StatusChangedBy = team.StatusChangedBy ?? string.Empty,
+                StatusChangedOnUtc = team.StatusChangedOnUtc,
                 MemberCount = count,
             });
         }

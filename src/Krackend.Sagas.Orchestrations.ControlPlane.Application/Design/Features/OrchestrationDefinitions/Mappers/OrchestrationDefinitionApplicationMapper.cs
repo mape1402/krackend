@@ -33,6 +33,8 @@ public sealed class OrchestrationDefinitionApplicationMapper : IOrchestrationDef
                 : source.OwnerTeamDisplayName,
             Tags = source.Tags,
             IsActive = source.IsActive,
+            StatusChangedBy = source.StatusChangedBy ?? string.Empty,
+            StatusChangedOnUtc = source.StatusChangedOnUtc,
             CreatedOnUtc = source.CreatedOnUtc.ToString("O"),
             CreatedBy = source.CreatedBy,
             UpdatedOnUtc = PrimitiveParser.FormatUtc(source.UpdatedOnUtc),

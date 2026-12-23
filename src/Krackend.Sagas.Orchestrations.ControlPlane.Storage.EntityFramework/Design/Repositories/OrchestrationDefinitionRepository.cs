@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Krackend.Sagas.Orchestrations.ControlPlane.Auditing;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
@@ -45,7 +46,16 @@ public sealed class OrchestrationDefinitionRepository : IOrchestrationDefinition
             ?? throw new KeyNotFoundException($"OrchestrationDefinition '{orchestrationDefinition.Id}' was not found.");
 
         var next = orchestrationDefinition.ToEntity();
-        _dbContext.Entry(current).CurrentValues.SetValues(next);
+        // State transitions use their dedicated operation, never a stale ordinary edit DTO.
+        current.Key = next.Key;
+        current.Name = next.Name;
+        current.Description = next.Description;
+        current.Domain = next.Domain;
+        current.DomainId = next.DomainId;
+        current.OwnerTeam = next.OwnerTeam;
+        current.OwnerTeamId = next.OwnerTeamId;
+        current.UpdatedOnUtc = next.UpdatedOnUtc;
+        current.UpdatedBy = next.UpdatedBy;
         current.Tags = next.Tags;
 
         await _dbContext.SaveChangesAsync(cancellationToken);
@@ -54,12 +64,41 @@ public sealed class OrchestrationDefinitionRepository : IOrchestrationDefinition
     /// <summary>
     /// Executes SetIsActive.
     /// </summary>
-    public async Task SetIsActive(Id orchestrationDefinitionId, bool isActive, CancellationToken cancellationToken = default)
+    public Task SetIsActive(Id orchestrationDefinitionId, bool isActive, CancellationToken cancellationToken = default)
+        => SetActiveState(orchestrationDefinitionId, isActive, null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task SetIsActive(Id orchestrationDefinitionId, bool isActive, StatusChangeAudit audit, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(audit);
+        if (!_dbContext.Database.IsRelational())
+            throw new NotSupportedException("This provider does not support atomic audited definition status changes.");
+        return SetActiveState(orchestrationDefinitionId, isActive, audit, cancellationToken);
+    }
+
+    private async Task SetActiveState(Id orchestrationDefinitionId, bool isActive, StatusChangeAudit audit, CancellationToken cancellationToken)
+    {
+        if (_dbContext.Database.IsRelational())
+        {
+            var actor = audit?.Actor;
+            DateTime? occurredOnUtc = audit?.OccurredOnUtc ?? DateTime.UtcNow;
+            var affected = await _dbContext.OrchestrationDefinitions
+                .Where(row => row.Id == orchestrationDefinitionId && row.IsActive != isActive)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.IsActive, isActive)
+                    .SetProperty(row => row.StatusChangedBy, actor)
+                    .SetProperty(row => row.StatusChangedOnUtc, occurredOnUtc), cancellationToken);
+            if (affected == 0 && !await _dbContext.OrchestrationDefinitions.AnyAsync(row => row.Id == orchestrationDefinitionId, cancellationToken))
+                throw new KeyNotFoundException($"OrchestrationDefinition '{orchestrationDefinitionId}' was not found.");
+            return;
+        }
+
         var current = await _dbContext.OrchestrationDefinitions.FirstOrDefaultAsync(x => x.Id == orchestrationDefinitionId, cancellationToken)
             ?? throw new KeyNotFoundException($"OrchestrationDefinition '{orchestrationDefinitionId}' was not found.");
 
+        if (current.IsActive == isActive) return;
         current.IsActive = isActive;
+        current.StatusChangedBy = audit?.Actor;
+        current.StatusChangedOnUtc = audit?.OccurredOnUtc ?? DateTime.UtcNow;
         await _dbContext.SaveChangesAsync(cancellationToken);
     }
 

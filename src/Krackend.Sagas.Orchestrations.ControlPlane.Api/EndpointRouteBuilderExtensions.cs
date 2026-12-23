@@ -97,7 +97,7 @@ public static class EndpointRouteBuilderExtensions
             ClaimsPrincipal user,
             [FromServices] CPSecurity.ITeamApplicationService service,
             CancellationToken cancellationToken)
-            => ApiEndpointResults.Ok(await service.SetIsActive(
+            => await ExecuteStatusChange(() => service.SetIsActive(
                 new CPSecurity.SetTeamIsActiveCommand(teamId, request.IsActive, NormalizeActor(request, user)),
                 cancellationToken)));
 
@@ -233,15 +233,19 @@ public static class EndpointRouteBuilderExtensions
 
         writeGroup.MapPost("/design/orchestrations/{orchestrationId}/activate", async (
             string orchestrationId,
+            ClaimsPrincipal user,
             [FromServices] CPDesign.IOrchestrationApplicationService service,
             CancellationToken cancellationToken)
-            => ApiEndpointResults.Ok(await service.Activate(new CPDesign.ActivateOrchestrationDefinitionCommand(orchestrationId), cancellationToken)));
+            => await ExecuteStatusChange(() => service.Activate(new CPDesign.ActivateOrchestrationDefinitionCommand(
+                orchestrationId, NormalizeActor((ActorRequest)null, user)), cancellationToken)));
 
         writeGroup.MapPost("/design/orchestrations/{orchestrationId}/deactivate", async (
             string orchestrationId,
+            ClaimsPrincipal user,
             [FromServices] CPDesign.IOrchestrationApplicationService service,
             CancellationToken cancellationToken)
-            => ApiEndpointResults.Ok(await service.Deactivate(new CPDesign.DeactivateOrchestrationDefinitionCommand(orchestrationId), cancellationToken)));
+            => await ExecuteStatusChange(() => service.Deactivate(new CPDesign.DeactivateOrchestrationDefinitionCommand(
+                orchestrationId, NormalizeActor((ActorRequest)null, user)), cancellationToken)));
 
         readGroup.MapGet("/design/orchestrations/{orchestrationId}/versions", async (
             string orchestrationId,
@@ -455,6 +459,12 @@ public static class EndpointRouteBuilderExtensions
         if (string.IsNullOrWhiteSpace(policy))
             return group.RequireAuthorization(builder => builder.RequireAuthenticatedUser().RequireAssertion(_ => false));
         return group.RequireAuthorization(policy).RequireAuthorization(builder => builder.RequireAuthenticatedUser());
+    }
+
+    private static async Task<IResult> ExecuteStatusChange(Func<Task<bool>> operation)
+    {
+        try { return ApiEndpointResults.Ok(await operation()); }
+        catch (NotSupportedException) { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
     }
 
     private static int NormalizePageNumber(int pageNumber) => pageNumber <= 0 ? 1 : pageNumber;
