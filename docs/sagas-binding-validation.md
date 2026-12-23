@@ -78,6 +78,8 @@ Request and Apply share their guarded operation logic with the legacy commands. 
 
 `AddOrchestratorDesignApplication` explicitly registers the two diagnostic command interfaces because the current mediator scanner selects one handler interface per implementation. Diagnostic dispatch uses explicit interfaces to preserve source compatibility of existing target-typed `Handle(new(...), token)` calls. Registering only the assembly through `AddPelican` is insufficient for the new command registrations.
 
+Both diagnostic validators expose a real public parameterless constructor for reflective consumers and a separate constructor that accepts all registered legacy validators for DI, including asynchronous host rules. Missing inner commands are rejected by a synchronous guard; the asynchronous delegate runs only when an inner command exists. The unchanged all-public-validator incomplete-request coverage check therefore retains its synchronous construction/validation contract without excluding validators. Non-null diagnostic commands use `ValidateAsync` through the existing mediator pipeline, preserving cancellation and every standard/host validation failure. A successful reflection/coverage check does not replace those asynchronous pipeline tests.
+
 The REST Request and Apply routes now use the diagnostic capability through the host's existing service instance. UI adoption remains pending in both Request entry points and the Apply view/redirect flow; returning a library/API result does not itself complete visible warning presentation before activation. Direct deployment/version-clone and full runtime/provider/cohort/auth/QA/human qualification remain separate boundaries.
 
 ### Lifecycle REST diagnostic responses

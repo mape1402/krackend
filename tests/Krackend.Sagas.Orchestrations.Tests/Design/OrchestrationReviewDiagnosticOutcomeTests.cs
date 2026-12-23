@@ -198,6 +198,30 @@ public sealed class OrchestrationReviewDiagnosticOutcomeTests
     }
 
     [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public async Task ReflectiveConstructionPreservesSyncIncompleteAndAsyncDefaultValidation(bool apply)
+    {
+        var type = apply ? typeof(ApplyOrchestrationVersionReviewWithDiagnosticsCommandValidator)
+            : typeof(RequestOrchestrationVersionReviewWithDiagnosticsCommandValidator);
+        var validator = Assert.IsAssignableFrom<IValidator>(Activator.CreateInstance(type));
+        IValidationContext context = apply
+            ? new ValidationContext<ApplyOrchestrationVersionReviewWithDiagnosticsCommand>(new(null!))
+            : new ValidationContext<RequestOrchestrationVersionReviewWithDiagnosticsCommand>(new(null!));
+        var incomplete = validator.Validate(context);
+        Assert.Equal("Command", Assert.Single(incomplete.Errors).PropertyName);
+        Assert.Equal("A review command is required.", incomplete.Errors[0].ErrorMessage);
+        var request = new RequestOrchestrationVersionReviewCommand("bad-id", (OrchestrationVersionReviewOperation)999, "");
+        var application = new ApplyOrchestrationVersionReviewCommand("bad-id", "", new string('v', 65), "", "", "");
+        context = apply ? new ValidationContext<ApplyOrchestrationVersionReviewWithDiagnosticsCommand>(new(application))
+            : new ValidationContext<RequestOrchestrationVersionReviewWithDiagnosticsCommand>(new(request));
+        var result = await validator.ValidateAsync(context);
+        var legacy = apply ? await new ApplyOrchestrationVersionReviewCommandValidator().ValidateAsync(application)
+            : await new RequestOrchestrationVersionReviewCommandValidator().ValidateAsync(request);
+        Assert.Equal(legacy.Errors.Select(error => (error.PropertyName, error.ErrorCode, error.ErrorMessage)),
+            result.Errors.Select(error => (error.PropertyName, error.ErrorCode, error.ErrorMessage)));
+    }
+
+    [Theory]
     [InlineData(false, false)] [InlineData(false, true)]
     [InlineData(true, false)] [InlineData(true, true)]
     public async Task ActualMediatorAndApplicationCapabilityCarryDiagnosticsOrRejectBeforeHandler(bool apply, bool invalid)
@@ -306,8 +330,9 @@ public sealed class OrchestrationReviewDiagnosticOutcomeTests
     }
 
     [Theory]
-    [InlineData(false)] [InlineData(true)]
-    public async Task CustomRegisteredLegacyValidatorsArePreservedByDiagnosticPipeline(bool apply)
+    [InlineData(false, false)] [InlineData(true, false)]
+    [InlineData(false, true)] [InlineData(true, true)]
+    public async Task CustomRegisteredLegacyValidatorsArePreservedByDiagnosticPipeline(bool apply, bool asynchronous)
     {
         var c = Fixture(apply, 0, "Orders.Valid");
         var services = new ServiceCollection();
@@ -318,10 +343,16 @@ public sealed class OrchestrationReviewDiagnosticOutcomeTests
         services.AddScoped<IRequestHandler<ApplyOrchestrationVersionReviewWithDiagnosticsCommand, OrchestrationVersionReviewResult<bool>>>(_ => c.Apply);
         services.AddScoped<IOrchestrationVersionEditGuard>(_ => Substitute.For<IOrchestrationVersionEditGuard>());
         var requestPolicy = new InlineValidator<RequestOrchestrationVersionReviewCommand>();
-        requestPolicy.RuleFor(value => value.RequestedBy).Must(_ => false).WithErrorCode("FixtureHostPolicy");
+        if (asynchronous)
+            requestPolicy.RuleFor(value => value.RequestedBy).MustAsync(async (_, token) =>
+            { await Task.Yield(); token.ThrowIfCancellationRequested(); return false; }).WithErrorCode("FixtureHostPolicy");
+        else requestPolicy.RuleFor(value => value.RequestedBy).Must(_ => false).WithErrorCode("FixtureHostPolicy");
         services.AddSingleton<IValidator<RequestOrchestrationVersionReviewCommand>>(requestPolicy);
         var applyPolicy = new InlineValidator<ApplyOrchestrationVersionReviewCommand>();
-        applyPolicy.RuleFor(value => value.AppliedBy).Must(_ => false).WithErrorCode("FixtureHostPolicy");
+        if (asynchronous)
+            applyPolicy.RuleFor(value => value.AppliedBy).MustAsync(async (_, token) =>
+            { await Task.Yield(); token.ThrowIfCancellationRequested(); return false; }).WithErrorCode("FixtureHostPolicy");
+        else applyPolicy.RuleFor(value => value.AppliedBy).Must(_ => false).WithErrorCode("FixtureHostPolicy");
         services.AddSingleton<IValidator<ApplyOrchestrationVersionReviewCommand>>(applyPolicy);
         await using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
