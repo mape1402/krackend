@@ -594,6 +594,17 @@ public sealed class DetailsModel : PageModel
     {
         ModelState.Clear();
 
+        var bindingDiagnostics = ValidateTriggerBindingInputs(TriggerInput);
+        foreach (var diagnostic in bindingDiagnostics.Where(item => item.Severity == BindingDiagnosticSeverity.Error))
+            ModelState.AddModelError($"{nameof(TriggerInput)}.{diagnostic.FieldPath}", $"{diagnostic.FieldPath}: {diagnostic.Message}");
+        if (!ModelState.IsValid)
+        {
+            OrchestrationId = orchestrationId;
+            VersionId = versionId;
+            await LoadDataAsync(cancellationToken);
+            return Page();
+        }
+
         TriggerBindingModel existingTrigger = null;
         if (!string.IsNullOrWhiteSpace(TriggerInput.TriggerId))
         {
@@ -2671,7 +2682,7 @@ public sealed class DetailsModel : PageModel
                 }
             };
 
-    /// <summary>Checks raw JSON trigger references before normalization or service operations.</summary>
+    /// <summary>Checks raw trigger references before normalization or service operations.</summary>
     private IReadOnlyList<BindingReferenceDiagnostic> ValidateTriggerBindingInputs(UpsertTriggerInput input)
     {
         var validator = new BindingReferenceValidator();
