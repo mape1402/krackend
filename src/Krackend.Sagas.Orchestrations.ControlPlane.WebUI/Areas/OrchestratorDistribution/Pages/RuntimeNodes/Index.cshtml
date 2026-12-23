@@ -107,6 +107,7 @@
     let currentNode = null;
     let setupSequence = ['basic', 'policy', 'runtimeCredentials', 'designCredentials', 'verify'];
     let setupStep = 'basic';
+    let activationConfirmation = null;
 
     const sequences = {
         DesignPublishesToRuntime: ['basic', 'policy', 'runtimeCredentials'],
@@ -116,6 +117,7 @@
 
     setupModalElement?.addEventListener('zoorce:dialog:close', event => {
         if (event.target !== setupModalElement) return;
+        activationConfirmation = null;
         wizardRequests.invalidate();
         if (wizardPersistence.requiresReload || currentNode && !currentNode.isConnected) {
             window.location.reload();
@@ -489,22 +491,38 @@
     };
 
     const enablePendingNodeIfReady = async () => {
-        if (currentNode?.dataset.status !== 'Pending') return;
+        if (currentNode?.dataset.status !== 'Pending') return true;
+        if (activationConfirmation || setupModal.hidden) return false;
 
         if (!isCurrentNodeConfigured()) {
             throw new Error('Complete the required credentials before enabling the runtime node.');
         }
 
-        const payload = await postWizardForm(
-            document.getElementById('setupStatusForm'),
-            'Enabling runtime node',
-            'Distribution is validating the completed configuration.');
-        updateCurrentNode(payload.node);
+        const confirmation = window.OrchestratorMessages?.confirm?.({
+            title: 'Enable runtime node?',
+            message: 'Enable this runtime node and finish setup?',
+            confirmText: 'Enable',
+            type: 'warning'
+        });
+        activationConfirmation = confirmation;
+        try {
+            if (await confirmation !== true || activationConfirmation !== confirmation || setupModal.hidden) return false;
+            if (setupModal.hasUnsavedChanges()) throw new Error('Save the remaining node edits before finishing the setup.');
+
+            const payload = await postWizardForm(
+                document.getElementById('setupStatusForm'),
+                'Enabling runtime node',
+                'Distribution is validating the completed configuration.');
+            updateCurrentNode(payload.node);
+            return true;
+        } finally {
+            if (activationConfirmation === confirmation) activationConfirmation = null;
+        }
     };
 
     const completeSetup = async () => {
         if (setupModal.hasUnsavedChanges()) throw new Error('Save the remaining node edits before finishing the setup.');
-        await enablePendingNodeIfReady();
+        if (await enablePendingNodeIfReady() !== true) return;
         await setupModal?.close?.();
     };
 
