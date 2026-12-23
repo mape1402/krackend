@@ -1254,7 +1254,21 @@ internal static class DefinitionEntityMapper
     /// Executes ToModel.
     /// </summary>
     private static SchemaBinding ToModel(SchemaBindingJsonModel source)
-        => new()
+    {
+        // Null and the disabled empty marker emitted by ToJson(null, false) mean
+        // no reference. Preserve any configured data (including whitespace) so
+        // malformed, strict or validation-enabled bindings still reach validation.
+        if (source is null ||
+            (!source.IsValidationEnabled && !source.StrictMode && source.Snapshot is null &&
+             string.IsNullOrEmpty(source.Id) && string.IsNullOrEmpty(source.ElementId) &&
+             string.IsNullOrEmpty(source.ContractId) && string.IsNullOrEmpty(source.ContractKey) &&
+             string.IsNullOrEmpty(source.ContractVersion) && string.IsNullOrEmpty(source.RegistryProviderId) &&
+             string.IsNullOrEmpty(source.RegistryProviderKey)))
+        {
+            return null;
+        }
+
+        return new()
         {
             Id = ParseId(source?.Id),
             ElementType = source?.ElementType ?? ElementType.Task,
@@ -1269,6 +1283,7 @@ internal static class DefinitionEntityMapper
             Snapshot = ToModel(source?.Snapshot),
             IsValidationEnabled = IsSchemaValidationEnabled(source),
         };
+    }
 
     private static SchemaContractSnapshotJsonModel ToJson(DesignSchemaContractSnapshot source)
     {
