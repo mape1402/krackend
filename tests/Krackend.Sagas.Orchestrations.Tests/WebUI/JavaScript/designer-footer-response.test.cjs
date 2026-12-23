@@ -36,7 +36,12 @@ function callback([factory, terminator, view, id], response = {}, creating = fal
             json: async () => {
                 const sent = JSON.parse(options.body), savedId = creating ? 'created-A' : id;
                 const delayTicks = Math.max(0, sent.retryDelaySeconds) * 10000000;
-                return { success: true, id: savedId, timeoutReconcileApplied: factory === 'createCompensationTaskForm' ? {
+                return { success: true, id: savedId, timeoutReconcileDelayApplied: factory === 'createCompensationTaskForm' ? {
+                    ...compensationTaskTimeoutReconcileDelayReceipt(sent.hasTimeoutPolicy && sent.timeoutBehavior === 'Reconcile',
+                        Math.max(0, sent.timeoutReconcileDelaySeconds) * 10000000 === 9223372036854775808 ? '9223372036854775807'
+                            : Math.trunc(Math.max(0, sent.timeoutReconcileDelaySeconds) * 10000000).toFixed(0)),
+                    id: savedId, stageId: sent.stageId, versionId: sent.versionId
+                } : undefined, timeoutReconcileApplied: factory === 'createCompensationTaskForm' ? {
                     ...compensationTaskTimeoutReconcileReceipt(sent.hasTimeoutPolicy && sent.timeoutBehavior === 'Reconcile', Math.max(0, sent.timeoutReconcileRetries)),
                     id: savedId, stageId: sent.stageId, versionId: sent.versionId
                 } : undefined, timeoutResponseApplied: factory === 'createCompensationTaskForm' ? {
@@ -139,6 +144,61 @@ test('explicit compensation task constructs only actions declared by the timeout
     const control = context.buildAction({});
     assert.deepEqual(Array.from(control.children, option => option.value), ['Block', 'Continue']);
     assert.equal(control.value, 'Block');
+});
+
+function compensationTaskTimeoutReconcileDelayReceipt(active = false, delayTicks = '10000000') {
+    return { contract: 'compensation-task-timeout-reconcile-delay-v1', id: 'task-A', stageId: 'stage-A', versionId: 'version-A',
+        hasReconcilePolicy: active, delayTicks: active ? delayTicks : null };
+}
+
+for (const active of [false, true]) for (const field of Object.keys(compensationTaskTimeoutReconcileDelayReceipt(active))) {
+    test(`compensation task rejects reconcile delay ${field} with active=${active}`, async () => {
+        const result = compensationTaskResponse(active ? { ...compensationTaskTimeoutReceipt(), hasTimeoutPolicy: true, timeoutTicks: '10000000' } : undefined, active, active ? 'Reconcile' : 'Fail');
+        const receipt = compensationTaskTimeoutReconcileDelayReceipt(active);
+        receipt[field] = typeof receipt[field] === 'boolean' ? !receipt[field] : 'different'; result.timeoutReconcileDelayApplied = receipt;
+        const ui = callback(cases[5], { json: async () => result });
+        ui.context.timeout.state.value = active; ui.context.timeoutBehavior.value = active ? 'Reconcile' : 'Fail';
+        assert.equal(await ui.run(), null); assert.equal(ui.requests.length, 1); assert.equal(ui.gate.requiresReload, true);
+    });
+}
+
+test('compensation task rejects eleven older receipts without reconcile delay', async () => {
+    const result = compensationTaskResponse(); delete result.timeoutReconcileDelayApplied;
+    const ui = callback(cases[5], { json: async () => result });
+    assert.equal(await ui.run(), null); assert.equal(ui.requests.length, 1); assert.equal(ui.gate.requiresReload, true);
+});
+
+for (const [raw, expected] of [['-3', '0'], ['0', '0'], ['0.00000001', '0'], ['0.00000015', '1'],
+    ['1.23456789', '12345678'], ['100000000000.00002', '1000000000000000128'], ['922337203685.4775', '9223372036854775807'], ['', '0']]) {
+    test(`compensation task confirms built reconcile delay ticks for ${JSON.stringify(raw)}`, async () => {
+        const result = compensationTaskResponse({ ...compensationTaskTimeoutReceipt(), hasTimeoutPolicy: true, timeoutTicks: '10000000' }, true, 'Reconcile');
+        result.timeoutReconcileDelayApplied = compensationTaskTimeoutReconcileDelayReceipt(true, expected);
+        const ui = callback(cases[5], { json: async () => result });
+        ui.context.timeout.state.value = true; ui.context.timeoutBehavior.value = 'Reconcile'; ui.context.reconcileDelay.value = raw;
+        assert.ok(await ui.run()); assert.equal(JSON.parse(ui.requests[0].options.body).timeoutReconcileDelaySeconds, Number(raw || 0));
+        assert.equal(ui.context.reconcileDelay.value, raw);
+    });
+}
+
+for (const raw of ['NaN', 'Infinity', '-Infinity', '1e308', '922337203686']) {
+    test(`compensation task rejects unrepresentable active reconcile delay ${raw} before transport`, async () => {
+        const ui = callback(cases[5]); ui.context.timeout.state.value = true; ui.context.timeoutBehavior.value = 'Reconcile'; ui.context.reconcileDelay.value = raw;
+        assert.equal(await ui.run(), null); assert.equal(ui.requests.length, 0); assert.equal(ui.gate.requiresReload, false);
+    });
+}
+
+for (const [enabled, behavior] of [[true, 'Fail'], [true, 'Wait'], [false, 'Reconcile']]) {
+    test(`compensation task leaves inactive reconcile delay unacknowledged with enabled=${enabled} mode=${behavior}`, async () => {
+        const ui = callback(cases[5]); ui.context.timeout.state.value = enabled; ui.context.timeoutBehavior.value = behavior; ui.context.reconcileDelay.value = '1e308';
+        assert.ok(await ui.run()); assert.equal(JSON.parse(ui.requests[0].options.body).timeoutReconcileDelaySeconds, 1e308);
+        assert.equal(ui.context.reconcileDelay.value, '1e308');
+    });
+}
+
+test('compensation task captures reconcile delay once for preflight and transport', async () => {
+    const ui = callback(cases[5]); ui.context.timeout.state.value = true; ui.context.timeoutBehavior.value = 'Reconcile';
+    let reads = 0; Object.defineProperty(ui.context.reconcileDelay, 'value', { get: () => ++reads === 1 ? '2.5' : '99' });
+    assert.ok(await ui.run()); assert.equal(reads, 1); assert.equal(JSON.parse(ui.requests[0].options.body).timeoutReconcileDelaySeconds, 2.5);
 });
 
 function compensationTaskTimeoutReconcileReceipt(active = false, maxRetries = 1) {
@@ -364,6 +424,7 @@ function compensationTaskResponse(timeoutApplied = compensationTaskTimeoutReceip
         validationApplied: compensationTaskValidationReceipt(), messagingApplied: compensationTaskMessagingReceipt(),
         retryApplied: compensationTaskRetryReceipt(), retryDelayApplied: compensationTaskRetryDelayReceipt(), timeoutApplied,
         timeoutBehaviorApplied: { ...compensationTaskTimeoutBehaviorReceipt(), hasTimeoutPolicy, behavior: hasTimeoutPolicy ? behavior : '', failureCode: hasTimeoutPolicy && behavior === 'Fail' ? '1' : null },
+        timeoutReconcileDelayApplied: compensationTaskTimeoutReconcileDelayReceipt(hasTimeoutPolicy && behavior === 'Reconcile'),
         timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(hasTimeoutPolicy && behavior === 'Reconcile'),
         timeoutResponseApplied: { ...compensationTaskTimeoutResponseReceipt(), hasTimeoutPolicy, behavior: hasTimeoutPolicy ? behavior : '',
             action: hasTimeoutPolicy && ['Wait', 'Reconcile'].includes(behavior) ? 'Block' : null, waitTicks: hasTimeoutPolicy && behavior === 'Wait' ? '10000000' : null } };
@@ -423,7 +484,7 @@ for (const field of Object.keys(compensationTaskRetryDelayReceipt())) {
     test(`compensation task rejects a different retry delay field ${field}`, async () => {
         const retryDelayApplied = compensationTaskRetryDelayReceipt();
         retryDelayApplied[field] = typeof retryDelayApplied[field] === 'boolean' ? true : 'different';
-        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(),
+        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileDelayApplied: compensationTaskTimeoutReconcileDelayReceipt(), timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(),
             gateApplied: compensationTaskGateReceipt(), executionApplied: compensationTaskExecutionReceipt(), validationApplied: compensationTaskValidationReceipt(),
             messagingApplied: compensationTaskMessagingReceipt(), retryApplied: compensationTaskRetryReceipt(), retryDelayApplied }) });
         assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
@@ -431,7 +492,7 @@ for (const field of Object.keys(compensationTaskRetryDelayReceipt())) {
 }
 
 test('compensation task rejects older six receipts without fixed retry delay', async () => {
-    const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(),
+    const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileDelayApplied: compensationTaskTimeoutReconcileDelayReceipt(), timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(),
         gateApplied: compensationTaskGateReceipt(), executionApplied: compensationTaskExecutionReceipt(), validationApplied: compensationTaskValidationReceipt(),
         messagingApplied: compensationTaskMessagingReceipt(), retryApplied: compensationTaskRetryReceipt() }) });
     assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
@@ -440,7 +501,7 @@ test('compensation task rejects older six receipts without fixed retry delay', a
 for (const [seconds, expected] of [[-3, '0'], [0.00000001, '0'], [0.00000015, '1'], [0.1, '1000000'],
     [1.23456789, '12345678'], [100000000000.00002, '1000000000000000128'], [922337203685.4775, '9223372036854775807']]) {
     test(`compensation task matches actual TimeSpan retry ticks for ${seconds}`, async () => {
-        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(),
+        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileDelayApplied: compensationTaskTimeoutReconcileDelayReceipt(), timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(),
             gateApplied: compensationTaskGateReceipt(), executionApplied: compensationTaskExecutionReceipt(), validationApplied: compensationTaskValidationReceipt(),
             messagingApplied: compensationTaskMessagingReceipt(), retryApplied: { ...compensationTaskRetryReceipt(), hasRetryPolicy: true, maxRetries: 1,
                 strategyType: 'Fixed', stopOnNonRetryableError: false },
@@ -473,7 +534,7 @@ for (const field of Object.keys(compensationTaskRetryReceipt())) {
     test(`compensation task rejects a different retry control ${field}`, async () => {
         const retryApplied = compensationTaskRetryReceipt();
         retryApplied[field] = typeof retryApplied[field] === 'boolean' ? true : 'different';
-        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(),
+        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileDelayApplied: compensationTaskTimeoutReconcileDelayReceipt(), timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(),
             gateApplied: compensationTaskGateReceipt(), executionApplied: compensationTaskExecutionReceipt(),
             validationApplied: compensationTaskValidationReceipt(), messagingApplied: compensationTaskMessagingReceipt(), retryApplied, retryDelayApplied: compensationTaskRetryDelayReceipt() }) });
         assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
@@ -481,7 +542,7 @@ for (const field of Object.keys(compensationTaskRetryReceipt())) {
 }
 
 test('compensation task rejects older five receipts without retry controls', async () => {
-    const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(),
+    const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileDelayApplied: compensationTaskTimeoutReconcileDelayReceipt(), timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(),
         gateApplied: compensationTaskGateReceipt(), executionApplied: compensationTaskExecutionReceipt(),
         validationApplied: compensationTaskValidationReceipt(), messagingApplied: compensationTaskMessagingReceipt(), retryDelayApplied: compensationTaskRetryDelayReceipt() }) });
     assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
@@ -517,7 +578,7 @@ function compensationTaskMessagingReceipt() {
 for (const field of Object.keys(compensationTaskMessagingReceipt())) {
     test(`compensation task rejects a different messaging destination field ${field}`, async () => {
         const messagingApplied = compensationTaskMessagingReceipt(); messagingApplied[field] = 'different';
-        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(),
+        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileDelayApplied: compensationTaskTimeoutReconcileDelayReceipt(), timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(),
             gateApplied: compensationTaskGateReceipt(), executionApplied: compensationTaskExecutionReceipt(),
             validationApplied: compensationTaskValidationReceipt(), messagingApplied, retryApplied: compensationTaskRetryReceipt(), retryDelayApplied: compensationTaskRetryDelayReceipt() }) });
         assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
@@ -525,7 +586,7 @@ for (const field of Object.keys(compensationTaskMessagingReceipt())) {
 }
 
 test('compensation task rejects older four receipts without messaging destination', async () => {
-    const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(),
+    const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileDelayApplied: compensationTaskTimeoutReconcileDelayReceipt(), timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(),
         gateApplied: compensationTaskGateReceipt(), executionApplied: compensationTaskExecutionReceipt(), validationApplied: compensationTaskValidationReceipt(), retryApplied: compensationTaskRetryReceipt(), retryDelayApplied: compensationTaskRetryDelayReceipt() }) });
     assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
 });
@@ -557,14 +618,14 @@ for (const field of Object.keys(compensationTaskValidationReceipt())) {
     test(`compensation task rejects a different payload validation field ${field}`, async () => {
         const validationApplied = compensationTaskValidationReceipt();
         validationApplied[field] = typeof validationApplied[field] === 'boolean' ? true : 'different';
-        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(),
+        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileDelayApplied: compensationTaskTimeoutReconcileDelayReceipt(), timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(),
             gateApplied: compensationTaskGateReceipt(), executionApplied: compensationTaskExecutionReceipt(), validationApplied, messagingApplied: compensationTaskMessagingReceipt(), retryApplied: compensationTaskRetryReceipt(), retryDelayApplied: compensationTaskRetryDelayReceipt() }) });
         assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
     });
 }
 
 test('compensation task rejects older overview gate and execution receipts without payload validation', async () => {
-    const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(),
+    const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileDelayApplied: compensationTaskTimeoutReconcileDelayReceipt(), timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(),
         gateApplied: compensationTaskGateReceipt(), executionApplied: compensationTaskExecutionReceipt(), messagingApplied: compensationTaskMessagingReceipt(), retryApplied: compensationTaskRetryReceipt(), retryDelayApplied: compensationTaskRetryDelayReceipt() }) });
     assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
 });
@@ -597,13 +658,13 @@ function compensationTaskExecutionReceipt() {
 for (const field of ['contract', 'id', 'stageId', 'versionId', 'dispatchType', 'onErrorPolicy']) {
     test(`compensation task rejects a different dispatch/error field ${field}`, async () => {
         const executionApplied = compensationTaskExecutionReceipt(); executionApplied[field] = 'different';
-        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(), gateApplied: compensationTaskGateReceipt(), executionApplied, validationApplied: compensationTaskValidationReceipt(), messagingApplied: compensationTaskMessagingReceipt(), retryApplied: compensationTaskRetryReceipt(), retryDelayApplied: compensationTaskRetryDelayReceipt() }) });
+        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileDelayApplied: compensationTaskTimeoutReconcileDelayReceipt(), timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(), gateApplied: compensationTaskGateReceipt(), executionApplied, validationApplied: compensationTaskValidationReceipt(), messagingApplied: compensationTaskMessagingReceipt(), retryApplied: compensationTaskRetryReceipt(), retryDelayApplied: compensationTaskRetryDelayReceipt() }) });
         assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
     });
 }
 
 test('compensation task rejects older overview and gate receipts without execution fields', async () => {
-    const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(), gateApplied: compensationTaskGateReceipt(), validationApplied: compensationTaskValidationReceipt(), messagingApplied: compensationTaskMessagingReceipt(), retryApplied: compensationTaskRetryReceipt(), retryDelayApplied: compensationTaskRetryDelayReceipt() }) });
+    const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileDelayApplied: compensationTaskTimeoutReconcileDelayReceipt(), timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(), gateApplied: compensationTaskGateReceipt(), validationApplied: compensationTaskValidationReceipt(), messagingApplied: compensationTaskMessagingReceipt(), retryApplied: compensationTaskRetryReceipt(), retryDelayApplied: compensationTaskRetryDelayReceipt() }) });
     assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
 });
 
@@ -637,13 +698,13 @@ for (const field of ['contract', 'id', 'stageId', 'versionId', 'hasExecutionCond
     test(`compensation task rejects a different condition/transformation field ${field}`, async () => {
         const gateApplied = compensationTaskGateReceipt();
         gateApplied[field] = typeof gateApplied[field] === 'boolean' ? true : 'different';
-        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(), gateApplied, executionApplied: compensationTaskExecutionReceipt(), validationApplied: compensationTaskValidationReceipt(), messagingApplied: compensationTaskMessagingReceipt(), retryApplied: compensationTaskRetryReceipt(), retryDelayApplied: compensationTaskRetryDelayReceipt() }) });
+        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileDelayApplied: compensationTaskTimeoutReconcileDelayReceipt(), timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(), gateApplied, executionApplied: compensationTaskExecutionReceipt(), validationApplied: compensationTaskValidationReceipt(), messagingApplied: compensationTaskMessagingReceipt(), retryApplied: compensationTaskRetryReceipt(), retryDelayApplied: compensationTaskRetryDelayReceipt() }) });
         assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
     });
 }
 
 test('compensation task rejects an older overview-only response without gate fields', async () => {
-    const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(), executionApplied: compensationTaskExecutionReceipt(), validationApplied: compensationTaskValidationReceipt(), messagingApplied: compensationTaskMessagingReceipt(), retryApplied: compensationTaskRetryReceipt(), retryDelayApplied: compensationTaskRetryDelayReceipt() }) });
+    const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileDelayApplied: compensationTaskTimeoutReconcileDelayReceipt(), timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied: compensationTaskOverviewReceipt(), executionApplied: compensationTaskExecutionReceipt(), validationApplied: compensationTaskValidationReceipt(), messagingApplied: compensationTaskMessagingReceipt(), retryApplied: compensationTaskRetryReceipt(), retryDelayApplied: compensationTaskRetryDelayReceipt() }) });
     assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
 });
 
@@ -660,13 +721,13 @@ for (const field of ['contract', 'id', 'stageId', 'versionId', 'key', 'name', 'n
     test(`compensation task rejects a different overview field ${field}`, async () => {
         const applied = { contract: 'compensation-task-overview-v1', id: 'task-A', stageId: 'stage-A', versionId: 'version-A', key: '1', name: '1', notes: '1', taskKind: 'Messaging', isEnabled: false };
         applied[field] = field === 'isEnabled' ? true : 'different';
-        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied, gateApplied: compensationTaskGateReceipt(), executionApplied: compensationTaskExecutionReceipt(), validationApplied: compensationTaskValidationReceipt(), messagingApplied: compensationTaskMessagingReceipt(), retryApplied: compensationTaskRetryReceipt(), retryDelayApplied: compensationTaskRetryDelayReceipt() }) });
+        const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileDelayApplied: compensationTaskTimeoutReconcileDelayReceipt(), timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), applied, gateApplied: compensationTaskGateReceipt(), executionApplied: compensationTaskExecutionReceipt(), validationApplied: compensationTaskValidationReceipt(), messagingApplied: compensationTaskMessagingReceipt(), retryApplied: compensationTaskRetryReceipt(), retryDelayApplied: compensationTaskRetryDelayReceipt() }) });
         assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
     });
 }
 
 test('compensation task rejects an older success and id without overview fields', async () => {
-    const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), gateApplied: compensationTaskGateReceipt(), executionApplied: compensationTaskExecutionReceipt(), validationApplied: compensationTaskValidationReceipt(), messagingApplied: compensationTaskMessagingReceipt(), retryApplied: compensationTaskRetryReceipt(), retryDelayApplied: compensationTaskRetryDelayReceipt() }) });
+    const ui = callback(cases[5], { json: async () => ({ success: true, id: 'task-A', timeoutReconcileDelayApplied: compensationTaskTimeoutReconcileDelayReceipt(), timeoutReconcileApplied: compensationTaskTimeoutReconcileReceipt(), timeoutResponseApplied: compensationTaskTimeoutResponseReceipt(), timeoutBehaviorApplied: compensationTaskTimeoutBehaviorReceipt(), timeoutApplied: compensationTaskTimeoutReceipt(), gateApplied: compensationTaskGateReceipt(), executionApplied: compensationTaskExecutionReceipt(), validationApplied: compensationTaskValidationReceipt(), messagingApplied: compensationTaskMessagingReceipt(), retryApplied: compensationTaskRetryReceipt(), retryDelayApplied: compensationTaskRetryDelayReceipt() }) });
     assert.equal(await ui.run(), null); assert.equal(ui.gate.requiresReload, true);
 });
 

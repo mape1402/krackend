@@ -33,10 +33,10 @@ transport, preserving the existing enum and legacy server fallback. No action
 mapping or new compensation policy was invented. The separate generic task
 policy builder still has its own action-selector follow-up scope.
 
-All eleven current bounded client receipts are required. Every new member and
+All twelve current bounded client receipts are required. Every new member and
 identity must match. An older or mismatched response retains draft/
 possible-write reconciliation without projection, close or success. Every
-negative test supplies the other ten valid receipts, independently of the
+negative test supplies the other eleven valid receipts, independently of the
 mutated receipt. Existing owner/context, pending, first-transport checkpoint,
 newer-field, strict JSON, matched projections and generic history fences remain.
 No whole-form clean acknowledgement is introduced.
@@ -57,11 +57,12 @@ waiting, reconciliation, retry scheduling/error matching, database durability/
 freshness, real HTTP/provider/native/assistive behavior, host QA/UAT, human
 acceptance, transactionality, idempotency or absence of partial effects.
 Reconcile retry controls are covered by designer-compensation-task-timeout-reconcile-controls.md.
-Delay/code qualification and the retry-code client normalization contract remain
+Reconcile delay is covered by designer-compensation-task-timeout-reconcile-delay.md.
+Code-list qualification and the retry-code client normalization contract remain
 separate. Finished timeout
 duration and behavior/failure receipts retain their bounded scopes.
 
-Next qualify reconcile delay/code configuration and deliberate retry-code consumer,
+Next qualify reconcile code configuration and deliberate retry-code consumer,
 then schema/provider, membership/relations/activation/placement, trigger/forward
 task fields and clean-ack/session-baseline/idle-close. Renew independent exact
 complete-cohort review with immutable dependencies before adoption. Matched

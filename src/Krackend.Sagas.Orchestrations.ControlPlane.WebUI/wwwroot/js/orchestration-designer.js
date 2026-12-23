@@ -1567,10 +1567,14 @@
                 throw new Error('Capture a finite timeout wait within the supported duration range.');
             const requestedReconcileRetries = Number(reconcileRetries.value || 0);
             const requestedReconcileStrategy = reconcileStrategy.value;
+            const requestedReconcileDelaySeconds = Number(reconcileDelay.value || 0);
+            const requestedReconcileDelayTicks = Math.max(0, requestedReconcileDelaySeconds) * 10000000;
             if (timeout.state.value && requestedTimeoutBehavior === 'Reconcile') {
                 if (!Number.isInteger(requestedReconcileRetries) || requestedReconcileRetries < -2147483648 || requestedReconcileRetries > 2147483647)
                     throw new Error('Capture a whole reconcile retry count within the supported integer range.');
                 if (requestedReconcileStrategy !== 'Fixed') throw new Error('Select the supported fixed reconcile retry strategy.');
+                if (!Number.isFinite(requestedReconcileDelaySeconds) || requestedReconcileDelayTicks > 9223372036854775808)
+                    throw new Error('Capture a finite reconcile delay within the supported duration range.');
             }
             if (version.value !== '' && (!/^\d+\.\d+\.\d+$/.test(version.value)
                 || version.value.split('.').some(part => !Number.isSafeInteger(Number(part)) || Number(part) > 2147483647)))
@@ -1605,7 +1609,7 @@
                 hasTimeoutPolicy: timeout.state.value, timeoutSeconds: requestedTimeoutSeconds,
                 timeoutBehavior: requestedTimeoutBehavior, timeoutFailErrorCode: timeoutError.value,
                 timeoutWaitSeconds: requestedTimeoutWaitSeconds, timeoutAction: requestedTimeoutAction,
-                timeoutReconcileRetryStrategyType: requestedReconcileStrategy, timeoutReconcileRetries: requestedReconcileRetries, timeoutReconcileDelaySeconds: Number(reconcileDelay.value || 0), timeoutReconcileRetryableErrorCodes: reconcileCodes.value(),
+                timeoutReconcileRetryStrategyType: requestedReconcileStrategy, timeoutReconcileRetries: requestedReconcileRetries, timeoutReconcileDelaySeconds: requestedReconcileDelaySeconds, timeoutReconcileRetryableErrorCodes: reconcileCodes.value(),
                 relations: [...selectedRelations], activationPolicy: activation.value
             }, permit, taskId, (result, sent) => {
                 const applied = result.applied;
@@ -1685,7 +1689,14 @@
                     && result.timeoutReconcileApplied.hasReconcilePolicy === (sent.hasTimeoutPolicy && sent.timeoutBehavior === 'Reconcile')
                     && result.timeoutReconcileApplied.maxRetries === (sent.hasTimeoutPolicy && sent.timeoutBehavior === 'Reconcile' ? Math.max(0, sent.timeoutReconcileRetries) : null)
                     && result.timeoutReconcileApplied.strategyType === (sent.hasTimeoutPolicy && sent.timeoutBehavior === 'Reconcile' ? sent.timeoutReconcileRetryStrategyType : '')
-                    && result.timeoutReconcileApplied.stopOnNonRetryableError === (sent.hasTimeoutPolicy && sent.timeoutBehavior === 'Reconcile' ? false : null);
+                    && result.timeoutReconcileApplied.stopOnNonRetryableError === (sent.hasTimeoutPolicy && sent.timeoutBehavior === 'Reconcile' ? false : null)
+                    && result.timeoutReconcileDelayApplied?.contract === 'compensation-task-timeout-reconcile-delay-v1'
+                    && result.timeoutReconcileDelayApplied.id === result.id && result.timeoutReconcileDelayApplied.stageId === applied.stageId
+                    && result.timeoutReconcileDelayApplied.versionId === applied.versionId
+                    && result.timeoutReconcileDelayApplied.hasReconcilePolicy === (sent.hasTimeoutPolicy && sent.timeoutBehavior === 'Reconcile')
+                    && result.timeoutReconcileDelayApplied.delayTicks === (sent.hasTimeoutPolicy && sent.timeoutBehavior === 'Reconcile'
+                        ? Math.max(0, sent.timeoutReconcileDelaySeconds) * 10000000 === 9223372036854775808 ? '9223372036854775807'
+                            : Math.trunc(Math.max(0, sent.timeoutReconcileDelaySeconds) * 10000000).toFixed(0) : null);
             });
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);

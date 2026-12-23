@@ -20,10 +20,10 @@ choice. It compares the built clamped count and effective settings against the
 same serialized body. Inactive strategy remains unacknowledged and is not
 rewritten. Client-side checks do not replace server authorization or validation.
 
-All eleven current bounded client receipts are required. A missing, older or
+All twelve current bounded client receipts are required. A missing, older or
 mismatched response keeps the draft and possible-write reload/reconciliation
 state without projection, close, success or automatic retry. Tests supply the
-other ten valid receipts when isolating each new mismatch. Existing context,
+other eleven valid receipts when isolating each new mismatch. Existing context,
 owner, strict JSON, pending, newer-field and projection/history fences remain.
 
 PageModel/repository ports cover create/edit, zero/negative/int32-maximum counts,
@@ -33,8 +33,9 @@ invalid count/strategy before transport, inactive strategy and single capture.
 These are controlled source/service ports, not actual reconcile scheduling,
 error matching, HTTP/provider/database/native/assistive behavior or QA/UAT proof.
 
-Reconcile delay and error-code acknowledgements remain separate work, as does
-the deliberate retry-code client normalization contract. This receipt does not
+Reconcile delay is covered by designer-compensation-task-timeout-reconcile-delay.md.
+Reconcile error-code acknowledgement and the deliberate retry-code client
+normalization contract remain separate. This receipt does not
 complete the designer's captured clean acknowledgement, session baseline or
 dirty-close lifecycle. Qualify the exact complete source/dependency cohort with
 independent review before adoption. No package publication, host deployment,

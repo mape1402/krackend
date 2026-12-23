@@ -26,6 +26,83 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    /// <summary>Declares literal built reconcile delay ticks without JSON numeric precision loss.</summary>
+    [Theory]
+    [InlineData(-3d, 0L, false)]
+    [InlineData(0d, 0L, true)]
+    [InlineData(0.00000001d, 0L, false)]
+    [InlineData(0.00000015d, 1L, true)]
+    [InlineData(1.23456789d, 12345678L, false)]
+    [InlineData(100000000000.00002d, 1000000000000000128L, true)]
+    [InlineData(922337203685.4775d, long.MaxValue, false)]
+    public async Task CompensationTaskDeclaresItsBuiltReconcileDelayTicks(double seconds, long expectedTicks, bool editing)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var task = editing ? CreateCompensationTask(stage, "old") : null;
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(), TaskId = task?.Id.ToString() ?? "",
+            Key = "recovery.key", Topic = "commands.recover", HasTimeoutPolicy = true, TimeoutBehavior = "Reconcile", TimeoutReconcileDelaySeconds = seconds
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("timeoutReconcileDelayApplied");
+        Assert.Equal("compensation-task-timeout-reconcile-delay-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.True(applied.GetProperty("hasReconcilePolicy").GetBoolean());
+        Assert.Equal(expectedTicks.ToString(System.Globalization.CultureInfo.InvariantCulture), applied.GetProperty("delayTicks").GetString());
+        var retry = Assert.IsType<ReconcileTimeoutBehaviorPolicy>(Assert.Single(stage.TaskDefinitions).TimeoutPolicy!.TimeoutBehaviorPolicy).RetryPolicy;
+        Assert.Equal(expectedTicks, Assert.IsType<FixedRetryStrategy>(retry.Strategy).Delay.Value.Ticks);
+    }
+
+    /// <summary>Returns no effective reconcile delay for inactive timeout modes or removed policies.</summary>
+    [Theory]
+    [InlineData(true, "Fail")]
+    [InlineData(true, "Wait")]
+    [InlineData(false, "Reconcile")]
+    public async Task CompensationTaskInactiveReconcileDelayIsNull(bool enabled, string mode)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasTimeoutPolicy = enabled, TimeoutBehavior = mode, TimeoutReconcileDelaySeconds = double.MaxValue
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("timeoutReconcileDelayApplied");
+        Assert.False(applied.GetProperty("hasReconcilePolicy").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, applied.GetProperty("delayTicks").ValueKind);
+    }
+
+    /// <summary>Retains captured reconcile delay ticks when callers and repositories mutate their inputs.</summary>
+    [Fact]
+    public async Task CompensationTaskReconcileDelayRetainsItsCapturedScopeAcrossAwaits()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", HasTimeoutPolicy = true, TimeoutBehavior = "Reconcile", TimeoutReconcileDelaySeconds = 3.125
+        };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        { request.TimeoutReconcileDelaySeconds = 99; request.TimeoutBehavior = "Wait"; return Task.FromResult(plan); });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            var retry = Assert.IsType<ReconcileTimeoutBehaviorPolicy>(Assert.Single(stage.TaskDefinitions).TimeoutPolicy!.TimeoutBehaviorPolicy).RetryPolicy;
+            Assert.IsType<FixedRetryStrategy>(retry.Strategy).Delay = Duration.FromSeconds(77);
+            return Task.CompletedTask;
+        });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("timeoutReconcileDelayApplied");
+        Assert.True(applied.GetProperty("hasReconcilePolicy").GetBoolean());
+        Assert.Equal("31250000", applied.GetProperty("delayTicks").GetString());
+    }
+
     /// <summary>Declares the built reconcile retry controls for both new and existing tasks.</summary>
     [Theory]
     [InlineData(-3, 0, false)]
