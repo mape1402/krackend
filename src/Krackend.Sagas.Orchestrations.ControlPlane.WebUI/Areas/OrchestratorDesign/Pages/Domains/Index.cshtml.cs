@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Validation;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Domains;
 
@@ -88,11 +89,20 @@ public sealed class IndexModel : PageModel
             return Page();
         }
 
-        await _service.Upsert(new UpsertDomainCommand(
-            Input.DomainId,
-            Input.Key.Trim(),
-            Input.DisplayName.Trim(),
-            Input.Description?.Trim() ?? string.Empty), cancellationToken);
+        try
+        {
+            await _service.Upsert(new UpsertDomainCommand(
+                Input.DomainId,
+                Input.Key.Trim(),
+                Input.DisplayName.Trim(),
+                Input.Description?.Trim() ?? string.Empty), cancellationToken);
+        }
+        catch (FluentValidation.ValidationException error)
+        {
+            ModelState.AddValidationFailures(error.Errors, nameof(Input));
+            await OnGetAsync(cancellationToken);
+            return Page();
+        }
 
         return RedirectToPage();
     }

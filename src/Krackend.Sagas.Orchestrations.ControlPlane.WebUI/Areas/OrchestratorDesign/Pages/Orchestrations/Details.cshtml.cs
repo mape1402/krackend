@@ -177,6 +177,8 @@ public sealed class DetailsModel : PageModel
         [FromBody] SaveVersionPropertiesRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (!ModelState.IsValid)
+            return BadRequest(new ValidationProblemDetails(ModelState) { Title = "Review the submitted properties.", Status = 400 });
         if (request is null || string.IsNullOrWhiteSpace(request.OrchestrationId) ||
             string.IsNullOrWhiteSpace(request.VersionId)) return BadRequest();
         var current = await _versionService.GetById(
@@ -185,21 +187,35 @@ public sealed class DetailsModel : PageModel
             return NotFound();
         if (current.Status != OrchestrationVersionStatus.Draft)
             return BadRequest("Only a draft version can change its properties.");
-        if (request.MaxInstanceDurationSeconds is < 0 || request.IdleDurationSeconds is <= 0)
-            return BadRequest("Maximum lifetime must be non-negative and idle duration must be positive.");
+        var errors = new Dictionary<string, string[]>();
+        if (request.MaxInstanceDurationSeconds is < 0)
+            errors[nameof(request.MaxInstanceDurationSeconds)] = ["Maximum lifetime must be zero or greater."];
+        if (request.IdleDurationSeconds is <= 0)
+            errors[nameof(request.IdleDurationSeconds)] = ["Idle window must be greater than zero."];
+        if (errors.Count != 0)
+            return BadRequest(new ValidationProblemDetails(errors) { Title = "Review the submitted properties.", Status = 400 });
 
-        await _versionService.Update(new UpdateOrchestrationVersionCommand(
-            current.Id,
-            request.VersionLabel?.Trim() ?? string.Empty,
-            request.Description?.Trim() ?? string.Empty,
-            current.Checksum,
-            request.Notes?.Trim() ?? string.Empty,
-            "web-ui")
+        try
         {
-            UpdateInstanceDurations = true,
-            MaxInstanceDurationSeconds = request.MaxInstanceDurationSeconds,
-            IdleDurationSeconds = request.IdleDurationSeconds
-        }, cancellationToken);
+            await _versionService.Update(new UpdateOrchestrationVersionCommand(
+                current.Id,
+                request.VersionLabel?.Trim() ?? string.Empty,
+                request.Description?.Trim() ?? string.Empty,
+                current.Checksum,
+                request.Notes?.Trim() ?? string.Empty,
+                "web-ui")
+            {
+                UpdateInstanceDurations = true,
+                MaxInstanceDurationSeconds = request.MaxInstanceDurationSeconds,
+                IdleDurationSeconds = request.IdleDurationSeconds
+            }, cancellationToken);
+        }
+        catch (FluentValidation.ValidationException error)
+        {
+            var failures = error.Errors.GroupBy(x => x.PropertyName ?? string.Empty)
+                .ToDictionary(group => group.Key, group => group.Select(x => x.ErrorMessage).ToArray());
+            return BadRequest(new ValidationProblemDetails(failures) { Title = "Review the submitted properties.", Status = 400 });
+        }
         return new JsonResult(new { success = true });
     }
 

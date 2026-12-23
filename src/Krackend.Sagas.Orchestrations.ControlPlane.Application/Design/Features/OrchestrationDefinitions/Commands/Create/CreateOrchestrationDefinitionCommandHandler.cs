@@ -1,3 +1,5 @@
+using FluentValidation;
+using FluentValidation.Results;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
@@ -12,8 +14,7 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 public sealed class CreateOrchestrationDefinitionCommandHandler : IRequestHandler<CreateOrchestrationDefinitionCommand, string>
 {
     private readonly IOrchestrationDefinitionRepository _repository;
-    private readonly IDomainRepository _domainRepository;
-    private readonly ITeamRepository _teamRepository;
+    private readonly OrchestrationDefinitionSelectionReader _selectionReader;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CreateOrchestrationDefinitionCommandHandler"/> class.
@@ -25,8 +26,7 @@ public sealed class CreateOrchestrationDefinitionCommandHandler : IRequestHandle
         ITeamRepository teamRepository)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
-        _domainRepository = domainRepository ?? throw new ArgumentNullException(nameof(domainRepository));
-        _teamRepository = teamRepository ?? throw new ArgumentNullException(nameof(teamRepository));
+        _selectionReader = new OrchestrationDefinitionSelectionReader(domainRepository, teamRepository);
     }
 
     /// <summary>
@@ -38,16 +38,7 @@ public sealed class CreateOrchestrationDefinitionCommandHandler : IRequestHandle
     public async Task<string> Handle(CreateOrchestrationDefinitionCommand request, CancellationToken cancellationToken)
     {
         Id id = Id.New();
-        var domain = await _domainRepository.GetById(PrimitiveParser.ParseId(request.DomainId), cancellationToken);
-        var ownerTeam = await _teamRepository.GetById(PrimitiveParser.ParseId(request.OwnerTeamId), cancellationToken);
-        if (!domain.IsActive)
-        {
-            throw new InvalidOperationException("Selected domain is disabled.");
-        }
-        if (ownerTeam is null || !ownerTeam.IsActive)
-        {
-            throw new InvalidOperationException("Selected team is invalid or disabled.");
-        }
+        var (domain, ownerTeam) = await _selectionReader.Read(request.DomainId, request.OwnerTeamId, cancellationToken);
 
         OrchestrationDefinition model = new()
         {
@@ -69,7 +60,19 @@ public sealed class CreateOrchestrationDefinitionCommandHandler : IRequestHandle
             UpdatedBy = string.Empty,
         };
 
-        await _repository.Create(model, cancellationToken);
+        try
+        {
+            await _repository.Create(model, cancellationToken);
+        }
+        catch (DuplicateOrchestrationDefinitionKeyException)
+        {
+            throw new ValidationException([
+                new ValidationFailure(nameof(request.Key), $"Orchestration key '{request.Key}' already exists.")
+                {
+                    ErrorCode = "DuplicateKey"
+                }
+            ]);
+        }
         return id.ToString();
     }
 }

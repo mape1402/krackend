@@ -125,7 +125,7 @@ public sealed class DistributionEnvironmentRepository : IDistributionEnvironment
 
         if (exists)
         {
-            throw new InvalidOperationException($"Environment code '{environment.Code}' is already registered.");
+            throw new DuplicateDistributionEnvironmentCodeException(environment.Code);
         }
     }
 

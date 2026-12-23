@@ -81,26 +81,31 @@ public sealed class MetadataDescriptorApplicationTests
         repository.GetByKey("customer", Arg.Any<CancellationToken>()).Returns(existing);
         var handler = new UpsertMetadataDescriptorCommandHandler(repository);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => handler.Handle(new UpsertMetadataDescriptorCommand(
+        var keyError = await Assert.ThrowsAsync<FluentValidation.ValidationException>(() => handler.Handle(new UpsertMetadataDescriptorCommand(
             string.Empty,
             "customer",
             string.Empty,
             "Customer",
             string.Empty,
             "{}"), CancellationToken.None));
+        Assert.Equal("Key", Assert.Single(keyError.Errors).PropertyName);
+        Assert.Equal("DuplicateKey", Assert.Single(keyError.Errors).ErrorCode);
 
         repository.ClearReceivedCalls();
         repository.GetByKey("order", Arg.Any<CancellationToken>()).Returns((MetadataDescriptor)null!);
         repository.GetAllDescriptors(Arg.Any<CancellationToken>())
             .Returns([CreateDescriptor(Id.New(), "customer", "external-message")]);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => handler.Handle(new UpsertMetadataDescriptorCommand(
+        var sourceError = await Assert.ThrowsAsync<FluentValidation.ValidationException>(() => handler.Handle(new UpsertMetadataDescriptorCommand(
             string.Empty,
             "order",
             " external-message ",
             "Order",
             string.Empty,
             "{}"), CancellationToken.None));
+        Assert.Equal("SourceKey", Assert.Single(sourceError.Errors).PropertyName);
+        Assert.Equal("DuplicateSourceKey", Assert.Single(sourceError.Errors).ErrorCode);
+        await repository.DidNotReceiveWithAnyArgs().Upsert(default!, default);
     }
 
     [Fact]

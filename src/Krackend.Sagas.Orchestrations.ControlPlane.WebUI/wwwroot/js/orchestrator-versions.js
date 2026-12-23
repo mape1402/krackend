@@ -56,6 +56,9 @@
         const editable = item.status === 'Draft';
         propertiesTitle.textContent = item.version || 'Draft';
         const form = make('div', 'od-element-editor-form');
+        const validationSummary = make('div', 'text-danger');
+        validationSummary.setAttribute('role', 'alert'); validationSummary.dataset.versionPropertiesValidation = '';
+        validationSummary.hidden = true; form.append(validationSummary);
         const identity = make('section', 'od-element-editor-section');
         const identityHeader = document.createElement('header'); const identityCopy = document.createElement('div');
         identityCopy.append(make('h3', '', 'Identity'), make('p', '', 'Version metadata and immutable catalog state.')); identityHeader.append(identityCopy); identity.append(identityHeader);
@@ -73,22 +76,71 @@
         const notes = document.createElement('textarea'); notes.value = item.notes || ''; notes.disabled = !editable;
         const maximum = document.createElement('input'); maximum.type = 'number'; maximum.min = '0'; maximum.value = item.maxInstanceDurationSeconds ?? ''; maximum.placeholder = 'Runtime default'; maximum.disabled = !editable;
         const idle = document.createElement('input'); idle.type = 'number'; idle.min = '1'; idle.value = item.idleDurationSeconds ?? ''; idle.placeholder = 'Runtime default'; idle.disabled = !editable;
+        maximum.name = 'MaxInstanceDurationSeconds'; idle.name = 'IdleDurationSeconds';
+        maximum.max = idle.max = '2147483647'; maximum.step = idle.step = '1';
+        const maximumError = make('span', 'field-validation-valid'); maximumError.id = `version-maximum-error-${item.id}`;
+        const idleError = make('span', 'field-validation-valid'); idleError.id = `version-idle-error-${item.id}`;
+        maximum.setAttribute('aria-describedby', maximumError.id); idle.setAttribute('aria-describedby', idleError.id);
+        maximumError.setAttribute('aria-live', 'polite'); idleError.setAttribute('aria-live', 'polite');
+        const maximumField = versionField('Maximum lifetime (seconds)', maximum); maximumField.append(maximumError);
+        const idleField = versionField('Idle window (seconds)', idle); idleField.append(idleError);
         const descriptionField = versionField('Description', description); descriptionField.classList.add('is-wide');
         const notesField = versionField('Deployment notes', notes); notesField.classList.add('is-wide');
-        fields.append(versionField('Label', label), versionField('Maximum lifetime (seconds)', maximum), versionField('Idle window (seconds)', idle), descriptionField, notesField);
+        fields.append(versionField('Label', label), maximumField, idleField, descriptionField, notesField);
         configuration.append(fields); form.append(configuration);
         if (editable) {
             const footer = make('footer', 'od-element-editor-footer'); const statusText = make('span', 'od-item-meta', 'Changes apply to this draft only.'); const buttons = document.createElement('div');
+            statusText.setAttribute('aria-live', 'polite');
+            const validationFields = {
+                maxinstancedurationseconds: { control: maximum, error: maximumError },
+                idledurationseconds: { control: idle, error: idleError }
+            };
+            const clearValidation = () => {
+                validationSummary.replaceChildren(); validationSummary.hidden = true;
+                Object.values(validationFields).forEach(field => {
+                    field.control.classList.remove('input-validation-error'); field.control.removeAttribute('aria-invalid');
+                    field.error.textContent = ''; field.error.className = 'field-validation-valid';
+                });
+            };
+            const showValidation = errors => {
+                const messages = [];
+                Object.entries(errors).forEach(([key, values]) => {
+                    const text = (Array.isArray(values) ? values : [values]).filter(value => typeof value === 'string').join(' ');
+                    if (!text) return;
+                    messages.push(text);
+                    const field = validationFields[key.replace(/^\$\./, '').split('.').pop().toLowerCase()];
+                    if (!field) return;
+                    field.error.textContent = text; field.error.className = 'text-danger field-validation-error';
+                    field.control.classList.add('input-validation-error'); field.control.setAttribute('aria-invalid', 'true');
+                });
+                const list = document.createElement('ul');
+                (messages.length ? messages : ['Review the submitted properties.']).forEach(message => list.append(make('li', '', message)));
+                validationSummary.replaceChildren(list); validationSummary.hidden = false;
+                statusText.textContent = 'Review the submitted properties.';
+                Object.values(validationFields).find(field => field.control.getAttribute('aria-invalid') === 'true')?.control.focus();
+            };
             const cancel = make('button', 'z-button z-button-ghost', 'Cancel'); cancel.type = 'button'; cancel.addEventListener('click', closeProperties);
             const save = make('button', 'z-button z-button-primary', 'Save properties'); save.type = 'button';
             save.addEventListener('click', async () => {
+                clearValidation();
+                const localErrors = {};
+                [maximum, idle].forEach(control => {
+                    if (control.validity.badInput || (control.value !== '' && (!control.validity.valid || !Number.isInteger(Number(control.value)))))
+                        localErrors[control.name] = [`Enter a whole number of seconds between ${control.min} and ${control.max}.`];
+                });
+                if (Object.keys(localErrors).length) { showValidation(localErrors); return; }
                 save.disabled = true; statusText.textContent = 'Saving…';
                 try {
                     const token = document.querySelector('#version-catalog-token input[name="__RequestVerificationToken"]')?.value;
                     const response = await fetch(root.dataset.propertiesUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { RequestVerificationToken: token } : {}) }, body: JSON.stringify({ orchestrationId: root.dataset.orchestrationId, versionId: item.id, versionLabel: label.value, description: description.value, notes: notes.value, maxInstanceDurationSeconds: maximum.value === '' ? null : Number(maximum.value), idleDurationSeconds: idle.value === '' ? null : Number(idle.value) }) });
-                    if (!response.ok) throw new Error((await response.text()) || 'The properties could not be saved.');
+                    if (!response.ok) {
+                        const problem = await response.json().catch(() => null);
+                        if (problem?.errors) { showValidation(problem.errors); return; }
+                        throw new Error('The properties could not be saved. Try again.');
+                    }
                     closeProperties(); window.location.reload();
-                } catch (error) { statusText.textContent = error.message || 'The properties could not be saved.'; save.disabled = false; }
+                } catch { statusText.textContent = 'The properties could not be saved. Try again.'; }
+                finally { save.disabled = false; }
             });
             buttons.append(cancel, save); footer.append(statusText, buttons); form.append(footer);
         }

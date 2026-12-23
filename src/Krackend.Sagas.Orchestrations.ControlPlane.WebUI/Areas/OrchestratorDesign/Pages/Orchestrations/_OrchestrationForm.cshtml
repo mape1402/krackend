@@ -2,9 +2,10 @@
 <form id="orchestrationForm" method="post" asp-page-handler="Upsert" data-orchestrator-validate="true" data-orchestrator-busy="true" data-busy-title="Saving orchestration" data-busy-message="Design is validating and storing the orchestration.">
     <input asp-for="NewOrchestration.OrchestrationId" type="hidden" id="orchestrationModalOrchestrationId" />
     <input asp-for="NewOrchestration.UpdatedBy" type="hidden" id="orchestrationModalUpdatedBy" />
+    <div asp-validation-summary="All" class="text-danger" role="alert"></div>
     <div class="row g-3">
-        <div class="col-md-6"><label asp-for="NewOrchestration.Key" for="orchestrationModalKey" class="z-form-label"></label><input asp-for="NewOrchestration.Key" class="z-form-input" id="orchestrationModalKey" data-orchestrator-key="true" /></div>
-        <div class="col-md-6"><label asp-for="NewOrchestration.Name" for="orchestrationModalName" class="z-form-label"></label><input asp-for="NewOrchestration.Name" class="z-form-input" id="orchestrationModalName" /></div>
+        <div class="col-md-6"><label asp-for="NewOrchestration.Key" for="orchestrationModalKey" class="z-form-label"></label><input asp-for="NewOrchestration.Key" class="z-form-input" id="orchestrationModalKey" data-orchestrator-key="true" /><span asp-validation-for="NewOrchestration.Key" class="text-danger"></span></div>
+        <div class="col-md-6"><label asp-for="NewOrchestration.Name" for="orchestrationModalName" class="z-form-label"></label><input asp-for="NewOrchestration.Name" class="z-form-input" id="orchestrationModalName" /><span asp-validation-for="NewOrchestration.Name" class="text-danger"></span></div>
         <div class="col-md-6 position-relative">
             <label asp-for="NewOrchestration.DomainText" for="orchestrationModalDomainText" class="z-form-label"></label>
             <input asp-for="NewOrchestration.DomainText" class="z-form-input js-domain-autocomplete-input" id="orchestrationModalDomainText" autocomplete="off" data-domain-suggestions-container="orchestrationDomainSuggestions" />
@@ -17,7 +18,7 @@
             <input asp-for="NewOrchestration.OwnerTeamId" type="hidden" id="orchestrationModalOwnerTeamId" class="js-team-id-input" />
             <div id="orchestrationTeamSuggestions" class="od-autocomplete-list d-none"></div><span asp-validation-for="NewOrchestration.OwnerTeamId" class="text-danger"></span>
         </div>
-        <div class="col-12"><label asp-for="NewOrchestration.Description" for="orchestrationModalDescription" class="z-form-label"></label><textarea asp-for="NewOrchestration.Description" rows="3" class="z-form-input" id="orchestrationModalDescription"></textarea></div>
+        <div class="col-12"><label asp-for="NewOrchestration.Description" for="orchestrationModalDescription" class="z-form-label"></label><textarea asp-for="NewOrchestration.Description" rows="3" class="z-form-input" id="orchestrationModalDescription"></textarea><span asp-validation-for="NewOrchestration.Description" class="text-danger"></span></div>
         <div class="col-12">
             <label for="orchestrationTagsInput" class="z-form-label">Tags</label><input asp-for="NewOrchestration.Tags" type="hidden" id="orchestrationModalTagsHidden" />
             <div class="od-chip-editor" data-chip-editor-for="orchestrationModalTagsHidden"><div class="od-chip-list"></div><input type="text" id="orchestrationTagsInput" class="od-chip-input" placeholder="Tag + Enter" /></div>

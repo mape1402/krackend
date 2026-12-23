@@ -32,6 +32,12 @@ public sealed class OrchestrationDefinitionRepository : IOrchestrationDefinition
     /// </summary>
     public async Task Create(OrchestrationDefinition orchestrationDefinition, CancellationToken cancellationToken = default)
     {
+        if (await _dbContext.OrchestrationDefinitions.AnyAsync(
+            value => value.Key == orchestrationDefinition.Key, cancellationToken))
+        {
+            throw new DuplicateOrchestrationDefinitionKeyException(orchestrationDefinition.Key);
+        }
+
         _dbContext.OrchestrationDefinitions.Add(orchestrationDefinition.ToEntity());
         await _dbContext.SaveChangesAsync(cancellationToken);
     }

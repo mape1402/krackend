@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Validation;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
 using DesignPagedSettings = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design.ApplicationPagedSettings;
 using SecurityPagedSettings = Krackend.Sagas.Orchestrations.ControlPlane.Application.Security.ApplicationPagedSettings;
@@ -69,9 +70,9 @@ public sealed class CreateModel : PageModel
 
             return RedirectToPage("/Orchestrations/Details", new { area = "OrchestratorDesign", orchestrationId });
         }
-        catch (Exception ex)
+        catch (FluentValidation.ValidationException error)
         {
-            ErrorMessage = ex.Message;
+            ModelState.AddValidationFailures(error.Errors, nameof(Input));
             return Page();
         }
     }

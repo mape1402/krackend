@@ -1,3 +1,5 @@
+using FluentValidation;
+using FluentValidation.Results;
 using Krackend.Sagas.Orchestrations.ControlPlane.Security.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Security.Storage;
 using Pelican.Mediator;
@@ -31,7 +33,12 @@ public sealed class UpsertTeamCommandHandler : IRequestHandler<UpsertTeamCommand
         var duplicate = await _repository.GetByKey(request.Key.Trim(), cancellationToken);
         if (duplicate is not null && !string.Equals(duplicate.Id.ToString(), idText, StringComparison.Ordinal))
         {
-            throw new InvalidOperationException($"Team key '{request.Key}' already exists.");
+            throw new ValidationException([
+                new ValidationFailure(nameof(request.Key), $"Team key '{request.Key}' already exists.")
+                {
+                    ErrorCode = "DuplicateKey"
+                }
+            ]);
         }
 
         var team = new Team

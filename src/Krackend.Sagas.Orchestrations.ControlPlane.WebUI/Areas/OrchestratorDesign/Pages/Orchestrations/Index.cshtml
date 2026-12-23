@@ -6,6 +6,10 @@
 @model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Orchestrations.IndexModel
 @{
     ViewData["Title"] = "Orchestrations";
+    var recoverOrchestrationForm = HttpContext.Request.Method == "POST" &&
+        string.Equals(HttpContext.Request.Query["handler"], "Upsert", StringComparison.OrdinalIgnoreCase) &&
+        !ViewData.ModelState.IsValid;
+    ViewData["OrchestratorInlineValidation"] = recoverOrchestrationForm;
 }
 
 <div class="od-create-floating">@await Component.InvokeAsync("ZoorceFloatingActionButton", new ZoorceFloatingActionButtonOptions { Id = "createOrchestrationButton", Label = "Create orchestration", Icon = "+" })</div>
@@ -221,7 +225,7 @@
 
     initializeChipEditors();
 
-    @if (HttpContext.Request.Method == "POST" && string.Equals(HttpContext.Request.Query["handler"], "Upsert", StringComparison.OrdinalIgnoreCase) && !ViewData.ModelState.IsValid)
+    @if (recoverOrchestrationForm)
     {
         <text>
         if (orchestrationIdInput.value) {

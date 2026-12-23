@@ -19,6 +19,7 @@ using TeamPagedResult = Krackend.Sagas.Orchestrations.ControlPlane.Application.S
 
 namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
+/// <summary>Checks orchestration forms, selection helpers and version actions while preserving technical failure identity.</summary>
 public sealed class ControlPlaneOrchestrationsPageModelTests
 {
     [Fact]
@@ -140,8 +141,9 @@ public sealed class ControlPlaneOrchestrationsPageModelTests
         page.ModelState.Clear();
         fixture.OrchestrationService.Create(Arg.Any<CreateOrchestrationDefinitionCommand>(), Arg.Any<CancellationToken>())
             .Returns<Task<string>>(_ => throw new InvalidOperationException("create failed"));
-        Assert.IsType<PageResult>(await page.OnPostAsync(CancellationToken.None));
-        Assert.Equal("create failed", page.ErrorMessage);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => page.OnPostAsync(CancellationToken.None));
+        Assert.Equal("create failed", error.Message);
+        Assert.Empty(page.ErrorMessage);
     }
 
     [Fact]

@@ -6,6 +6,7 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
 using Krackend.Sagas.Orchestrations.WebUI.Roadmaps;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Validation;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Reviews;
 
@@ -67,6 +68,9 @@ public sealed class DetailsModel : PageModel
 
     public string ErrorMessage { get; private set; } = string.Empty;
 
+    /// <summary>Gets whether expected deployment input errors are visible in the recovered form.</summary>
+    public bool ShowDeploymentValidation { get; private set; }
+
     [BindProperty]
     public DeploymentInput ApplyInput { get; set; } = new();
 
@@ -113,24 +117,29 @@ public sealed class DetailsModel : PageModel
             token => _reviewService.Abort(new AbortOrchestrationVersionReviewCommand(reviewId, Actor, AbortReason ?? string.Empty), token),
             cancellationToken);
 
+    /// <summary>Applies an approved lifecycle review while retaining expected deployment input failures.</summary>
     public async Task<IActionResult> OnPostApplyAsync(string reviewId, CancellationToken cancellationToken = default)
     {
-        ModelState.Clear();
+        ReviewId = reviewId ?? string.Empty;
+        ModelState.Remove(nameof(RejectionComment));
+        ModelState.Remove(nameof(AbortReason));
         if (!string.IsNullOrWhiteSpace(ApplyInput.Version) &&
             !System.Text.RegularExpressions.Regex.IsMatch(ApplyInput.Version, @"^\d+\.\d+\.\d+$"))
         {
-            ModelState.AddModelError(nameof(ApplyInput.Version), "Use semantic version format, for example 1.0.0.");
+            ModelState.AddModelError($"{nameof(ApplyInput)}.{nameof(DeploymentInput.Version)}", "Use semantic version format, for example 1.0.0.");
         }
 
         await LoadAsync(cancellationToken);
         if (Review?.Operation == OrchestrationVersionReviewOperation.Deploy && string.IsNullOrWhiteSpace(ApplyInput.Version))
         {
-            ModelState.AddModelError(nameof(ApplyInput.Version), "A version is required to deploy a draft.");
+            ModelState.AddModelError($"{nameof(ApplyInput)}.{nameof(DeploymentInput.Version)}", "A version is required to deploy a draft.");
         }
 
         if (!ModelState.IsValid)
         {
-            return Page();
+            return Review?.Operation == OrchestrationVersionReviewOperation.Deploy
+                ? await DeploymentValidationPage(reviewId, cancellationToken)
+                : Page();
         }
 
         return await ExecuteAsync(
@@ -142,13 +151,15 @@ public sealed class DetailsModel : PageModel
                 ApplyInput.VersionLabel ?? string.Empty,
                 ApplyInput.Description ?? string.Empty,
                 ApplyInput.Notes ?? string.Empty), token),
-            cancellationToken);
+            cancellationToken,
+            Review?.Operation == OrchestrationVersionReviewOperation.Deploy ? nameof(ApplyInput) : null);
     }
 
     private async Task<IActionResult> ExecuteAsync(
         string reviewId,
         Func<CancellationToken, Task<bool>> operation,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string validationPrefix = null)
     {
         try
         {
@@ -156,6 +167,15 @@ public sealed class DetailsModel : PageModel
             return ReturnToCatalog
                 ? RedirectToPage("/Reviews/Index", new { area = "OrchestratorDesign" })
                 : RedirectToPage("/Reviews/Details", new { area = "OrchestratorDesign", reviewId, returnUrl = ReturnUrl });
+        }
+        catch (FluentValidation.ValidationException exception) when (validationPrefix is not null)
+        {
+            ModelState.AddValidationFailures(exception.Errors, validationPrefix);
+            return await DeploymentValidationPage(reviewId, cancellationToken);
+        }
+        catch (OperationCanceledException) when (validationPrefix is not null)
+        {
+            throw;
         }
         catch (Exception exception)
         {
@@ -168,7 +188,15 @@ public sealed class DetailsModel : PageModel
         }
     }
 
-    private async Task LoadAsync(CancellationToken cancellationToken)
+    private async Task<IActionResult> DeploymentValidationPage(string reviewId, CancellationToken cancellationToken)
+    {
+        ReviewId = reviewId;
+        await LoadAsync(cancellationToken, propagateErrors: true);
+        ShowDeploymentValidation = CanApply && Review?.Operation == OrchestrationVersionReviewOperation.Deploy;
+        return Review is null || Version is null ? NotFound() : Page();
+    }
+
+    private async Task LoadAsync(CancellationToken cancellationToken, bool propagateErrors = false)
     {
         try
         {
@@ -222,7 +250,7 @@ public sealed class DetailsModel : PageModel
                 }
             }
         }
-        catch (Exception exception)
+        catch (Exception exception) when (!propagateErrors)
         {
             ErrorMessage = exception is KeyNotFoundException
                 ? "The requested lifecycle review no longer exists."

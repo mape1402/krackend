@@ -13,6 +13,7 @@ public interface IOrchestrationDefinitionRepository
     /// </summary>
     /// <param name="orchestrationDefinition">Definition to create.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
+    /// <exception cref="DuplicateOrchestrationDefinitionKeyException">The provider confirmed that the key is already present.</exception>
     Task Create(OrchestrationDefinition orchestrationDefinition, CancellationToken cancellationToken = default);
 
     /// <summary>
