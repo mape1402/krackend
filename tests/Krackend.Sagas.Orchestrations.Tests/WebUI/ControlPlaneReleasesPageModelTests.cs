@@ -18,6 +18,57 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneReleasesPageModelTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LifecycleReleaseUsesAuthenticatedOidWithoutTrustingOtherIdentities(bool mixed)
+    {
+        var fixture = new Fixture();
+        fixture.ArtifactService.GetById("lifecycle", Arg.Any<CancellationToken>()).Returns(new ArtifactModel
+        {
+            Id = "lifecycle", OrchestrationDefinitionId = "sales.sale.created", ArtifactType = "orchestration-version.archived"
+        });
+        var page = fixture.CreatePage();
+        var authenticated = new ClaimsIdentity([new Claim("oid", "trusted-operator")], "test");
+        page.HttpContext.User = mixed
+            ? new ClaimsPrincipal([new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "untrusted")]), authenticated])
+            : new ClaimsPrincipal(authenticated);
+        page.Input = new ReleasesIndexModel.ReleaseInput
+        {
+            OrchestrationDefinitionId = "sales.sale.created", ArtifactId = "lifecycle", RequestedBy = "forged",
+            Strategy = "Direct", RuntimeNodeIds = ["runtime-enabled"]
+        };
+
+        Assert.IsType<RedirectToPageResult>(await page.OnPostCreateAsync());
+
+        await fixture.ReleaseService.Received(1).Create(Arg.Is<CreateReleaseInput>(input => input.RequestedBy == "trusted-operator"), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(" ")]
+    [InlineData("operator\nforged")]
+    [InlineData("oversized")]
+    public async Task LifecycleReleaseRejectsInvalidAuthenticatedActorsBeforeCreation(string actor)
+    {
+        var fixture = new Fixture();
+        fixture.ArtifactService.GetById("lifecycle", Arg.Any<CancellationToken>()).Returns(new ArtifactModel
+        {
+            Id = "lifecycle", OrchestrationDefinitionId = "sales.sale.created", ArtifactType = "orchestration-version.archived"
+        });
+        var page = fixture.CreatePage();
+        page.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("oid", actor == "oversized" ? new string('a', 129) : actor)], "test"));
+        page.Input = new ReleasesIndexModel.ReleaseInput
+        {
+            OrchestrationDefinitionId = "sales.sale.created", ArtifactId = "lifecycle", RequestedBy = "forged",
+            Strategy = "Direct", RuntimeNodeIds = ["runtime-enabled"]
+        };
+
+        Assert.IsType<PageResult>(await page.OnPostCreateAsync());
+
+        Assert.False(page.ModelState.IsValid);
+        await fixture.ReleaseService.DidNotReceive().Create(Arg.Any<CreateReleaseInput>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
     [InlineData("orchestration-version.deprecated", true)]
     [InlineData("orchestration-version.archived", true)]
     [InlineData("orchestration-version.archived", false)]
@@ -50,6 +101,53 @@ public sealed class ControlPlaneReleasesPageModelTests
             await fixture.ReleaseService.DidNotReceive().Create(Arg.Any<CreateReleaseInput>(), Arg.Any<CancellationToken>());
         }
     }
+    [Fact]
+    public async Task ReleaseCreationIgnoresSubmittedActorAndUsesTheSignedInUser()
+    {
+        var fixture = new Fixture();
+        var page = fixture.CreatePage();
+        page.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "hydra-admin")], "host"));
+        page.Input = new ReleasesIndexModel.ReleaseInput
+        {
+            OrchestrationDefinitionId = "sales.sale.created", ArtifactId = "artifact-sales",
+            RequestedBy = "forged-admin", RuntimeNodeIds = ["runtime-enabled"]
+        };
+
+        Assert.IsType<RedirectToPageResult>(await page.OnPostCreateAsync());
+
+        await fixture.ReleaseService.Received(1).Create(Arg.Is<CreateReleaseInput>(x => x.RequestedBy == "hydra-admin"), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task PushUsesTheSignedInUser()
+    {
+        var fixture = new Fixture();
+        var page = fixture.CreatePage();
+        page.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "hydra-admin")], "host"));
+        fixture.DeliveryService.Push("target", "hydra-admin", Arg.Any<CancellationToken>())
+            .Returns(new RuntimeArtifactDeliveryResult { Succeeded = true });
+
+        Assert.IsType<RedirectToPageResult>(await page.OnPostPushAsync("target", "sales.sale.created"));
+
+        await fixture.DeliveryService.Received(1).Push("target", "hydra-admin", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task AllowedNodePolicyIgnoresSubmittedAuditIdentity()
+    {
+        var fixture = new Fixture();
+        var page = fixture.CreatePage();
+        page.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "hydra-admin")], "host"));
+        page.AllowedNodes = new ReleasesIndexModel.AllowedNodesInput
+        {
+            OrchestrationDefinitionId = "sales.sale.created", UpdatedBy = "forged-admin", RuntimeNodeIds = ["runtime-enabled"]
+        };
+
+        Assert.IsType<RedirectToPageResult>(await page.OnPostSaveAllowedNodesAsync());
+
+        await fixture.PolicyService.Received(1).Replace(Arg.Is<ReplaceOrchestrationNodePolicyInput>(x => x.UpdatedBy == "hydra-admin"), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task ArtifactDetailsLoadsBothRoadmapViewsInsideOnePageModel()
     {

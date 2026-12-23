@@ -51,6 +51,13 @@ public static class EndpointRouteBuilderExtensions
         group.MapGet("/health/ready", ([FromServices] IRuntimeHealthSnapshotProvider health) =>
             HealthResult(health.Current));
         group.MapGet("/health/live", () => Results.Ok(new { status = "Alive" }));
+        var healthDetails = group.MapGet("/health/details", ([FromServices] IRuntimeHealthSnapshotProvider health) =>
+            Results.Ok(health.Current));
+        if (string.IsNullOrWhiteSpace(options.Authorization.DiagnosticsReadPolicy))
+            healthDetails.RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireAssertion(_ => false));
+        else
+            healthDetails.RequireAuthorization(options.Authorization.DiagnosticsReadPolicy)
+                .RequireAuthorization(policy => policy.RequireAuthenticatedUser());
         MapDiagnostics(group, options);
         MapArtifacts(group, options);
         MapIngresses(group, options);
@@ -63,7 +70,7 @@ public static class EndpointRouteBuilderExtensions
     private static IResult HealthResult(RuntimeHealthSnapshot snapshot)
     {
         var available = snapshot.Status is not RuntimeHealthStatus.Unhealthy and not RuntimeHealthStatus.Closed;
-        return Results.Json(snapshot, statusCode: available
+        return Results.Json(new RuntimeHealthSummary(snapshot.ObservedOnUtc, snapshot.Status), statusCode: available
             ? StatusCodes.Status200OK
             : StatusCodes.Status503ServiceUnavailable);
     }
@@ -255,8 +262,10 @@ public static class EndpointRouteBuilderExtensions
 
     private static void MapDesignNodes(RouteGroupBuilder group, RuntimeRestApiOptions options)
     {
-        var readGroup = RequirePolicy(group.MapGroup(string.Empty), options.Authorization.ReadPolicy);
-        var manageGroup = RequirePolicy(group.MapGroup(string.Empty), options.Authorization.ManagePolicy);
+        var readGroup = RequireConnectionPolicy(RequirePolicy(group.MapGroup(string.Empty), options.Authorization.ReadPolicy),
+            options.Authorization.ConnectionManagementPolicy);
+        var manageGroup = RequireConnectionPolicy(RequirePolicy(group.MapGroup(string.Empty), options.Authorization.ManagePolicy),
+            options.Authorization.ConnectionManagementPolicy);
 
         readGroup.MapGet("/design-nodes", async (
             [FromServices] IRuntimeDesignNodeRepository repository,
@@ -370,20 +379,35 @@ public static class EndpointRouteBuilderExtensions
         var applyGroup = RequirePolicy(group.MapGroup(string.Empty), options.Authorization.ArtifactApplyPolicy);
 
         readGroup.MapGet("/control-planes", ([FromServices] IControlPlaneArtifactPullService service)
-            => Results.Ok(service.GetSources()));
+            => Results.Ok(service.GetSources().Select(source => new { source.Key, source.Name, source.IsEnabled }).ToArray()));
 
         readGroup.MapGet("/control-planes/{sourceKey}/artifacts/pending", async (
             string sourceKey,
             [FromServices] IControlPlaneArtifactPullService service,
             CancellationToken cancellationToken)
-            => Results.Ok(await service.GetPendingAsync(sourceKey, cancellationToken)));
+            =>
+            {
+                try { return Results.Ok(await service.GetPendingAsync(sourceKey, cancellationToken)); }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
+            });
 
         applyGroup.MapPost("/control-planes/{sourceKey}/artifacts/{releaseTargetId}/apply", async (
             string sourceKey,
             string releaseTargetId,
             [FromServices] IControlPlaneArtifactPullService service,
             CancellationToken cancellationToken)
-            => Results.Ok(await service.ApplyAsync(sourceKey, releaseTargetId, cancellationToken)));
+            =>
+            {
+                try { return Results.Ok((await service.ApplyAsync(sourceKey, releaseTargetId, cancellationToken)).ToPublicResult()); }
+                catch (ArtifactPullAcknowledgementException exception)
+                {
+                    var result = exception.Deployment.ToPublicResult(acknowledgementPending: true);
+                    return Results.Ok(new { result.Accepted, result.Status, result.Message, result.RuntimeArtifactId, acknowledgementPending = true });
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
+            });
     }
 
     private static RuntimeDesignNode ToDesignNode(UpsertRuntimeDesignNodeRequest request)
@@ -419,6 +443,13 @@ public static class EndpointRouteBuilderExtensions
             Contains(artifact.OrchestrationDefinitionKey, search) ||
             Contains(artifact.Version.ToString(), search) ||
             Contains(artifact.ArtifactChecksum.Value, search);
+    }
+
+    private static RouteGroupBuilder RequireConnectionPolicy(RouteGroupBuilder group, string policy)
+    {
+        if (string.IsNullOrWhiteSpace(policy))
+            return group.RequireAuthorization(builder => builder.RequireAuthenticatedUser().RequireAssertion(_ => false));
+        return group.RequireAuthorization(policy).RequireAuthorization(builder => builder.RequireAuthenticatedUser());
     }
 
     private static bool Contains(string value, string search)

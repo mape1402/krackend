@@ -39,6 +39,13 @@ public static class EndpointRouteBuilderExtensions
             .MapGroup(NormalizePrefix(options.RoutePrefix))
             .WithTags("Krackend Control Plane API");
 
+        group.AddEndpointFilter(async (context, next) =>
+        {
+            try { return await next(context); }
+            catch (BadHttpRequestException exception) when (exception.StatusCode == StatusCodes.Status403Forbidden)
+            { return Results.StatusCode(StatusCodes.Status403Forbidden); }
+        });
+
         if (!string.IsNullOrWhiteSpace(options.AuthorizationPolicy))
         {
             group.RequireAuthorization(options.AuthorizationPolicy);
@@ -370,6 +377,10 @@ public static class EndpointRouteBuilderExtensions
     {
         var readGroup = RequirePolicy(group.MapGroup(string.Empty), options.Authorization.ReadPolicy);
         var executeGroup = RequirePolicy(group.MapGroup(string.Empty), options.Authorization.ReleaseExecutePolicy);
+        var nodeReadGroup = RequireConnectionPolicy(
+            RequirePolicy(group.MapGroup(string.Empty), options.Authorization.ReadPolicy), options.Authorization.ConnectionManagementPolicy);
+        var nodeWriteGroup = RequireConnectionPolicy(
+            RequirePolicy(group.MapGroup(string.Empty), options.Authorization.ReleaseExecutePolicy), options.Authorization.ConnectionManagementPolicy);
 
         readGroup.MapGet("/distribution/environments", async ([FromServices] CPDistribution.IDistributionEnvironmentApplicationService service, int pageNumber, int pageSize, CancellationToken cancellationToken)
             => Results.Ok(await service.GetAll(DistributionPaged(options, pageNumber, pageSize), cancellationToken)));
@@ -378,13 +389,13 @@ public static class EndpointRouteBuilderExtensions
         executeGroup.MapPut("/distribution/environments/{environmentId}", async (string environmentId, CPDistribution.UpsertDistributionEnvironmentInput input, [FromServices] CPDistribution.IDistributionEnvironmentApplicationService service, CancellationToken cancellationToken)
             => ApiEndpointResults.Created(await service.Upsert(input with { EnvironmentId = string.IsNullOrWhiteSpace(input.EnvironmentId) ? environmentId : input.EnvironmentId }, cancellationToken)));
 
-        readGroup.MapGet("/distribution/runtime-nodes", async ([FromServices] CPDistribution.IRuntimeNodeApplicationService service, int pageNumber, int pageSize, CancellationToken cancellationToken)
+        nodeReadGroup.MapGet("/distribution/runtime-nodes", async ([FromServices] CPDistribution.IRuntimeNodeApplicationService service, int pageNumber, int pageSize, CancellationToken cancellationToken)
             => Results.Ok(await service.GetAll(DistributionPaged(options, pageNumber, pageSize), cancellationToken)));
-        executeGroup.MapPost("/distribution/runtime-nodes", async (CPDistribution.UpsertRuntimeNodeInput input, [FromServices] CPDistribution.IRuntimeNodeApplicationService service, CancellationToken cancellationToken)
+        nodeWriteGroup.MapPost("/distribution/runtime-nodes", async (CPDistribution.UpsertRuntimeNodeInput input, [FromServices] CPDistribution.IRuntimeNodeApplicationService service, CancellationToken cancellationToken)
             => ApiEndpointResults.Created(await service.Upsert(input, cancellationToken)));
-        executeGroup.MapPut("/distribution/runtime-nodes/{runtimeNodeId}", async (string runtimeNodeId, CPDistribution.UpsertRuntimeNodeInput input, [FromServices] CPDistribution.IRuntimeNodeApplicationService service, CancellationToken cancellationToken)
+        nodeWriteGroup.MapPut("/distribution/runtime-nodes/{runtimeNodeId}", async (string runtimeNodeId, CPDistribution.UpsertRuntimeNodeInput input, [FromServices] CPDistribution.IRuntimeNodeApplicationService service, CancellationToken cancellationToken)
             => ApiEndpointResults.Created(await service.Upsert(input with { RuntimeNodeId = string.IsNullOrWhiteSpace(input.RuntimeNodeId) ? runtimeNodeId : input.RuntimeNodeId }, cancellationToken)));
-        executeGroup.MapPost("/distribution/runtime-nodes/{runtimeNodeId}/status", async (string runtimeNodeId, [FromBody] RuntimeNodeStatusRequest request, [FromServices] CPDistribution.IRuntimeNodeApplicationService service, CancellationToken cancellationToken)
+        nodeWriteGroup.MapPost("/distribution/runtime-nodes/{runtimeNodeId}/status", async (string runtimeNodeId, [FromBody] RuntimeNodeStatusRequest request, [FromServices] CPDistribution.IRuntimeNodeApplicationService service, CancellationToken cancellationToken)
             =>
             {
                 if (request is null)
@@ -395,21 +406,21 @@ public static class EndpointRouteBuilderExtensions
                 await service.SetStatus(runtimeNodeId, request.Status, cancellationToken);
                 return Results.NoContent();
             });
-        executeGroup.MapDelete("/distribution/runtime-nodes/{runtimeNodeId}", async (string runtimeNodeId, [FromServices] CPDistribution.IRuntimeNodeApplicationService service, CancellationToken cancellationToken)
+        nodeWriteGroup.MapDelete("/distribution/runtime-nodes/{runtimeNodeId}", async (string runtimeNodeId, [FromServices] CPDistribution.IRuntimeNodeApplicationService service, CancellationToken cancellationToken)
             => { await service.Delete(runtimeNodeId, cancellationToken); return Results.NoContent(); });
-        executeGroup.MapPost("/distribution/runtime-nodes/{runtimeNodeId}/credentials/generate", async (string runtimeNodeId, CredentialIssuerRequest request, [FromServices] CPDistribution.IRuntimeNodeConnectionApplicationService service, CancellationToken cancellationToken)
+        nodeWriteGroup.MapPost("/distribution/runtime-nodes/{runtimeNodeId}/credentials/generate", async (string runtimeNodeId, CredentialIssuerRequest request, [FromServices] CPDistribution.IRuntimeNodeConnectionApplicationService service, CancellationToken cancellationToken)
             => Results.Ok(await service.GenerateCredentialPackage(runtimeNodeId, request.IssuerBaseUrl, cancellationToken)));
-        executeGroup.MapPost("/distribution/runtime-nodes/credentials/import", async (CPDistribution.ImportRuntimeNodeCredentialPackageInput input, [FromServices] CPDistribution.IRuntimeNodeConnectionApplicationService service, CancellationToken cancellationToken)
+        nodeWriteGroup.MapPost("/distribution/runtime-nodes/credentials/import", async (CPDistribution.ImportRuntimeNodeCredentialPackageInput input, [FromServices] CPDistribution.IRuntimeNodeConnectionApplicationService service, CancellationToken cancellationToken)
             => { await service.ImportCredentialPackage(input, cancellationToken); return Results.NoContent(); });
-        executeGroup.MapPost("/distribution/runtime-nodes/{runtimeNodeId}/validate", async (string runtimeNodeId, [FromServices] CPDistribution.IRuntimeNodeConnectionApplicationService service, CancellationToken cancellationToken)
+        nodeWriteGroup.MapPost("/distribution/runtime-nodes/{runtimeNodeId}/validate", async (string runtimeNodeId, [FromServices] CPDistribution.IRuntimeNodeConnectionApplicationService service, CancellationToken cancellationToken)
             => Results.Ok(await service.ValidateConnection(runtimeNodeId, cancellationToken)));
 
         readGroup.MapGet("/distribution/artifacts", async ([FromServices] CPDistribution.IArtifactApplicationService service, int pageNumber, int pageSize, CancellationToken cancellationToken)
             => Results.Ok(await service.GetAll(DistributionPaged(options, pageNumber, pageSize), cancellationToken)));
         readGroup.MapGet("/distribution/releases", async ([FromServices] CPDistribution.IReleaseApplicationService service, int pageNumber, int pageSize, CancellationToken cancellationToken)
             => Results.Ok(await service.GetAll(DistributionPaged(options, pageNumber, pageSize), cancellationToken)));
-        executeGroup.MapPost("/distribution/releases", async (CPDistribution.CreateReleaseInput input, [FromServices] CPDistribution.IReleaseApplicationService service, CancellationToken cancellationToken)
-            => ApiEndpointResults.Created(await service.Create(input, cancellationToken)));
+        executeGroup.MapPost("/distribution/releases", async (CPDistribution.CreateReleaseInput input, ClaimsPrincipal user, [FromServices] CPDistribution.IReleaseApplicationService service, CancellationToken cancellationToken)
+            => ApiEndpointResults.Created(await service.Create(input with { RequestedBy = NormalizeActor(input.RequestedBy, user, "web-ui") }, cancellationToken)));
         readGroup.MapGet("/distribution/release-targets", async ([FromServices] CPDistribution.IReleaseTargetApplicationService service, int pageNumber, int pageSize, CancellationToken cancellationToken)
             => Results.Ok(await service.GetAll(DistributionPaged(options, pageNumber, pageSize), cancellationToken)));
         readGroup.MapGet("/distribution/release-targets/{releaseTargetId}/attempts", async (string releaseTargetId, [FromServices] CPDistribution.IReleaseTargetApplicationService service, CancellationToken cancellationToken)
@@ -439,47 +450,35 @@ public static class EndpointRouteBuilderExtensions
             PageSize = NormalizePageSize(options, pageSize)
         };
 
-    private static int NormalizePageNumber(int pageNumber) => pageNumber <= 0 ? 1 : pageNumber;
-
-    private static string NormalizeActor(ActorRequest request)
-        => string.IsNullOrWhiteSpace(request?.Actor) ? "api" : request.Actor;
-
-    private static string NormalizeActor(SetActiveRequest request, ClaimsPrincipal user)
+    private static RouteGroupBuilder RequireConnectionPolicy(RouteGroupBuilder group, string policy)
     {
-        if (user?.Identity?.IsAuthenticated == true)
-        {
-            var actor =
-                user.FindFirst("oid")?.Value ??
-                user.FindFirst(ClaimTypes.NameIdentifier)?.Value ??
-                user.FindFirst("sub")?.Value ??
-                user.Identity.Name;
-
-            if (!string.IsNullOrWhiteSpace(actor))
-            {
-                return actor;
-            }
-        }
-
-        return string.IsNullOrWhiteSpace(request?.Actor) ? "api" : request.Actor;
+        if (string.IsNullOrWhiteSpace(policy))
+            return group.RequireAuthorization(builder => builder.RequireAuthenticatedUser().RequireAssertion(_ => false));
+        return group.RequireAuthorization(policy).RequireAuthorization(builder => builder.RequireAuthenticatedUser());
     }
 
+    private static int NormalizePageNumber(int pageNumber) => pageNumber <= 0 ? 1 : pageNumber;
+
+    private static string NormalizeActor(SetActiveRequest request, ClaimsPrincipal user)
+        => NormalizeActor(request?.Actor, user);
+
     private static string NormalizeActor(ActorRequest request, ClaimsPrincipal user)
+        => NormalizeActor(request?.Actor, user);
+
+    private static string NormalizeActor(string submittedActor, ClaimsPrincipal user, string anonymousFallback = "api")
     {
-        if (user?.Identity?.IsAuthenticated == true)
-        {
-            var actor =
-                user.FindFirst("oid")?.Value ??
-                user.FindFirst(ClaimTypes.NameIdentifier)?.Value ??
-                user.FindFirst("sub")?.Value ??
-                user.Identity.Name;
+        var identity = user?.Identities.FirstOrDefault(candidate => candidate.IsAuthenticated);
+        if (identity is null)
+            return string.IsNullOrWhiteSpace(submittedActor) ? anonymousFallback : submittedActor;
 
-            if (!string.IsNullOrWhiteSpace(actor))
-            {
-                return actor;
-            }
-        }
+        var actor = identity.FindFirst("oid")?.Value
+            ?? identity.FindFirst(ClaimTypes.NameIdentifier)?.Value
+            ?? identity.FindFirst("sub")?.Value
+            ?? identity.Name;
+        if (string.IsNullOrWhiteSpace(actor) || actor.Length > 128 || actor.Any(char.IsControl))
+            throw new BadHttpRequestException("The signed-in identity does not provide a valid audit actor.", StatusCodes.Status403Forbidden);
 
-        return NormalizeActor(request);
+        return actor;
     }
 
     private static int NormalizePageSize(ControlPlaneRestApiOptions options, int pageSize)

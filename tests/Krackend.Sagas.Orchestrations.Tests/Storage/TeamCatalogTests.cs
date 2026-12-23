@@ -31,6 +31,8 @@ public sealed class TeamCatalogTests
         var result = await new SearchTeamMembersQueryHandler(members).Handle(new SearchTeamMembersQuery(teamId.ToString(), 2, 2, " Member "), default);
         Assert.Equal(5, result.TotalRows);
         Assert.Equal(new[] { "user-2", "user-3" }, result.Rows.Select(x => x.ExternalUserId));
+        Assert.All(result.Rows, member => Assert.Equal("ExternalUnverified", member.IdentityStatus));
+        Assert.All(result.Rows, member => Assert.Equal("External / unverified", member.IdentityStatusLabel));
         Assert.Equal("user-4", Assert.Single((await members.Search(teamId, 1, 25, "user-4")).Rows).ExternalUserId);
         Assert.Empty((await members.Search(teamId, 1, 25, "absent")).Rows);
     }

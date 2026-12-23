@@ -1,5 +1,6 @@
 @model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Security.Areas.OrchestratorSecurity.Pages.Teams.IndexModel
 
+<p class="text-muted small" role="note">Members are external identity references and are not directory verified. Adding a member does not confirm that the account exists or create a sign-in account.</p>
 <form method="post" asp-page-handler="AddMember" class="row g-2 mb-3" data-orchestrator-validate="true" data-orchestrator-busy="true" data-busy-title="Adding member" data-busy-message="Security is validating and storing the team member.">
     <input asp-for="MemberInput.TeamId" type="hidden" id="memberTeamIdInput" />
     <div class="col-md-5"><label for="memberExternalUserInput" class="z-form-label">External User Id</label><input asp-for="MemberInput.ExternalUserId" class="z-form-input" id="memberExternalUserInput" /></div>

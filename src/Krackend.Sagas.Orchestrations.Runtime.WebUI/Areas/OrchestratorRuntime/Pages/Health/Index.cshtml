@@ -7,6 +7,17 @@
     <link rel="stylesheet" href="/_content/Krackend.Sagas.Orchestrations.Runtime.WebUI/css/runtime-health.css" asp-append-version="true" />
 }
 
+@if (!Model.CanViewDiagnostics)
+{
+    <section aria-label="Runtime availability">
+        <h1>Runtime health</h1>
+        <p>Status: <strong>@Model.Summary.Status</strong></p>
+        <p>Observed: @Model.Summary.ObservedOnUtc.ToString("O")</p>
+        <p role="status">Additional diagnostics require permission. Contact your administrator for access.</p>
+    </section>
+}
+else
+{
 <section class="runtime-health" data-runtime-health data-snapshot-url="@Url.Page(null, "Snapshot")" data-history-url="@Url.Page(null, "History")" data-incidents-url="@Url.Page(null, "Incidents")">
     <section class="runtime-health-dashboard-grid">
         <article class="runtime-health-activity-panel">
@@ -143,5 +154,6 @@
         <div data-incident-detail></div>
     </dialog>
 </section>
+}
 
 @section Scripts { <script src="/_content/Krackend.Sagas.Orchestrations.Runtime.WebUI/js/orchestrator-runtime-health.js" asp-append-version="true"></script> }

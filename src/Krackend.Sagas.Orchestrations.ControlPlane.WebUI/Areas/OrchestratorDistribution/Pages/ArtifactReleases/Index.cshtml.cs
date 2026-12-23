@@ -72,7 +72,7 @@ public sealed class IndexModel : PageModel
             if (item is null) return NotFound("Artifact was not found.");
             return new JsonResult(new { displayName = item.OrchestrationDisplayName, artifactType = item.ArtifactType,
                 versionId = item.OrchestrationVersionId, versionNumber = item.VersionNumber, versionLabel = item.VersionLabel,
-                createdAt = item.CreatedAtUtc.ToString("yyyy-MM-dd HH:mm"), checksum = item.Checksum, payload = item.Payload });
+                createdAt = item.CreatedAtUtc.ToString("yyyy-MM-dd HH:mm"), actor = item.GetRecordedActor(), checksum = item.Checksum, payload = item.Payload });
         }
         catch (NotSupportedException)
         {

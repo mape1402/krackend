@@ -19,8 +19,11 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 /// <summary>Exercises the compiled lifecycle Razor route, forms and authenticated application over HTTP.</summary>
 public sealed class RuntimeArtifactLifecycleHttpTests
 {
-    [Fact]
-    public async Task LifecycleFormRequiresAntiforgeryAuthenticationAndExplicitConfirmation()
+    [Theory]
+    [InlineData("standard", "http-operator")]
+    [InlineData("mixed", "http-operator")]
+    [InlineData("oid", "http-object-id")]
+    public async Task LifecycleFormRequiresAntiforgeryAuthenticationAndExplicitConfirmation(string identityMode, string expectedActor)
     {
         var artifact = new RuntimeOrchestrationArtifact
         {
@@ -58,8 +61,15 @@ public sealed class RuntimeArtifactLifecycleHttpTests
         app.Use(async (http, next) =>
         {
             if (http.Request.Headers["Test-Authenticated"] == "true")
-                http.User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, "http-operator"),
-                    new Claim("operator", http.Request.Headers["Test-Operator"] == "false" ? "false" : "true") }, "test"));
+            {
+                var claims = new List<Claim> { new(ClaimTypes.NameIdentifier, "http-operator"),
+                    new("operator", http.Request.Headers["Test-Operator"] == "false" ? "false" : "true") };
+                if (identityMode == "oid") claims.Add(new Claim("oid", "http-object-id"));
+                var authenticated = new ClaimsIdentity(claims, "test");
+                http.User = identityMode == "mixed"
+                    ? new ClaimsPrincipal([new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "untrusted-identity")]), authenticated])
+                    : new ClaimsPrincipal(authenticated);
+            }
             await next();
         });
         app.MapRazorPages();
@@ -99,7 +109,7 @@ public sealed class RuntimeArtifactLifecycleHttpTests
         client.DefaultRequestHeaders.Remove("Test-Operator");
         using var accepted = await client.PostAsync(postUrl, new FormUrlEncodedContent(form));
         Assert.Equal(HttpStatusCode.Redirect, accepted.StatusCode);
-        Assert.Equal("http-operator", appliedActor);
+        Assert.Equal(expectedActor, appliedActor);
         await pull.Received(1).ApplyAsync("source", "target", Arg.Any<CancellationToken>());
     }
 }

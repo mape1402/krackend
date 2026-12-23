@@ -45,6 +45,7 @@ public static class ServiceCollectionExtensions
             ui.DefaultSchemaRegistryProviderKey = NormalizeSchemaRegistryProviderKey(options.DefaultSchemaRegistryProviderKey);
             ui.DistributionRoutePrefix = $"{adminRootPath}/distribution";
             ui.SecurityRoutePrefix = $"{adminRootPath}/security";
+            ui.ConnectionManagementPolicy = options.ConnectionManagementPolicy;
             ui.Theme.ApplyFrom(options.Theme);
         });
         services.AddOrchestratorControlPlaneApplication();
@@ -87,7 +88,11 @@ public static class ServiceCollectionExtensions
             ui.DefaultSchemaRegistryProviderKey = NormalizeSchemaRegistryProviderKey(options.DefaultSchemaRegistryProviderKey);
             ui.Theme.ApplyFrom(options.Theme);
         });
-        DistributionWebUIServices.AddOrchestratorDistributionWebUI(services, ui => ui.RoutePrefix = NormalizePrefix(options.DistributionRoutePrefix, "admin/distribution"));
+        DistributionWebUIServices.AddOrchestratorDistributionWebUI(services, ui =>
+        {
+            ui.RoutePrefix = NormalizePrefix(options.DistributionRoutePrefix, "admin/distribution");
+            ui.ConnectionManagementPolicy = options.ConnectionManagementPolicy;
+        });
         SecurityWebUIServices.AddOrchestratorSecurityWebUI(services, ui => ui.RoutePrefix = NormalizePrefix(options.SecurityRoutePrefix, "admin/security"));
         return services;
     }

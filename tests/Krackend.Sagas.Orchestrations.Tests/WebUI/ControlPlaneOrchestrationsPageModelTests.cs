@@ -21,6 +21,28 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneOrchestrationsPageModelTests
 {
+    [Theory]
+    [InlineData("RequestDeployment")]
+    [InlineData("RequestDeprecation")]
+    [InlineData("RequestArchive")]
+    public async Task VersionCatalogRequestsReviewAsTheAuthenticatedActor(string action)
+    {
+        var fixture = new Fixture();
+        var page = fixture.CreateDetailsPage();
+        page.PageContext = new Microsoft.AspNetCore.Mvc.RazorPages.PageContext
+        {
+            HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext
+            {
+                User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                    [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, "hydra-admin")], "host"))
+            }
+        };
+
+        Assert.IsType<RedirectToPageResult>(await page.OnPostVersionActionAsync("orch-1", "version-1", action));
+
+        await fixture.ReviewService.Received(1).Request(Arg.Is<RequestOrchestrationVersionReviewCommand>(x => x.RequestedBy == "hydra-admin"), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task IndexLoadsOnlyRequestedPageAndForwardsSearchAndSorting()
     {

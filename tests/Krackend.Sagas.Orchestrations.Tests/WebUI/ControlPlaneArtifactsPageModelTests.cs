@@ -14,6 +14,41 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneArtifactsPageModelTests
 {
     [Theory]
+    [InlineData("{\"actor\":\"hydra-admin\"}", "hydra-admin")]
+    [InlineData("{}", "Not recorded")]
+    [InlineData("not-json", "Not recorded")]
+    public async Task ArtifactDetailsDisplaysRecordedActorOrExplicitLegacyFallback(string metadata, string expected)
+    {
+        var fixture = new Fixture();
+        var id = Ulid.NewUlid().ToString();
+        fixture.Artifacts.GetById(id, Arg.Any<CancellationToken>()).Returns(new ArtifactModel
+        {
+            Id = id, OrchestrationDisplayName = "Sales", Payload = "{}", Metadata = metadata
+        });
+        var page = fixture.CreateDetailsPage();
+
+        Assert.IsType<PageResult>(await page.OnGetAsync(id));
+
+        Assert.Equal(expected, page.RecordedActor);
+    }
+
+    [Fact]
+    public async Task ArtifactDetailJsonIncludesTheRecordedActor()
+    {
+        var fixture = new Fixture();
+        var id = Ulid.NewUlid().ToString();
+        fixture.Artifacts.GetById(id, Arg.Any<CancellationToken>()).Returns(new ArtifactModel
+        {
+            Id = id, Metadata = """{"actor":"hydra-admin"}"""
+        });
+
+        var result = Assert.IsType<JsonResult>(await fixture.CreatePage().OnGetDetailsAsync(id));
+
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(result.Value));
+        Assert.Equal("hydra-admin", json.RootElement.GetProperty("actor").GetString());
+    }
+
+    [Theory]
     [InlineData("orchestration-version.new", "New version", "success")]
     [InlineData("orchestration-version.deprecated", "Deprecated", "warning")]
     [InlineData("orchestration-version.archived", "Archived", "danger")]

@@ -10,6 +10,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
+using System.Security.Claims;
+using Krackend.Sagas.Orchestrations.Runtime.WebUI;
 using RuntimeNodesPage = Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.DesignNodes.IndexModel;
 using RuntimeArtifactsPage = Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Artifacts.IndexModel;
 using TeamsPage = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Security.Areas.OrchestratorSecurity.Pages.Teams.IndexModel;
@@ -74,6 +76,7 @@ public sealed class RuntimePagingIntegrationTests
             .Returns(call => new RuntimeDesignNodePage([], 30, call.ArgAt<int>(0), call.ArgAt<int>(1)));
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
+        ConfigureNodeAuthorization(builder);
         builder.Services.AddSingleton(repository);
         builder.Services.AddSingleton(Substitute.For<IControlPlaneArtifactPullService>());
         builder.Services.AddSingleton(Substitute.For<IRuntimeDesignNodeConnectionService>());
@@ -81,6 +84,7 @@ public sealed class RuntimePagingIntegrationTests
             options.Conventions.AddAreaPageRoute("OrchestratorRuntime", "/DesignNodes/Index", "nodes"))
             .AddApplicationPart(typeof(RuntimeNodesPage).Assembly);
         await using var app = builder.Build();
+        SetNodePrincipal(app);
         app.MapRazorPages();
         await app.StartAsync();
 
@@ -99,6 +103,7 @@ public sealed class RuntimePagingIntegrationTests
             .Returns(call => new PendingArtifactPage { PageNumber = call.ArgAt<int>(1), TotalPages = 2, TotalRows = 30 });
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
+        ConfigureNodeAuthorization(builder);
         builder.Services.AddSingleton(Substitute.For<IRuntimeDesignNodeRepository>());
         builder.Services.AddSingleton(pull);
         builder.Services.AddSingleton(Substitute.For<IRuntimeDesignNodeConnectionService>());
@@ -106,6 +111,7 @@ public sealed class RuntimePagingIntegrationTests
             options.Conventions.AddAreaPageRoute("OrchestratorRuntime", "/DesignNodes/Index", "nodes"))
             .AddApplicationPart(typeof(RuntimeNodesPage).Assembly);
         await using var app = builder.Build();
+        SetNodePrincipal(app);
         app.MapRazorPages();
         await app.StartAsync();
 
@@ -115,6 +121,22 @@ public sealed class RuntimePagingIntegrationTests
         Assert.False(response.RootElement.GetProperty("hasMore").GetBoolean());
         await pull.Received(1).GetPendingPageAsync("example", 2, 25, Arg.Any<CancellationToken>());
     }
+
+    private static void ConfigureNodeAuthorization(WebApplicationBuilder builder)
+    {
+        builder.Services.AddAuthorization(options => options.AddPolicy("paging", policy => policy.RequireAuthenticatedUser()));
+        builder.Services.Configure<OrchestratorRuntimeWebUIOptions>(options =>
+        {
+            options.ConnectionManagementPolicy = "paging";
+            options.ManagePolicy = "paging";
+        });
+    }
+
+    private static void SetNodePrincipal(WebApplication app) => app.Use(async (context, next) =>
+    {
+        context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "paging-operator")], "paging"));
+        await next();
+    });
 
     [Fact]
     public async Task ArtifactListsAndHistoryBindPageFromQuery()

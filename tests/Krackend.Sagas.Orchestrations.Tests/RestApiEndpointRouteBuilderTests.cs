@@ -295,9 +295,6 @@ public sealed class RestApiEndpointRouteBuilderTests
         Assert.Equal(12, securityPaged.PageSize);
         Assert.Equal(4, clampedSecurityPaged.PageNumber);
         Assert.Equal(20, clampedSecurityPaged.PageSize);
-        Assert.Equal("api", InvokeControlPlanePrivate<string>("NormalizeActor", [typeof(ActorRequest)], [null]));
-        Assert.Equal("api", InvokeControlPlanePrivate<string>("NormalizeActor", [typeof(ActorRequest)], [new ActorRequest { Actor = " " }]));
-        Assert.Equal("mario", InvokeControlPlanePrivate<string>("NormalizeActor", [typeof(ActorRequest)], [new ActorRequest { Actor = "mario" }]));
         Assert.Equal("api", InvokeControlPlanePrivate<string>(
             "NormalizeActor",
             [typeof(SetActiveRequest), typeof(ClaimsPrincipal)],
@@ -326,10 +323,6 @@ public sealed class RestApiEndpointRouteBuilderTests
             "NormalizeActor",
             [typeof(SetActiveRequest), typeof(ClaimsPrincipal)],
             [new SetActiveRequest { Actor = "body-actor" }, CreateUser((ClaimTypes.Name, "identity-name"))]));
-        Assert.Equal("body-actor", InvokeControlPlanePrivate<string>(
-            "NormalizeActor",
-            [typeof(SetActiveRequest), typeof(ClaimsPrincipal)],
-            [new SetActiveRequest { Actor = "body-actor" }, CreateUser(("oid", " "))]));
         Assert.Equal("name-id", InvokeControlPlanePrivate<string>(
             "NormalizeActor",
             [typeof(ActorRequest), typeof(ClaimsPrincipal)],
@@ -342,10 +335,6 @@ public sealed class RestApiEndpointRouteBuilderTests
             "NormalizeActor",
             [typeof(ActorRequest), typeof(ClaimsPrincipal)],
             [new ActorRequest { Actor = "body-actor" }, CreateUser((ClaimTypes.Name, "identity-name"))]));
-        Assert.Equal("body-actor", InvokeControlPlanePrivate<string>(
-            "NormalizeActor",
-            [typeof(ActorRequest), typeof(ClaimsPrincipal)],
-            [new ActorRequest { Actor = "body-actor" }, CreateUser(("oid", " "))]));
         Assert.Equal("api", InvokeControlPlanePrivate<string>(
             "NormalizeActor",
             [typeof(ActorRequest), typeof(ClaimsPrincipal)],
@@ -387,7 +376,11 @@ public sealed class RestApiEndpointRouteBuilderTests
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, detailed.StatusCode);
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, ready.StatusCode);
         Assert.Equal(StatusCodes.Status200OK, live.StatusCode);
-        Assert.Contains("dispatch backlog is stalled", detailed.Body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("dispatch backlog is stalled", detailed.Body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("backlog:dispatch", ready.Body, StringComparison.OrdinalIgnoreCase);
+        using var summary = JsonDocument.Parse(detailed.Body);
+        Assert.Equal("Unhealthy", summary.RootElement.GetProperty("status").GetString());
+        Assert.Equal(2, summary.RootElement.EnumerateObject().Count());
     }
 
     [Fact]
@@ -895,6 +888,11 @@ public sealed class RestApiEndpointRouteBuilderTests
         Assert.Equal(StatusCodes.Status204NoContent, imported.StatusCode);
         Assert.Equal(StatusCodes.Status200OK, validation.StatusCode);
         Assert.Equal(StatusCodes.Status200OK, sources.StatusCode);
+        using var sourceJson = JsonDocument.Parse(sources.Body);
+        Assert.Equal(3, sourceJson.RootElement[0].EnumerateObject().Count());
+        Assert.DoesNotContain("protectedSecret", sources.Body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("clientId", sources.Body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("endpointBaseUri", sources.Body, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(StatusCodes.Status200OK, pending.StatusCode);
         Assert.Equal(StatusCodes.Status200OK, applied.StatusCode);
         Assert.NotNull(createdNode);
@@ -912,7 +910,9 @@ public sealed class RestApiEndpointRouteBuilderTests
         Assert.Contains("Connected", validation.Body, StringComparison.Ordinal);
         Assert.Contains("Control Plane", sources.Body, StringComparison.Ordinal);
         Assert.Contains("sales.sale.created", pending.Body, StringComparison.Ordinal);
-        Assert.Contains("Applied", applied.Body, StringComparison.Ordinal);
+        using var appliedJson = JsonDocument.Parse(applied.Body);
+        Assert.True(appliedJson.RootElement.GetProperty("accepted").GetBoolean());
+        Assert.Equal("Release request accepted.", appliedJson.RootElement.GetProperty("message").GetString());
 
         await designNodeRepository.Received(1).SetStatusAsync(designNodeId, RuntimeDesignNodeStatus.Enabled, Arg.Any<CancellationToken>());
         await designNodeRepository.Received(1).SetEnabledAsync(designNodeId, false, Arg.Any<CancellationToken>());

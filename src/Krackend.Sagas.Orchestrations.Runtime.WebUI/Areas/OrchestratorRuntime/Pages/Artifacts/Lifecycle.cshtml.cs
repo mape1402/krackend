@@ -1,7 +1,7 @@
 using Krackend.Sagas.Orchestrations.Runtime.Distribution;
+using Krackend.Sagas.Orchestrations.WebUI.Shell.Authentication;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 
@@ -25,7 +25,7 @@ public sealed class LifecycleModel : PageModel
 
     private async Task<IActionResult> CheckOperatorAsync()
     {
-        if (User.Identity?.IsAuthenticated != true) return StatusCode(401, "Sign in before managing lifecycle changes.");
+        if (!User.Identities.Any(identity => identity.IsAuthenticated)) return StatusCode(401, "Sign in before managing lifecycle changes.");
         if (string.IsNullOrWhiteSpace(_options.ManagePolicy))
             return StatusCode(403, "Lifecycle management requires the host's configured operator policy.");
         return (await _authorization.AuthorizeAsync(User, null, _options.ManagePolicy)).Succeeded
@@ -70,17 +70,16 @@ public sealed class LifecycleModel : PageModel
         string releaseTargetId, long expectedGeneration, bool confirmed, int pendingPage = 1,
         CancellationToken cancellationToken = default)
     {
-        var actor = User.Identity?.IsAuthenticated == true
-            ? User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value ?? User.Identity.Name
-            : null;
-        if (string.IsNullOrWhiteSpace(actor))
-            return StatusCode(401, "Sign in before applying a lifecycle change.");
         var denied = await CheckOperatorAsync();
         if (denied is not null) return denied;
+        string actor;
+        try { actor = User.GetOrchestratorActor(); }
+        catch (InvalidOperationException)
+        { return StatusCode(403, "The signed-in identity does not provide a valid audit actor."); }
         try
         {
-            var result = await _lifecycle.ApplyAsync(artifactId, sourceKey, releaseTargetId,
-                expectedGeneration, confirmed, pendingPage, cancellationToken, actor);
+            var result = (await _lifecycle.ApplyAsync(artifactId, sourceKey, releaseTargetId,
+                expectedGeneration, confirmed, pendingPage, cancellationToken, actor)).ToPublicResult();
             Outcome = result.Accepted ? $"The lifecycle change was accepted ({result.Status}). Review the current ingress state and history."
                 : result.Message;
             return RedirectToPage("./Detail", new { artifactId, view = "ingresses" });

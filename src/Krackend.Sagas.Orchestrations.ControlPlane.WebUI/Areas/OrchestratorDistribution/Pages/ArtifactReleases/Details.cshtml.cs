@@ -29,6 +29,15 @@ public sealed class DetailsModel : PageModel
     public OrchestrationRoadmap Roadmap => Roadmaps?.Forward;
     public string PrettyPayload { get; private set; } = "{}";
     public string PreviewMessage { get; private set; } = string.Empty;
+    /// <summary>Gets the recorded artifact actor, with an explicit legacy-data fallback.</summary>
+    public string RecordedActor
+    {
+        get
+        {
+            var actor = Artifact.GetRecordedActor();
+            return string.IsNullOrEmpty(actor) ? "Not recorded" : actor;
+        }
+    }
 
     public async Task<IActionResult> OnGetAsync(string artifactId, CancellationToken cancellationToken = default)
     {

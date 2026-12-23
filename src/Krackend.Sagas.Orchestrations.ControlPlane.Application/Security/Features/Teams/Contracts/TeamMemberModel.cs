@@ -5,6 +5,12 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
 /// </summary>
 public sealed class TeamMemberModel
 {
+    /// <summary>Gets the identity assurance of external references without a directory verification provider.</summary>
+    public string IdentityStatus => "ExternalUnverified";
+
+    /// <summary>Gets the explicit member identity assurance shown to operators.</summary>
+    public string IdentityStatusLabel => "External / unverified";
+
     /// <summary>
     /// Gets or sets team member id.
     /// </summary>
