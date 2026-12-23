@@ -1,3 +1,4 @@
+using Krackend.Sagas.Orchestrations.WebUI.Shell.Authentication;
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -200,7 +201,7 @@ public sealed class DetailsModel : PageModel
 
     public async Task<IActionResult> OnPostTransitionVersionAsync(string orchestrationId, string versionId, string action, CancellationToken cancellationToken = default)
     {
-        const string actor = "web-ui";
+        var actor = User.GetOrchestratorActor();
         ModelState.Clear();
 
         try

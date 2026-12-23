@@ -82,6 +82,21 @@
                 <div><dt>Version state</dt><dd>@Model.Version?.Status</dd></div>
                 <div><dt>Requested by</dt><dd>@Model.Review?.RequestedBy</dd></div>
                 <div><dt>Requested</dt><dd>@Model.Review?.RequestedOnUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</dd></div>
+                @if (!string.IsNullOrWhiteSpace(Model.Review?.DecidedBy))
+                {
+                    <div><dt>Decided by</dt><dd>@Model.Review.DecidedBy</dd></div>
+                    <div><dt>Decided</dt><dd>@Model.Review.DecidedOnUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</dd></div>
+                }
+                @if (!string.IsNullOrWhiteSpace(Model.Review?.AppliedBy))
+                {
+                    <div><dt>Applied by</dt><dd>@Model.Review.AppliedBy</dd></div>
+                    <div><dt>Applied</dt><dd>@Model.Review.AppliedOnUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</dd></div>
+                }
+                @if (!string.IsNullOrWhiteSpace(Model.Review?.AbortedBy))
+                {
+                    <div><dt>Aborted by</dt><dd>@Model.Review.AbortedBy</dd></div>
+                    <div><dt>Aborted</dt><dd>@Model.Review.AbortedOnUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</dd></div>
+                }
                 @if (!string.IsNullOrWhiteSpace(Model.Review?.RejectionComment))
                 {
                     <div class="od-review-metadata-wide"><dt>Rejection comment</dt><dd>@Model.Review.RejectionComment</dd></div>

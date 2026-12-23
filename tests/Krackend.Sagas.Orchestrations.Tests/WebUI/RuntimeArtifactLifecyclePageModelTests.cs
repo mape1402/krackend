@@ -20,6 +20,36 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 /// <summary>Verifies authenticated lifecycle application and recovery without repeating committed changes.</summary>
 public sealed class RuntimeArtifactLifecyclePageModelTests
 {
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("operator\nforged")]
+    [InlineData("oversized")]
+    public async Task InvalidAuthenticatedActorIsDeniedBeforeLifecycleServiceEffects(string actor)
+    {
+        var fixture = new Fixture();
+        actor = actor == "oversized" ? new string('a', 129) : actor;
+        fixture.Page.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("oid", actor)], "test"));
+
+        Assert.Equal(403, Assert.IsType<ObjectResult>(await fixture.Apply()).StatusCode);
+
+        Assert.Empty(fixture.Pull.ReceivedCalls());
+        Assert.Null(fixture.Context.ActorId);
+    }
+
+    [Fact]
+    public async Task RejectedLifecycleDoesNotForwardPrivateDiagnosticMessages()
+    {
+        var fixture = new Fixture();
+        var result = new RuntimeArtifactDeploymentResult { Accepted = false, Status = "Rejected", Message = "internal-canary-diagnostic" };
+        fixture.Pull.ApplyAsync("source", "target", Arg.Any<CancellationToken>()).Returns(result);
+
+        Assert.IsType<RedirectToPageResult>(await fixture.Apply());
+
+        Assert.DoesNotContain("internal-canary", fixture.Page.Outcome);
+        Assert.Equal("internal-canary-diagnostic", result.Message);
+    }
+
     [Fact]
     public async Task AuthenticatedNonOperatorCannotApplyOrConfirm()
     {

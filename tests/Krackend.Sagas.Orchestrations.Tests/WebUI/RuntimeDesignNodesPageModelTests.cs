@@ -67,6 +67,10 @@ public sealed class RuntimeDesignNodesPageModelTests
         Assert.IsType<BadRequestObjectResult>(await page.OnPostApplyReleaseJsonAsync("", "target"));
         var success = Assert.IsType<JsonResult>(await page.OnPostApplyReleaseJsonAsync("design", "target"));
         Assert.Contains("\"acknowledgementPending\":false", System.Text.Json.JsonSerializer.Serialize(success.Value));
+        deployment.Message = "internal-canary endpoint";
+        var redacted = Assert.IsType<JsonResult>(await page.OnPostApplyReleaseJsonAsync("design", "target"));
+        Assert.DoesNotContain("internal-canary", System.Text.Json.JsonSerializer.Serialize(redacted.Value));
+        Assert.Equal("internal-canary endpoint", deployment.Message);
         pull.ApplyResult = new RuntimeArtifactDeploymentResult { Accepted = false, Status = "Rejected", Message = "Invalid artifact" };
         var rejected = Assert.IsType<JsonResult>(await page.OnPostApplyReleaseJsonAsync("design", "target"));
         Assert.Contains("\"Accepted\":false", System.Text.Json.JsonSerializer.Serialize(rejected.Value));

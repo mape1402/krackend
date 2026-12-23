@@ -2,6 +2,7 @@ using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.Contracts.Events;
 using Krackend.Sagas.Orchestrations.ControlPlane.Distribution.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Distribution.Storage;
+using System.Text.Json.Nodes;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Distribution;
 
@@ -36,22 +37,22 @@ public sealed class ArtifactPublicationApplicationService : IArtifactPublication
     /// <inheritdoc />
     public async Task PublishDeployment(OrchestrationVersionDeployedEvent deployment, CancellationToken cancellationToken = default)
     {
-        await GetOrCreateArtifact(_deploymentBuilder.Build(deployment), cancellationToken);
+        await GetOrCreateArtifact(_deploymentBuilder.Build(deployment), deployment.Actor, cancellationToken);
     }
 
     /// <inheritdoc />
     public async Task PublishDeprecation(OrchestrationVersionDeprecatedEvent deprecation, CancellationToken cancellationToken = default)
     {
-        await GetOrCreateArtifact(_deprecationBuilder.Build(deprecation), cancellationToken);
+        await GetOrCreateArtifact(_deprecationBuilder.Build(deprecation), deprecation.Actor, cancellationToken);
     }
 
     /// <inheritdoc />
     public async Task PublishArchive(OrchestrationVersionArchivedEvent archive, CancellationToken cancellationToken = default)
     {
-        await GetOrCreateArtifact(_archiveBuilder.Build(archive), cancellationToken);
+        await GetOrCreateArtifact(_archiveBuilder.Build(archive), archive.Actor, cancellationToken);
     }
 
-    private async Task<Artifact> GetOrCreateArtifact(Artifact candidate, CancellationToken cancellationToken)
+    private async Task<Artifact> GetOrCreateArtifact(Artifact candidate, string actor, CancellationToken cancellationToken)
     {
         Validate(candidate);
 
@@ -64,6 +65,15 @@ public sealed class ArtifactPublicationApplicationService : IArtifactPublication
         {
             return existing;
         }
+
+        // Keep event provenance outside the immutable execution payload/checksum.
+        // A replay keeps the existing artifact and its original actor unchanged.
+        var metadata = string.IsNullOrWhiteSpace(candidate.Metadata)
+            ? new JsonObject()
+            : JsonNode.Parse(candidate.Metadata) as JsonObject
+                ?? throw new InvalidOperationException("Artifact metadata must be a JSON object.");
+        metadata["actor"] = string.IsNullOrWhiteSpace(actor) ? null : actor;
+        candidate.Metadata = metadata.ToJsonString();
 
         await _artifactRepository.Create(candidate, cancellationToken);
         return candidate;

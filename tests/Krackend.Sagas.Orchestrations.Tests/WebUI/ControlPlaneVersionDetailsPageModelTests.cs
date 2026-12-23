@@ -18,12 +18,34 @@ using Microsoft.Extensions.Options;
 using NSubstitute;
 using System.Reflection;
 using System.Text.Json;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
 using VersionDetailsModel = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.OrchestrationVersions.DetailsModel;
 
 namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    [Theory]
+    [InlineData("RequestDeployment")]
+    [InlineData("RequestDeprecation")]
+    [InlineData("RequestArchive")]
+    public async Task VersionEditorRequestsReviewAsTheAuthenticatedActor(string action)
+    {
+        var context = CreateContext();
+        context.Page.PageContext = new PageContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "hydra-admin")], "host"))
+            }
+        };
+
+        Assert.IsType<RedirectToPageResult>(await context.Page.OnPostTransitionVersionAsync("orch-1", "version-1", action));
+
+        await context.ReviewService.Received(1).Request(Arg.Is<RequestOrchestrationVersionReviewCommand>(x => x.RequestedBy == "hydra-admin"), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public void ConditionExpressionHandlesMissingUnsupportedAndDslConfigurations()
     {

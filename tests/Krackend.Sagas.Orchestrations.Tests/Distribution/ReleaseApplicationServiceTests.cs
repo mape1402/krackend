@@ -12,6 +12,19 @@ namespace Krackend.Sagas.Orchestrations.Tests.Distribution;
 public sealed class ReleaseApplicationServiceTests
 {
     [Fact]
+    public async Task CreateRecordsResolvedRequesterInTheStoredRelease()
+    {
+        var artifact = Artifact("sales.sale.created");
+        var node = RuntimeNode(DistributionMode.DesignPublishesToRuntime);
+        var state = CreateState(artifact, node);
+
+        await state.CreateService().Create(new CreateReleaseInput(
+            artifact.Id.ToString(), "signed-in-user", "Direct", [node.Id.ToString()], "audit verification"));
+
+        Assert.Equal("signed-in-user", Assert.Single(state.CreatedReleases).RequestedBy);
+    }
+
+    [Fact]
     public async Task CreateBuildsReleaseAndTargetsForEachAllowedRuntimeNode()
     {
         var artifact = Artifact("sales.sale.created");

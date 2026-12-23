@@ -22,6 +22,7 @@
         <div class="od-control-plane-artifact-meta">
             <dl>
                 <div><dt>Created</dt><dd>@Model.Artifact.CreatedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</dd></div>
+                <div><dt>Applied by</dt><dd>@Model.RecordedActor</dd></div>
                 <div><dt>Checksum</dt><dd title="@Model.Artifact.Checksum">@Model.Artifact.Checksum</dd></div>
             </dl>
             <button type="button" class="od-artifact-json-open" data-artifact-json-open aria-haspopup="dialog">
