@@ -66,7 +66,8 @@
                                                class="z-form-input"
                                                data-schema-contract-key="true"
                                                data-schema-contract-kind="CommandRequest"
-                                               data-schema-version-target="NewTask_HttpSchemaContractVersion" />
+                                               data-schema-version-target="NewTask_HttpSchemaContractVersion" aria-describedby="@(Html.IdFor(model => model.NewTask.HttpSchemaContractKey))-reference-notice" />
+                                        <p id="@(Html.IdFor(model => model.NewTask.HttpSchemaContractKey))-reference-notice" class="form-text mb-0" data-binding-reference-warning="schema">External contract reference. An unavailable or unconfigured lookup leaves it unverified. Confirm its key, version and provider before activation.</p>
                                     </div>
                                     <div class="col-md-4">
                                         <label asp-for="NewTask.HttpSchemaContractVersion" class="z-form-label">Contract version</label>
@@ -83,7 +84,8 @@
                                     </div>
                                     <div class="col-md-6">
                                         <label asp-for="NewTask.MessagingTopic" class="z-form-label">Topic</label>
-                                        <input asp-for="NewTask.MessagingTopic" class="z-form-input" />
+                                        <input asp-for="NewTask.MessagingTopic" class="z-form-input" aria-describedby="@(Html.IdFor(model => model.NewTask.MessagingTopic))-reference-notice" />
+                                        <p id="@(Html.IdFor(model => model.NewTask.MessagingTopic))-reference-notice" class="form-text mb-0" data-binding-reference-warning="topic">External broker destination. Existence is unverified here. Confirm the topic, routing scope and broker before activation.</p>
                                     </div>
                                     <div class="col-md-2">
                                         <label asp-for="NewTask.MessagingVersion" class="z-form-label">Version</label>
@@ -99,7 +101,8 @@
                                                class="z-form-input"
                                                data-schema-contract-key="true"
                                                data-schema-contract-kind="Command"
-                                               data-schema-version-target="NewTask_MessagingSchemaContractVersion" />
+                                               data-schema-version-target="NewTask_MessagingSchemaContractVersion" aria-describedby="@(Html.IdFor(model => model.NewTask.MessagingSchemaContractKey))-reference-notice" />
+                                        <p id="@(Html.IdFor(model => model.NewTask.MessagingSchemaContractKey))-reference-notice" class="form-text mb-0" data-binding-reference-warning="schema">External contract reference. An unavailable or unconfigured lookup leaves it unverified. Confirm its key, version and provider before activation.</p>
                                     </div>
                                     <div class="col-md-4">
                                         <label asp-for="NewTask.MessagingSchemaContractVersion" class="z-form-label">Command version</label>
@@ -306,7 +309,8 @@
                                                    class="z-form-input"
                                                    data-schema-contract-key="true"
                                                    data-schema-contract-kind="CommandRequest"
-                                                   data-schema-version-target="NewTask_CompensationHttpSchemaContractVersion" />
+                                                   data-schema-version-target="NewTask_CompensationHttpSchemaContractVersion" aria-describedby="@(Html.IdFor(model => model.NewTask.CompensationHttpSchemaContractKey))-reference-notice" />
+                                            <p id="@(Html.IdFor(model => model.NewTask.CompensationHttpSchemaContractKey))-reference-notice" class="form-text mb-0" data-binding-reference-warning="schema">External contract reference. An unavailable or unconfigured lookup leaves it unverified. Confirm its key, version and provider before activation.</p>
                                         </div>
                                         <div class="col-md-4">
                                             <label asp-for="NewTask.CompensationHttpSchemaContractVersion" class="z-form-label">Contract version</label>
@@ -323,7 +327,8 @@
                                         </div>
                                         <div class="col-md-6">
                                             <label asp-for="NewTask.CompensationMessagingTopic" class="z-form-label">Topic</label>
-                                            <input asp-for="NewTask.CompensationMessagingTopic" class="z-form-input" />
+                                            <input asp-for="NewTask.CompensationMessagingTopic" class="z-form-input" aria-describedby="@(Html.IdFor(model => model.NewTask.CompensationMessagingTopic))-reference-notice" />
+                                            <p id="@(Html.IdFor(model => model.NewTask.CompensationMessagingTopic))-reference-notice" class="form-text mb-0" data-binding-reference-warning="topic">External broker destination. Existence is unverified here. Confirm the topic, routing scope and broker before activation.</p>
                                         </div>
                                         <div class="col-md-2">
                                             <label asp-for="NewTask.CompensationMessagingVersion" class="z-form-label">Version</label>
@@ -339,7 +344,8 @@
                                                    class="z-form-input"
                                                    data-schema-contract-key="true"
                                                    data-schema-contract-kind="Command"
-                                                   data-schema-version-target="NewTask_CompensationMessagingSchemaContractVersion" />
+                                                   data-schema-version-target="NewTask_CompensationMessagingSchemaContractVersion" aria-describedby="@(Html.IdFor(model => model.NewTask.CompensationMessagingSchemaContractKey))-reference-notice" />
+                                            <p id="@(Html.IdFor(model => model.NewTask.CompensationMessagingSchemaContractKey))-reference-notice" class="form-text mb-0" data-binding-reference-warning="schema">External contract reference. An unavailable or unconfigured lookup leaves it unverified. Confirm its key, version and provider before activation.</p>
                                         </div>
                                         <div class="col-md-4">
                                             <label asp-for="NewTask.CompensationMessagingSchemaContractVersion" class="z-form-label">Command version</label>
