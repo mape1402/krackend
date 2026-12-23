@@ -1707,7 +1707,12 @@
                     && result.activationApplied.hasRelations === (sent.relations.length > 0)
                     && result.activationApplied.relationCount === sent.relations.length
                     && Array.isArray(result.activationApplied.policies) && result.activationApplied.policies.length === sent.relations.length
-                    && result.activationApplied.policies.every(policy => policy === sent.activationPolicy);
+                    && result.activationApplied.policies.every(policy => policy === sent.activationPolicy)
+                    && result.groupApplied?.contract === 'compensation-task-group-v1'
+                    && result.groupApplied.id === result.id && result.groupApplied.stageId === applied.stageId
+                    && result.groupApplied.versionId === applied.versionId
+                    && result.groupApplied.parallelGroupId === sent.parallelGroupId
+                    && result.groupApplied.executionMode === (sent.parallelGroupId ? 'Parallel' : 'Sequential');
             });
         }, 'compensation'));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);

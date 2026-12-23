@@ -1,7 +1,8 @@
 # Modern editor footer JSON responses
 
-The relation activation controls receipt in designer-compensation-task-activation.md
-brings the combined current client requirement to thirteen, including delay in
+The group membership receipt in designer-compensation-task-group.md brings the
+combined current client requirement to fourteen, including activation in
+designer-compensation-task-activation.md and delay in
 designer-compensation-task-timeout-reconcile-delay.md, controls in
 designer-compensation-task-timeout-reconcile-controls.md and action/wait in
 designer-compensation-task-timeout-response.md. Reconcile codes remain separate.

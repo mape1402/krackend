@@ -19,10 +19,11 @@ unchanged. Legacy server case-insensitive parsing, unknown-to-AnyCompleted
 fallback and numeric enum behavior remain; the modern active control rejects
 unsupported selections before a possible write.
 
-All thirteen current bounded client receipts are required. Older or mismatched
+Group membership is independently acknowledged in designer-compensation-task-group.md.
+All fourteen current bounded client receipts are required. Older or mismatched
 responses retain drafts and possible-write reload/reconciliation without
 projection, close, success or automatic retry. Every activation member is tested
-independently with the other twelve valid receipts. Policy arrays must be arrays
+independently with the other thirteen valid receipts. Policy arrays must be arrays
 with the exact count and matching values; a mixed row cannot be silently accepted.
 Existing pending/context/owner, strict JSON, newer-field and projection/history
 fences remain. This is not whole-form captured clean acknowledgement.
@@ -36,8 +37,8 @@ and inconsistent arrays. The default compensation-task callback fixture now
 matches an empty initial relation list rather than an unparsed target string.
 
 This receipt qualifies activation controls and relation count, not the identities,
-membership or ordering of relation targets, parallel-group membership or placement.
-Those remain separate scopes. These controlled ports do not prove activation
+membership or ordering of relation targets, or placement. Group membership has
+its separate receipt above. These controlled ports do not prove activation
 execution, real HTTP/provider/database/native/assistive behavior, QA/UAT, human
 acceptance, transactionality or absence of partial effects. Reconcile and ordinary
 retry-code client contracts, other remaining fields, session baseline and dirty

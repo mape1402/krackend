@@ -2014,6 +2014,11 @@ public sealed class DetailsModel : PageModel
             contract = "compensation-task-activation-v1", applied.id, applied.stageId, applied.versionId,
             hasRelations = activationPolicies.Length > 0, relationCount = activationPolicies.Length, policies = activationPolicies
         };
+        var groupApplied = new
+        {
+            contract = "compensation-task-group-v1", applied.id, applied.stageId, applied.versionId,
+            parallelGroupId = task.ParallelGroupId?.ToString() ?? string.Empty, executionMode = task.ExecutionMode.ToString()
+        };
         var validationApplied = new
         {
             contract = "compensation-task-validation-v1", applied.id, applied.stageId, applied.versionId,
@@ -2025,7 +2030,7 @@ public sealed class DetailsModel : PageModel
             responseValidationErrorCode = messagingConfiguration.ResponseValidation?.ErrorCode ?? string.Empty
         };
         await _compensationPlanRepository.Upsert(plan, cancellationToken);
-        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied, validationApplied, messagingApplied, retryApplied, retryDelayApplied, retryCodesApplied, timeoutApplied, timeoutBehaviorApplied, timeoutResponseApplied, timeoutReconcileApplied, timeoutReconcileDelayApplied, activationApplied });
+        return new JsonResult(new { success = true, id = applied.id, applied, gateApplied, executionApplied, validationApplied, messagingApplied, retryApplied, retryDelayApplied, retryCodesApplied, timeoutApplied, timeoutBehaviorApplied, timeoutResponseApplied, timeoutReconcileApplied, timeoutReconcileDelayApplied, activationApplied, groupApplied });
     }
 
     /// <summary>Creates a parallel lane in one compensation stage.</summary>

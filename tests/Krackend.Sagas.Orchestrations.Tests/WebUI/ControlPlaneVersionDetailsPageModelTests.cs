@@ -26,6 +26,89 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    /// <summary>Declares the built group and execution mode when creating, moving or ungrouping a task.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task CompensationTaskDeclaresItsBuiltGroup(bool editing, bool grouped)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var previous = new CompensationParallelGroupDefinition { Id = Id.New(), CompensationStageDefinitionId = stage.Id };
+        var selected = new CompensationParallelGroupDefinition { Id = Id.New(), CompensationStageDefinitionId = stage.Id };
+        stage.ParallelGroups.AddRange([previous, selected]);
+        var task = editing ? CreateCompensationTask(stage, "old", previous.Id) : null;
+        var other = CreateCompensationTask(stage, "other", previous.Id);
+        var context = CreateCompensationContext(plan);
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            TaskId = task?.Id.ToString() ?? "", Key = "recovery.key", Topic = "commands.recover",
+            ParallelGroupId = grouped ? selected.Id.ToString() : ""
+        }));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("groupApplied");
+        Assert.Equal(6, applied.EnumerateObject().Count());
+        Assert.Equal("compensation-task-group-v1", applied.GetProperty("contract").GetString());
+        Assert.Equal(document.RootElement.GetProperty("id").GetString(), applied.GetProperty("id").GetString());
+        Assert.Equal(stage.Id.ToString(), applied.GetProperty("stageId").GetString());
+        Assert.Equal(plan.OrchestrationVersionId.ToString(), applied.GetProperty("versionId").GetString());
+        Assert.Equal(grouped ? selected.Id.ToString() : "", applied.GetProperty("parallelGroupId").GetString());
+        Assert.Equal(grouped ? "Parallel" : "Sequential", applied.GetProperty("executionMode").GetString());
+        var saved = Assert.Single(stage.TaskDefinitions.Where(item => item.Key == "recovery.key"));
+        Assert.Equal(grouped ? selected.Id : (Id?)null, saved.ParallelGroupId);
+        Assert.Equal(grouped ? TaskExecutionMode.Parallel : TaskExecutionMode.Sequential, saved.ExecutionMode);
+        Assert.Equal(previous.Id, other.ParallelGroupId);
+    }
+
+    /// <summary>Retains captured group membership when the request and repository mutate after an await.</summary>
+    [Fact]
+    public async Task CompensationTaskGroupReceiptRetainsItsCapturedScopeAcrossAwaits()
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var group = new CompensationParallelGroupDefinition { Id = Id.New(), CompensationStageDefinitionId = stage.Id };
+        stage.ParallelGroups.Add(group);
+        var request = new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", ParallelGroupId = group.Id.ToString()
+        };
+        var context = CreateCompensationContext(plan);
+        context.CompensationPlanRepository.GetByVersionId(plan.OrchestrationVersionId, Arg.Any<CancellationToken>()).Returns(_ =>
+        { request.ParallelGroupId = ""; return Task.FromResult(plan); });
+        context.CompensationPlanRepository.Upsert(plan, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            var task = Assert.Single(stage.TaskDefinitions);
+            task.ParallelGroupId = null; task.ExecutionMode = TaskExecutionMode.Sequential;
+            return Task.CompletedTask;
+        });
+        var result = Assert.IsType<JsonResult>(await context.Page.OnPostSaveCompensationTaskAsync(request));
+        using var document = JsonSerializer.SerializeToDocument(result.Value);
+        var applied = document.RootElement.GetProperty("groupApplied");
+        Assert.Equal(group.Id.ToString(), applied.GetProperty("parallelGroupId").GetString());
+        Assert.Equal("Parallel", applied.GetProperty("executionMode").GetString());
+    }
+
+    /// <summary>Does not issue a group receipt for a missing group or one owned by another stage.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CompensationTaskRejectsAGroupOutsideItsStage(bool groupExistsElsewhere)
+    {
+        var plan = CreateCompensationPlan(); var stage = CreateCompensationStage(plan, "rollback", 0);
+        var otherStage = CreateCompensationStage(plan, "other", 1);
+        var group = new CompensationParallelGroupDefinition { Id = Id.New(), CompensationStageDefinitionId = otherStage.Id };
+        if (groupExistsElsewhere) otherStage.ParallelGroups.Add(group);
+        var context = CreateCompensationContext(plan);
+        Assert.IsType<BadRequestObjectResult>(await context.Page.OnPostSaveCompensationTaskAsync(new VersionDetailsModel.SaveCompensationTaskRequest
+        {
+            OrchestrationId = "orch-1", VersionId = plan.OrchestrationVersionId.ToString(), StageId = stage.Id.ToString(),
+            Key = "recovery.key", Topic = "commands.recover", ParallelGroupId = group.Id.ToString()
+        }));
+        await context.CompensationPlanRepository.DidNotReceive().Upsert(Arg.Any<CompensationPlanDefinition>(), Arg.Any<CancellationToken>());
+    }
+
     /// <summary>Declares the built activation policy for every relation owned by the saved task.</summary>
     [Theory]
     [InlineData("AnyCompleted", "AnyCompleted", false)]
