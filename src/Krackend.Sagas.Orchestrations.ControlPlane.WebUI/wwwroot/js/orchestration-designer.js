@@ -920,7 +920,6 @@
     const createTriggerForm = payload => {
         const model = {};
         Object.entries(triggerDefaults).forEach(([name, fallback]) => model[name] = value(payload, name, fallback));
-        const originalModel = { ...model };
         const form = el('div', 'od-element-editor-form');
         const overview = section('Trigger', 'Identity and availability of this orchestration input.');
         const grid = el('div', 'od-element-editor-grid');
@@ -940,7 +939,7 @@
         const eventGrid = el('div', 'od-element-editor-grid');
         const topic = setControlValue(input(), model.EventTopic); topic.required = true;
         const version = setControlValue(input(), model.EventVersion); version.required = true;
-        eventGrid.append(field('Topic', topic), field('Version', version));
+        eventGrid.append(bindingReferenceField('Topic', topic, 'Destination existence is unverified by this save. Confirm it with its provider before activation.', false, 'EventTopic'), field('Version', version));
         const unsupported = el('div', 'od-element-editor-empty od-trigger-type-empty');
         unsupported.append(
             el('i', 'bi bi-exclamation-triangle'),
@@ -959,7 +958,7 @@
         const contractVersion = setControlValue(input(), model.EventSchemaContractVersion);
         contractVersion.id = `${contract.id}_version`;
         contract.dataset.schemaVersionTarget = contractVersion.id;
-        schemaGrid.append(field('Contract key', contract), field('Contract version', contractVersion));
+        schemaGrid.append(bindingReferenceField('Contract key', contract, 'Contract existence is unverified by this save. Confirm the key, version and provider before activation.', false, 'EventSchemaContractKey'), field('Contract version', contractVersion));
         schemaBinding.append(schemaGrid);
         form.append(schemaBinding);
 
@@ -974,7 +973,8 @@
         triggerType.addEventListener('change', refreshTriggerType);
         refreshTriggerType();
 
-        form.append(editorFooter(model.TriggerId ? 'Save trigger' : 'Create trigger', async () => {
+        form.append(editorFooter(() => model.TriggerId ? 'Save trigger' : 'Create trigger', async () => {
+            const beforeModel = { ...model };
             if (!key.value.trim()) throw new Error('Capture the trigger key.');
             if (triggerType.value === 'Event' && !topic.value.trim()) throw new Error('Capture the event topic.');
             model.Key = key.value; model.TriggerType = triggerType.value;
@@ -984,14 +984,16 @@
             model.EventSchemaContractVersion = contractVersion.value;
             const url = new URL(workspace.dataset.saveTriggerUrl, window.location.origin);
             url.searchParams.set('orchestrationId', orchestrationId); url.searchParams.set('versionId', versionId);
-            await postJson(url, model);
+            const response = await postJson(url, model, form);
+            const saved = await response.json();
+            model.TriggerId = value(saved, 'id', model.TriggerId);
             const savedModel = { ...model };
-            return model.TriggerId ? {
+            return beforeModel.TriggerId ? {
                 label: 'trigger edit',
-                undo: async () => { await postJson(url, originalModel); await refreshRoadmap('forward'); },
-                redo: async () => { await postJson(url, savedModel); await refreshRoadmap('forward'); }
+                undo: async () => { await postJson(url, beforeModel); closeEditor(); await refreshRoadmap('forward'); },
+                redo: async () => { await postJson(url, savedModel); closeEditor(); await refreshRoadmap('forward'); }
             } : null;
-        }));
+        }, 'forward', form));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);
         return form;
     };

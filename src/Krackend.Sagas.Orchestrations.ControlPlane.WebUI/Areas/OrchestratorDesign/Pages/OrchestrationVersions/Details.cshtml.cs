@@ -706,6 +706,9 @@ public sealed class DetailsModel : PageModel
         CancellationToken cancellationToken = default)
     {
         if (request is null) return BadRequest();
+        var bindingDiagnostics = ValidateTriggerBindingInputs(request);
+        if (bindingDiagnostics.Any(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Error))
+            return InvalidBindingResponse(bindingDiagnostics);
         TriggerInput = request;
         ModelState.Clear();
         ValidateInputModel(TriggerInput, nameof(TriggerInput));
@@ -745,7 +748,12 @@ public sealed class DetailsModel : PageModel
                 existing.Id, key, triggerType, channel, request.IsEnabled,
                 request.Description ?? string.Empty, compensation), cancellationToken);
         }
-        return new JsonResult(new { success = true, id });
+        return new JsonResult(new
+        {
+            success = true,
+            id,
+            warnings = bindingDiagnostics.Where(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Warning).ToArray()
+        });
     }
 
     /// <summary>
@@ -1046,7 +1054,7 @@ public sealed class DetailsModel : PageModel
             ?? throw new KeyNotFoundException("The compensation stage was not found.");
         var bindingDiagnostics = ValidateCompensationBindingInputs(topic);
         if (bindingDiagnostics.Any(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Error))
-            return InvalidCompensationBindingResponse(bindingDiagnostics);
+            return InvalidBindingResponse(bindingDiagnostics);
         var normalizedKey = (key ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(normalizedKey) || string.IsNullOrWhiteSpace(topic) ||
             stage.TaskDefinitions.Any(task => string.Equals(task.Key, normalizedKey, StringComparison.OrdinalIgnoreCase)))
@@ -1111,7 +1119,7 @@ public sealed class DetailsModel : PageModel
         var task = stage.TaskDefinitions.Single(candidate => candidate.Id == id);
         var bindingDiagnostics = ValidateCompensationBindingInputs(topic);
         if (bindingDiagnostics.Any(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Error))
-            return InvalidCompensationBindingResponse(bindingDiagnostics);
+            return InvalidBindingResponse(bindingDiagnostics);
         var normalizedKey = (key ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(normalizedKey) || string.IsNullOrWhiteSpace(topic) || stage.TaskDefinitions.Any(candidate =>
                 candidate.Id != id && string.Equals(candidate.Key, normalizedKey, StringComparison.OrdinalIgnoreCase)))
@@ -1752,7 +1760,7 @@ public sealed class DetailsModel : PageModel
         var bindingDiagnostics = ValidateCompensationBindingInputs(
             request.Topic, request.MessagingSchemaContractKey, request.HasMessagingSchemaValidation);
         if (bindingDiagnostics.Any(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Error))
-            return InvalidCompensationBindingResponse(bindingDiagnostics);
+            return InvalidBindingResponse(bindingDiagnostics);
         if (task is null)
         {
             task = new CompensationTaskDefinition
@@ -2663,6 +2671,22 @@ public sealed class DetailsModel : PageModel
                 }
             };
 
+    /// <summary>Checks raw JSON trigger references before normalization or service operations.</summary>
+    private IReadOnlyList<BindingReferenceDiagnostic> ValidateTriggerBindingInputs(UpsertTriggerInput input)
+    {
+        var validator = new BindingReferenceValidator();
+        var diagnostics = validator.Validate(new(nameof(input.EventTopic), input.EventTopic)).ToList();
+        if (!string.IsNullOrWhiteSpace(input.EventSchemaContractKey))
+            diagnostics.AddRange(validator.Validate(new(nameof(input.EventSchemaContractKey), input.EventSchemaContractKey)));
+        if (input.HasCompensation && ResolveCompensationTaskKind(ParseEnum(input.CompensationKind, TaskKind.Messaging)) == TaskKind.Messaging)
+        {
+            diagnostics.AddRange(validator.Validate(new(nameof(input.CompensationMessagingTopic), input.CompensationMessagingTopic)));
+            if (!string.IsNullOrWhiteSpace(input.CompensationSchemaContractKey))
+                diagnostics.AddRange(validator.Validate(new(nameof(input.CompensationSchemaContractKey), input.CompensationSchemaContractKey)));
+        }
+        return diagnostics;
+    }
+
     /// <summary>Checks raw direct-save inputs before normalization without claiming provider lookup.</summary>
     private IReadOnlyList<BindingReferenceDiagnostic> ValidateCompensationBindingInputs(
         string topic, string contractKey = null, bool schemaValidationEnabled = false)
@@ -2677,7 +2701,7 @@ public sealed class DetailsModel : PageModel
     }
 
     /// <summary>Returns actionable field diagnostics without echoing untrusted binding values.</summary>
-    private BadRequestObjectResult InvalidCompensationBindingResponse(IReadOnlyList<BindingReferenceDiagnostic> diagnostics)
+    private BadRequestObjectResult InvalidBindingResponse(IReadOnlyList<BindingReferenceDiagnostic> diagnostics)
     {
         var errors = diagnostics.Where(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Error).ToArray();
         return BadRequest(new
