@@ -133,6 +133,19 @@ public sealed class SqlServerStatisticsBackfillIndexTests
         Assert.Equal("[Revision]]Sequence] = 0", RevisionIndex(renamedScope.ServiceProvider.GetRequiredService<RuntimeDbContext>()).GetFilter());
     }
 
+    [Fact]
+    public void SampleMigrationSnapshotMatchesTheCurrentSqlServerModel()
+    {
+        using var provider = CreateProvider(options => options.UseSqlServer(
+            "Server=localhost;Database=unused;User Id=sa;Password=unused;TrustServerCertificate=True",
+            sql => sql.MigrationsAssembly(typeof(FilterStatisticsBackfillIndex).Assembly.GetName().Name)),
+            new RuntimeSqlServerStorageModelCustomizer());
+        using var scope = provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<RuntimeDbContext>();
+
+        Assert.False(db.Database.HasPendingModelChanges());
+    }
+
     [Fact(Timeout = 180_000)]
     public async Task MigrationAndRollbackPreserveBackfillAndConcurrencyOnSqlServer()
     {
