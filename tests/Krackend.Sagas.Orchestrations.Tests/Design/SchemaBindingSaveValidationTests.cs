@@ -125,6 +125,76 @@ public sealed class SchemaBindingSaveValidationTests
         await provider.Received(1).ResolveAsync(Arg.Any<SchemaContractResolutionRequest>(), Arg.Any<CancellationToken>());
     }
 
+    /// <summary>Exercises four incomplete provider responses across forward and compensation saves.</summary>
+    public static IEnumerable<object[]> IncompleteResolutionCases()
+    {
+        for (var boundary = 0; boundary < 6; boundary++)
+        for (var response = 0; response < 4; response++)
+        for (var requirement = 0; requirement < 3; requirement++)
+            yield return [boundary, response, requirement];
+    }
+
+    /// <summary>Required bindings cannot persist without a complete resolution; optional unknowns remain unresolved.</summary>
+    [Theory]
+    [MemberData(nameof(IncompleteResolutionCases))]
+    public async Task IncompleteProviderResultsRespectRequiredSnapshotPolicy(int boundary, int response, int requirement)
+    {
+        var operation = boundary < 4 ? boundary : boundary - 2;
+        var compensation = boundary >= 4;
+        var binding = Binding("Orders-QA.Events_v1");
+        binding.StrictMode = requirement == 1;
+        binding.IsValidationEnabled = requirement == 2;
+        var catalog = Substitute.For<ISchemaContractResolverCatalog>();
+        var provider = Substitute.For<ISchemaContractResolver>();
+        catalog.GetResolver(Arg.Any<SchemaContractReference>()).Returns(provider);
+        SchemaContractResolutionResult result = response switch
+        {
+            0 => null!,
+            1 => new(),
+            2 => SchemaContractResolutionResult.Resolved(null!),
+            _ => SchemaContractResolutionResult.Failed((SchemaContractResolutionStatus)999, "Provider response")
+        };
+        provider.ResolveAsync(Arg.Any<SchemaContractResolutionRequest>(), Arg.Any<CancellationToken>()).Returns(result);
+        var tasks = Tasks(); var triggers = Triggers();
+        using var cancellation = new CancellationTokenSource();
+        if (requirement != 0)
+        {
+            var error = await Assert.ThrowsAsync<SchemaRegistryException>(() => Save(operation, binding, catalog, tasks, triggers, compensation, cancellation.Token));
+            Assert.Contains(compensation ? "CompensationDefinition.Configuration.RequestSchemaBinding.ContractKey" : FieldFor(operation), error.Message);
+            Assert.Contains("incomplete", error.Message, StringComparison.OrdinalIgnoreCase);
+            await AssertNoWrite(tasks, triggers);
+        }
+        else
+        {
+            await Save(operation, binding, catalog, tasks, triggers, compensation, cancellation.Token);
+            if (operation == 0) await tasks.Received(1).Create(Arg.Any<TaskDefinition>(), cancellation.Token);
+            if (operation == 1) await tasks.Received(1).Update(Arg.Any<TaskDefinition>(), cancellation.Token);
+            if (operation == 2) await triggers.Received(1).Create(Arg.Any<TriggerBinding>(), cancellation.Token);
+            if (operation == 3) await triggers.Received(1).Update(Arg.Any<TriggerBinding>(), cancellation.Token);
+        }
+        Assert.Null(binding.Snapshot);
+        Assert.Equal("Orders-QA.Events_v1", binding.ContractKey);
+        await provider.Received(1).ResolveAsync(Arg.Is<SchemaContractResolutionRequest>(request =>
+            request.RequireRemoteResolution == (requirement != 0)), cancellation.Token);
+    }
+
+    /// <summary>Provider cancellation propagates without conversion to an optional incomplete response.</summary>
+    [Theory]
+    [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)]
+    public async Task ProviderCancellationCannotReachPersistence(int operation)
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        var catalog = Substitute.For<ISchemaContractResolverCatalog>();
+        var provider = Substitute.For<ISchemaContractResolver>();
+        catalog.GetResolver(Arg.Any<SchemaContractReference>()).Returns(provider);
+        provider.ResolveAsync(Arg.Any<SchemaContractResolutionRequest>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromCanceled<SchemaContractResolutionResult>(cancellation.Token));
+        var tasks = Tasks(); var triggers = Triggers();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Save(operation, Binding("Orders.Created"), catalog, tasks, triggers, token: cancellation.Token));
+        await AssertNoWrite(tasks, triggers);
+    }
+
     private static string FieldFor(int operation) => operation < 2 ? "Configuration.RequestSchemaBinding.ContractKey" : "TriggerChannel.SchemaBinding.ContractKey";
     private static ITaskRepository Tasks()
     {

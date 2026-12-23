@@ -215,9 +215,14 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
             },
             cancellationToken);
 
-        if (result is null)
+        if (result is null ||
+            !Enum.IsDefined(result.Status) ||
+            result.Status == SchemaContractResolutionStatus.Unspecified ||
+            (result.Status == SchemaContractResolutionStatus.Resolved && result.Snapshot is null))
         {
-            return;
+            result = SchemaContractResolutionResult.Failed(
+                SchemaContractResolutionStatus.Unavailable,
+                "The configured registry returned an incomplete resolution result. Retry the lookup before saving or publishing this binding.");
         }
 
         if (result.Status == SchemaContractResolutionStatus.Resolved && result.Snapshot is not null)
