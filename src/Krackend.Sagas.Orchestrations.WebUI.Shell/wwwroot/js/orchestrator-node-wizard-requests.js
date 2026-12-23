@@ -19,18 +19,28 @@
         /** Invalidates UI results after closing or changing editors; it does not undo a server request. */
         invalidate() { this.#revision++; }
 
+        /** Gets whether one node request is awaiting its final response. */
+        get pending() { return this.#pending; }
+
+        /** Gets whether the coordinator binds persistence capture to its actual submitted FormData. */
+        get supportsPersistenceCapture() { return true; }
+
         /** Posts once and returns only a node result belonging to the still-current editor. */
-        async post(form, title, message) {
+        async post(form, title, message, capturePersistence) {
             if (!form) throw new Error('Wizard form is not available.');
             if (this.#pending) throw new Error('Wait for the current node operation to finish.');
             this.#pending = true;
             const revision = this.#revision;
             const nodeId = this.#readNodeId() || null;
+            const action = form.action;
             let hideBusy = () => {};
             try {
                 hideBusy = this.#showBusy({ title, message }) || hideBusy;
-                const response = await this.#fetch(form.action, {
-                    method: 'POST', body: this.#createFormData(form),
+                const body = this.#createFormData(form);
+                const confirmPersistence = capturePersistence?.(body);
+                if (capturePersistence && typeof confirmPersistence !== 'function') throw new Error('The persistence scope could not be captured.');
+                const response = await this.#fetch(action, {
+                    method: 'POST', body,
                     headers: { 'X-Requested-With': 'XMLHttpRequest' }
                 });
                 const text = await response.text();
@@ -43,6 +53,7 @@
                     || nodeId && payload.node.id !== nodeId) {
                     throw new Error('The node operation did not confirm the expected node. Refresh before continuing.');
                 }
+                if (confirmPersistence && confirmPersistence(payload) !== true) throw new Error('The persisted node fields were not confirmed.');
                 return payload;
             } catch (error) {
                 this.#assertCurrent(revision);

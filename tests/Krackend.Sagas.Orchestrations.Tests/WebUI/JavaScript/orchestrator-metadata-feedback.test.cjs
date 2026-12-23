@@ -144,7 +144,8 @@ for (const hidden of [true, false]) {
         const context = vm.createContext({
             catalogGrid: { refresh() { calls.push('grid'); } }, cardView: { hidden, removeAttribute(name) { calls.push(name); } },
             load(reset) { calls.push(reset); }, clearTimeout() { calls.push('clear-timer'); }, searchTimer: 1,
-            generation: 2, request: { abort() { calls.push('abort'); } }, page: 3, cards: { replaceChildren() { calls.push('clear-cards'); } }
+            generation: 2, request: { abort() { calls.push('abort'); } }, page: 3, cards: { replaceChildren() { calls.push('clear-cards'); } },
+            counts: { reset(view) { calls.push('reset-count-' + view); } }
         });
         vm.runInContext('const refreshCatalog = () => {' + refresh[1] + '\n}; refreshCatalog();', context);
         assert.equal(context.cardView.hidden, hidden);
@@ -155,6 +156,7 @@ for (const hidden of [true, false]) {
             assert.equal(context.page, 0);
             assert.ok(calls.includes('abort'));
             assert.ok(calls.includes('clear-cards'));
+            assert.ok(calls.includes('reset-count-cards'));
         } else assert.ok(calls.includes(true));
     });
 }
