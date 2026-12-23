@@ -116,3 +116,23 @@ test('grid accounts for layout space below it without causing page overflow', ()
     assert.equal(height, 570);
     assert.equal(document.documentElement.scrollHeight, 800);
 });
+
+
+test('switching views restores its count and fences late results from the hidden view', () => {
+    const element = { textContent: '' };
+    const counts = setup().createLoadedCount({ element, format: (loaded, total) => loaded + '/' + total });
+    counts.update('grid', 10, 100);
+    assert.equal(element.textContent, '10/100');
+    counts.select('cards');
+    assert.equal(element.textContent, '');
+    counts.update('grid', 25, 100);
+    assert.equal(element.textContent, '');
+    counts.update('cards', 5, 100);
+    assert.equal(element.textContent, '5/100');
+    counts.select('grid');
+    assert.equal(element.textContent, '25/100');
+    counts.reset('grid');
+    assert.equal(element.textContent, '');
+    counts.select('cards');
+    assert.equal(element.textContent, '5/100');
+});

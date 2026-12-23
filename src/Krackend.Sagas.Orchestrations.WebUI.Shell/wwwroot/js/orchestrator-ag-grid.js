@@ -117,6 +117,7 @@
             revision++;
             requests.forEach((_, request) => request.abort());
             loaded.clear();
+            options.onReset?.();
             settledMessage = '';
             feedback(true, loadingMessage());
         };
