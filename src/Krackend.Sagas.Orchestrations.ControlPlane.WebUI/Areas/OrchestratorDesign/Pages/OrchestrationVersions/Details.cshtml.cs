@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Krackend.Sagas.Orchestrations.Abstractions.Validation;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.Rendering;
@@ -1043,6 +1044,9 @@ public sealed class DetailsModel : PageModel
         var plan = await GetEditableCompensationPlanAsync(orchestrationId, versionId, cancellationToken);
         var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.Id == ParseId(stageId))
             ?? throw new KeyNotFoundException("The compensation stage was not found.");
+        var bindingDiagnostics = ValidateCompensationBindingInputs(topic);
+        if (bindingDiagnostics.Any(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Error))
+            return InvalidCompensationBindingResponse(bindingDiagnostics);
         var normalizedKey = (key ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(normalizedKey) || string.IsNullOrWhiteSpace(topic) ||
             stage.TaskDefinitions.Any(task => string.Equals(task.Key, normalizedKey, StringComparison.OrdinalIgnoreCase)))
@@ -1105,6 +1109,9 @@ public sealed class DetailsModel : PageModel
         var stage = plan.StageDefinitions.SingleOrDefault(candidate => candidate.TaskDefinitions.Any(task => task.Id == id))
             ?? throw new KeyNotFoundException("The compensation task was not found.");
         var task = stage.TaskDefinitions.Single(candidate => candidate.Id == id);
+        var bindingDiagnostics = ValidateCompensationBindingInputs(topic);
+        if (bindingDiagnostics.Any(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Error))
+            return InvalidCompensationBindingResponse(bindingDiagnostics);
         var normalizedKey = (key ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(normalizedKey) || string.IsNullOrWhiteSpace(topic) || stage.TaskDefinitions.Any(candidate =>
                 candidate.Id != id && string.Equals(candidate.Key, normalizedKey, StringComparison.OrdinalIgnoreCase)))
@@ -1742,6 +1749,10 @@ public sealed class DetailsModel : PageModel
         {
             return BadRequest("The compensation task key must be unique within its stage.");
         }
+        var bindingDiagnostics = ValidateCompensationBindingInputs(
+            request.Topic, request.MessagingSchemaContractKey, request.HasMessagingSchemaValidation);
+        if (bindingDiagnostics.Any(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Error))
+            return InvalidCompensationBindingResponse(bindingDiagnostics);
         if (task is null)
         {
             task = new CompensationTaskDefinition
@@ -1816,7 +1827,12 @@ public sealed class DetailsModel : PageModel
         }
         NormalizeCompensationTaskOrder(stage);
         await _compensationPlanRepository.Upsert(plan, cancellationToken);
-        return new JsonResult(new { success = true, id = task.Id.ToString() });
+        return new JsonResult(new
+        {
+            success = true,
+            id = task.Id.ToString(),
+            warnings = bindingDiagnostics.Where(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Warning).ToArray()
+        });
     }
 
     /// <summary>Creates a parallel lane in one compensation stage.</summary>
@@ -2646,6 +2662,30 @@ public sealed class DetailsModel : PageModel
                     SemanticDiagnosticsJson = "{}"
                 }
             };
+
+    /// <summary>Checks raw direct-save inputs before normalization without claiming provider lookup.</summary>
+    private IReadOnlyList<BindingReferenceDiagnostic> ValidateCompensationBindingInputs(
+        string topic, string contractKey = null, bool schemaValidationEnabled = false)
+    {
+        var validator = new BindingReferenceValidator();
+        var diagnostics = validator.Validate(new(nameof(SaveCompensationTaskRequest.Topic), topic)).ToList();
+        if (schemaValidationEnabled || !string.IsNullOrWhiteSpace(contractKey))
+        {
+            diagnostics.AddRange(validator.Validate(new(nameof(SaveCompensationTaskRequest.MessagingSchemaContractKey), contractKey)));
+        }
+        return diagnostics;
+    }
+
+    /// <summary>Returns actionable field diagnostics without echoing untrusted binding values.</summary>
+    private BadRequestObjectResult InvalidCompensationBindingResponse(IReadOnlyList<BindingReferenceDiagnostic> diagnostics)
+    {
+        var errors = diagnostics.Where(diagnostic => diagnostic.Severity == BindingDiagnosticSeverity.Error).ToArray();
+        return BadRequest(new
+        {
+            message = string.Join(" ", errors.Select(error => $"{error.FieldPath}: {error.Message}")),
+            fieldErrors = errors
+        });
+    }
 
     private static string ValidateCompensationTaskConfiguration(
         SaveCompensationTaskRequest request,

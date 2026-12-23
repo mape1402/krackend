@@ -339,6 +339,17 @@
         wrapper.append(document.createTextNode(label), input);
         return wrapper;
     };
+    let bindingNoticeSequence = 0;
+    const bindingReferenceField = (label, control, message, wide = false) => {
+        const wrapper = field(label, control, wide);
+        const notice = el('small', 'od-item-meta', message);
+        notice.id = `binding_reference_${++bindingNoticeSequence}`;
+        notice.dataset.bindingReferenceWarning = 'true';
+        const describedBy = (control.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+        control.setAttribute('aria-describedby', [...describedBy, notice.id].join(' '));
+        wrapper.append(notice);
+        return wrapper;
+    };
     const toggleField = (label, description, control, wide = false) => {
         const wrapper = el('label', `od-element-editor-toggle${wide ? ' is-wide' : ''}`);
         const copy = el('span', 'od-element-editor-toggle-copy');
@@ -1175,7 +1186,7 @@
         const version = setControlValue(input(), value(payload, 'messagingVersion', '1.0.0'));
         messagingGrid.append(
             field('Subscription / exchange (optional)', routingScope, true),
-            field('Topic', topic, true),
+            bindingReferenceField('Topic', topic, 'Destination existence is unverified by this save. Confirm it with the broker before activation.', true),
             field('Message version', version));
         const httpGrid = el('div', 'od-element-editor-grid');
         const httpBase = setControlValue(input(), value(payload, 'httpBaseUrlVariableRef', ''));
@@ -1219,7 +1230,7 @@
         messagingContract.dataset.schemaContractKey = 'true';
         messagingContract.dataset.schemaContractKind = 'Command';
         messagingContract.dataset.schemaVersionTarget = messagingContractVersion.id;
-        messagingSchemaGrid.append(field('Command key', messagingContract), field('Command version', messagingContractVersion));
+        messagingSchemaGrid.append(bindingReferenceField('Command key', messagingContract, 'Contract existence is unverified by this save. Confirm the key, version and provider before activation.'), field('Command version', messagingContractVersion));
         const httpSchemaGrid = el('div', 'od-element-editor-grid');
         httpContract.id = `compensation_task_http_schema_${Date.now().toString(36)}`;
         httpContractVersion.id = `${httpContract.id}_version`;
