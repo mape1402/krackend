@@ -76,7 +76,8 @@
         if (!text || /<\/?(?:html|body|head)(?:\s|>)/i.test(text)) return fallback;
         return text.length > 240 ? `${text.slice(0, 237)}...` : text;
     };
-    const postJson = async (url, body) => {
+    const postJson = async (url, body, diagnosticForm = null) => {
+        if (diagnosticForm) clearBindingDiagnostics(diagnosticForm);
         const response = await fetch(url, {
             method: 'POST',
             headers: {
@@ -85,6 +86,10 @@
             },
             body: JSON.stringify(body)
         });
+        if (diagnosticForm) {
+            const payload = await response.clone().json().catch(() => null);
+            renderBindingDiagnostics(diagnosticForm, payload);
+        }
         if (!response.ok) throw new Error(await responseError(response));
         return response;
     };
@@ -293,6 +298,7 @@
             editorActions.append(proxy);
             const mirrorStatus = () => {
                 proxy.disabled = save.disabled;
+                proxy.textContent = save.textContent || 'Save';
                 const message = status?.textContent || '';
                 if (editorStatus) editorStatus.textContent = message.startsWith('Unsaved changes')
                     ? 'Unsaved'
@@ -340,7 +346,8 @@
         return wrapper;
     };
     let bindingNoticeSequence = 0;
-    const bindingReferenceField = (label, control, message, wide = false) => {
+    const bindingReferenceField = (label, control, message, wide = false, fieldPath = '') => {
+        if (fieldPath) control.dataset.bindingFieldPath = fieldPath;
         const wrapper = field(label, control, wide);
         const notice = el('small', 'od-item-meta', message);
         notice.id = `binding_reference_${++bindingNoticeSequence}`;
@@ -349,6 +356,50 @@
         control.setAttribute('aria-describedby', [...describedBy, notice.id].join(' '));
         wrapper.append(notice);
         return wrapper;
+    };
+    const clearBindingDiagnostics = form => {
+        const notices = [...form.querySelectorAll('[data-binding-diagnostic]')];
+        const oldIds = new Set(notices.map(notice => notice.id));
+        form.querySelectorAll('[data-binding-field-path]').forEach(control => {
+            const kept = (control.getAttribute('aria-describedby') || '').split(/\s+/).filter(id => id && !oldIds.has(id));
+            if (kept.length) control.setAttribute('aria-describedby', kept.join(' '));
+            else control.removeAttribute('aria-describedby');
+            if (control.dataset.bindingServerInvalid) {
+                control.removeAttribute('aria-invalid');
+                delete control.dataset.bindingServerInvalid;
+            }
+        });
+        notices.forEach(notice => notice.remove());
+    };
+    const renderBindingDiagnostics = (form, payload) => {
+        const controls = [...form.querySelectorAll('[data-binding-field-path]')];
+        let firstInvalid = null;
+        [['FieldErrors', 'error'], ['Warnings', 'warning']].forEach(([property, severity]) => {
+            const diagnostics = value(payload, property, []);
+            if (!Array.isArray(diagnostics)) return;
+            diagnostics.forEach(diagnostic => {
+                const path = value(diagnostic, 'FieldPath', '');
+                const message = value(diagnostic, 'Message', '');
+                if (typeof message !== 'string' || !message.trim()) return;
+                const control = controls.find(item => item.dataset.bindingFieldPath === path);
+                const notice = el('small', 'od-item-meta', control ? message : `${path ? path + ': ' : ''}${message}`);
+                notice.id = `binding_diagnostic_${++bindingNoticeSequence}`;
+                notice.dataset.bindingDiagnostic = severity;
+                notice.dataset.bindingDiagnosticCode = value(diagnostic, 'Code', '');
+                notice.setAttribute('role', severity === 'error' ? 'alert' : 'status');
+                if (control) {
+                    const describedBy = (control.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+                    control.setAttribute('aria-describedby', [...describedBy, notice.id].join(' '));
+                    control.closest('.od-element-editor-field').append(notice);
+                    if (severity === 'error') {
+                        control.setAttribute('aria-invalid', 'true');
+                        control.dataset.bindingServerInvalid = 'true';
+                        firstInvalid ||= control;
+                    }
+                } else form.append(notice);
+            });
+        });
+        firstInvalid?.focus();
     };
     const toggleField = (label, description, control, wide = false) => {
         const wrapper = el('label', `od-element-editor-toggle${wide ? ' is-wide' : ''}`);
@@ -1016,18 +1067,26 @@
         else control.value = controlValue ?? '';
         return control;
     };
-    const editorFooter = (saveLabel, onSave, view = 'forward') => {
+    const editorFooter = (saveLabel, onSave, view = 'forward', diagnosticForm = null) => {
         const footer = el('footer', 'od-element-editor-footer');
         const status = el('span', 'od-item-meta', 'Changes are saved to this draft.');
         const buttons = el('div');
-        const save = el('button', 'z-button z-button-primary', saveLabel); save.type = 'button';
+        const saveText = () => typeof saveLabel === 'function' ? saveLabel() : saveLabel;
+        const save = el('button', 'z-button z-button-primary', saveText()); save.type = 'button';
         save.addEventListener('click', async () => {
             save.disabled = true; status.textContent = 'Saving…';
             try {
                 const command = await onSave();
+                save.textContent = saveText();
                 if (command) remember(command);
                 status.textContent = 'Saved';
                 await refreshRoadmap(view);
+                if (diagnosticForm?.querySelector('[data-binding-diagnostic="warning"]')) {
+                    status.textContent = 'Saved. Review the binding warnings before activation.';
+                    save.disabled = false;
+                    notify('Saved with binding warnings.', 'warning');
+                    return;
+                }
                 closeEditor();
                 notify('Changes saved.', 'success');
             }
@@ -1155,7 +1214,7 @@
     const createCompensationTaskForm = payload => {
         const form = el('div', 'od-element-editor-form');
         const generalPanel = el('div', 'od-task-wizard-panel-content');
-        const taskId = value(payload, 'id', '');
+        let taskId = value(payload, 'id', '');
         const stageId = value(payload, 'stageId', '');
         const overview = section('Task', 'Destination and execution behavior for this compensation operation.');
         const grid = el('div', 'od-element-editor-grid');
@@ -1186,7 +1245,7 @@
         const version = setControlValue(input(), value(payload, 'messagingVersion', '1.0.0'));
         messagingGrid.append(
             field('Subscription / exchange (optional)', routingScope, true),
-            bindingReferenceField('Topic', topic, 'Destination existence is unverified by this save. Confirm it with the broker before activation.', true),
+            bindingReferenceField('Topic', topic, 'Destination existence is unverified by this save. Confirm it with the broker before activation.', true, 'Topic'),
             field('Message version', version));
         const httpGrid = el('div', 'od-element-editor-grid');
         const httpBase = setControlValue(input(), value(payload, 'httpBaseUrlVariableRef', ''));
@@ -1230,7 +1289,7 @@
         messagingContract.dataset.schemaContractKey = 'true';
         messagingContract.dataset.schemaContractKind = 'Command';
         messagingContract.dataset.schemaVersionTarget = messagingContractVersion.id;
-        messagingSchemaGrid.append(bindingReferenceField('Command key', messagingContract, 'Contract existence is unverified by this save. Confirm the key, version and provider before activation.'), field('Command version', messagingContractVersion));
+        messagingSchemaGrid.append(bindingReferenceField('Command key', messagingContract, 'Contract existence is unverified by this save. Confirm the key, version and provider before activation.', false, 'MessagingSchemaContractKey'), field('Command version', messagingContractVersion));
         const httpSchemaGrid = el('div', 'od-element-editor-grid');
         httpContract.id = `compensation_task_http_schema_${Date.now().toString(36)}`;
         httpContractVersion.id = `${httpContract.id}_version`;
@@ -1340,13 +1399,13 @@
             { title: 'Timeout policy', element: timeout.element, status: () => timeout.state.value ? 'Configured' : 'Optional', onStatusChanged: timeout.onStateChanged }
         ]));
 
-        form.append(editorFooter(taskId ? 'Save task' : 'Create task', async () => {
+        form.append(editorFooter(() => taskId ? 'Save task' : 'Create task', async () => {
             if (!key.value.trim()) throw new Error('Capture the task key.');
             if (taskKind.value === 'Messaging' && !topic.value.trim()) throw new Error('Capture the messaging destination.');
             if (taskKind.value === 'Http' && (!httpBase.value.trim() || !httpPath.value.trim())) throw new Error('Capture the HTTP base URL variable and relative path.');
             if (taskKind.value === 'Plugin' && !pluginId.value.trim()) throw new Error('Capture the plugin id.');
             syncSchemaBindings();
-            await postJson(workspace.dataset.saveCompensationTaskUrl, {
+            const response = await postJson(workspace.dataset.saveCompensationTaskUrl, {
                 orchestrationId, versionId, stageId, taskId, key: key.value, name: name.value,
                 notes: notes.value, taskKind: taskKind.value, dispatchType: dispatch.value,
                 topic: topic.value, routingScope: routingScope.value, messagingVersion: version.value,
@@ -1373,8 +1432,10 @@
                 timeoutWaitSeconds: Number(timeoutWait.value || 15), timeoutAction: timeoutAction.value,
                 timeoutReconcileRetryStrategyType: reconcileStrategy.value, timeoutReconcileRetries: Number(reconcileRetries.value || 0), timeoutReconcileDelaySeconds: Number(reconcileDelay.value || 0), timeoutReconcileRetryableErrorCodes: reconcileCodes.value(),
                 relations: [...selectedRelations], activationPolicy: activation.value
-            });
-        }, 'compensation'));
+            }, form);
+            const saved = await response.json();
+            taskId = value(saved, 'id', taskId);
+        }, 'compensation', form));
         window.setTimeout(() => window.OrchestratorSchemaContracts?.attachAll(form), 0);
         return form;
     };
