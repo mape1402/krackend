@@ -15,6 +15,7 @@
     var pageError = ViewContext.ViewData.Model?.GetType().GetProperty("ErrorMessage")?.GetValue(ViewContext.ViewData.Model)?.ToString() ?? string.Empty;
     var validationErrors = ViewContext.ModelState.Values.SelectMany(x => x.Errors)
         .Select(x => x.ErrorMessage).Where(x => !string.IsNullOrWhiteSpace(x)).ToArray();
+    var inlineValidation = ViewData["OrchestratorInlineValidation"] is true;
     if (ViewData["ZoorceTopBarBack"] is null)
     {
         ViewData["ZoorceTopBarBack"] = TopBarNavigation.Resolve(ViewContext) ?? new ZoorceTopBarBackOptions { Visible = false };
@@ -56,7 +57,7 @@
             asp-fallback-src="~/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/vendor/bootstrap/bootstrap.bundle.min.js"
             asp-fallback-test="window.bootstrap && window.bootstrap.Modal"></script>
     <script src="~/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-messages.js" asp-append-version="true"></script>
-    @if (validationErrors.Length > 0 || !string.IsNullOrWhiteSpace(pageError))
+    @if ((!inlineValidation && validationErrors.Length > 0) || !string.IsNullOrWhiteSpace(pageError))
     {
         var errors = validationErrors.Concat(string.IsNullOrWhiteSpace(pageError) ? Array.Empty<string>() : new[] { pageError }).Distinct().ToArray();
         <script>

@@ -6,6 +6,11 @@
 @model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Security.Areas.OrchestratorSecurity.Pages.Teams.IndexModel
 @{
     ViewData["Title"] = "Teams";
+    var recoverTeamForm = HttpContext.Request.Method == "POST" &&
+        string.Equals(HttpContext.Request.Query["handler"], "Upsert", StringComparison.OrdinalIgnoreCase) &&
+        !ViewData.ModelState.IsValid;
+    // Only the submitted team form renders every error inline; member handlers retain their existing notices.
+    ViewData["OrchestratorInlineValidation"] = recoverTeamForm;
 }
 
 <div class="od-create-floating js-open-team-modal" data-mode="create">@await Component.InvokeAsync("ZoorceFloatingActionButton", new ZoorceFloatingActionButtonOptions { Id = "createTeamButton", Label = "Create team", Icon = "+" })</div>
@@ -192,6 +197,18 @@
             membersModalElement.open?.(button);
             resetMembers();
     });
+
+    @if (recoverTeamForm)
+    {
+        <text>
+        if (idInput.value) {
+            title.textContent = 'Edit team';
+            submitButton.textContent = 'Save';
+            keyInput.readOnly = true;
+        }
+        teamModalElement.open?.();
+        </text>
+    }
 })();
 </script>
 }

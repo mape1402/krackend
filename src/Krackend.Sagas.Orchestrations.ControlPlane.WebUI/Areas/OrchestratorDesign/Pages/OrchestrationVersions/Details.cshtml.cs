@@ -16,6 +16,7 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Infrastructure;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Validation;
 using Krackend.Sagas.Orchestrations.SchemaRegistry;
 using Krackend.Sagas.Orchestrations.WebUI.Roadmaps;
 
@@ -113,30 +114,72 @@ public sealed class DetailsModel : PageModel
 
     public bool CanEdit => SelectedVersion?.Status == OrchestrationVersionStatus.Draft;
 
+    /// <summary>Gets the current maximum duration while Razor preserves attempted form values.</summary>
+    public int? MaxInstanceDurationSeconds => SelectedVersion?.MaxInstanceDurationSeconds;
+
+    /// <summary>Gets the current idle duration while Razor preserves attempted form values.</summary>
+    public int? IdleDurationSeconds => SelectedVersion?.IdleDurationSeconds;
+
+    /// <summary>Gets whether the submitted runtime policy drawer must remain open for correction.</summary>
+    public bool ShowInstanceDurationValidation { get; private set; }
+
     /// <summary>Updates the instance lifetime policy of an editable roadmap.</summary>
     public async Task<IActionResult> OnPostInstanceDurationsAsync(
         string orchestrationId, string versionId, int? maxInstanceDurationSeconds,
         int? idleDurationSeconds, CancellationToken cancellationToken = default)
     {
-        if ((ModelState.TryGetValue(nameof(maxInstanceDurationSeconds), out var maxState) && maxState.Errors.Count != 0) ||
-            (ModelState.TryGetValue(nameof(idleDurationSeconds), out var idleState) && idleState.Errors.Count != 0))
-            return BadRequest("Duration values must be valid whole numbers of seconds.");
+        var invalidDurationBinding = (ModelState.TryGetValue(nameof(maxInstanceDurationSeconds), out var maxState) && maxState.Errors.Count != 0) ||
+            (ModelState.TryGetValue(nameof(idleDurationSeconds), out var idleState) && idleState.Errors.Count != 0);
         var current = await _versionService.GetById(new GetOrchestrationVersionByIdQuery(versionId), cancellationToken);
         if (current is null || !string.Equals(current.OrchestrationDefinitionId, orchestrationId, StringComparison.Ordinal))
             return NotFound();
         if (current.Status != OrchestrationVersionStatus.Draft)
             return BadRequest("Only a draft version can be edited.");
-        if (maxInstanceDurationSeconds is < 0 || idleDurationSeconds is <= 0)
-            return BadRequest("Maximum lifetime must be non-negative and idle duration must be positive.");
+        // Other drawers are not submitted by the runtime policy form.
+        ModelState.ClearValidationState(nameof(NewStage));
+        ModelState.ClearValidationState(nameof(TriggerInput));
+        // Razor can bind unsubmitted complex properties with an empty prefix.
+        ModelState.ClearValidationState(nameof(CreateStageInput.Key));
+        ModelState.ClearValidationState(nameof(CreateStageInput.Name));
+        ModelState.ClearValidationState(nameof(UpsertTriggerInput.EventTopic));
 
-        await _versionService.Update(new UpdateOrchestrationVersionCommand(
-            versionId, current.VersionLabel, current.Description, current.Checksum, current.Notes, "web-ui")
+        if (invalidDurationBinding)
+            return await InstanceDurationValidationPage(orchestrationId, versionId, cancellationToken);
+        if (maxInstanceDurationSeconds is < 0)
+            ModelState.AddModelError(nameof(maxInstanceDurationSeconds), "Maximum lifetime must be zero or greater.");
+        if (idleDurationSeconds is <= 0)
+            ModelState.AddModelError(nameof(idleDurationSeconds), "Idle window must be greater than zero.");
+        if (maxInstanceDurationSeconds is < 0 || idleDurationSeconds is <= 0)
+            return await InstanceDurationValidationPage(orchestrationId, versionId, cancellationToken);
+
+        try
         {
-            UpdateInstanceDurations = true,
-            MaxInstanceDurationSeconds = maxInstanceDurationSeconds,
-            IdleDurationSeconds = idleDurationSeconds
-        }, cancellationToken);
+            await _versionService.Update(new UpdateOrchestrationVersionCommand(
+                versionId, current.VersionLabel, current.Description, current.Checksum, current.Notes, "web-ui")
+            {
+                UpdateInstanceDurations = true,
+                MaxInstanceDurationSeconds = maxInstanceDurationSeconds,
+                IdleDurationSeconds = idleDurationSeconds
+            }, cancellationToken);
+        }
+        catch (FluentValidation.ValidationException error)
+        {
+            ModelState.AddValidationFailures(error.Errors, string.Empty);
+            return await InstanceDurationValidationPage(orchestrationId, versionId, cancellationToken);
+        }
         return RedirectToPage("/OrchestrationVersions/Details", new { area = "OrchestratorDesign", orchestrationId, versionId });
+    }
+
+    private async Task<IActionResult> InstanceDurationValidationPage(
+        string orchestrationId, string versionId, CancellationToken cancellationToken)
+    {
+        OrchestrationId = orchestrationId;
+        VersionId = versionId;
+        ShowInstanceDurationValidation = true;
+        await LoadDataAsync(cancellationToken, propagateErrors: true);
+        return Orchestration is null || SelectedVersion is null ||
+            !string.Equals(SelectedVersion.OrchestrationDefinitionId, orchestrationId, StringComparison.Ordinal)
+            ? NotFound() : Page();
     }
 
     public IReadOnlyCollection<StageDefinitionModel> Stages { get; private set; } = Array.Empty<StageDefinitionModel>();
@@ -2248,7 +2291,7 @@ public sealed class DetailsModel : PageModel
     private static string NormalizeRoutingScope(string value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private async Task LoadDataAsync(CancellationToken cancellationToken)
+    private async Task LoadDataAsync(CancellationToken cancellationToken, bool propagateErrors = false)
     {
         try
         {
@@ -2317,7 +2360,7 @@ public sealed class DetailsModel : PageModel
                 projectForwardBackbone: true);
 
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!propagateErrors)
         {
             ErrorMessage = ToFriendlyErrorMessage(ex);
         }

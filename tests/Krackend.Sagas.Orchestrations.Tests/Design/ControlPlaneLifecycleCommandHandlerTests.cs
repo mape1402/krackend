@@ -145,9 +145,12 @@ public sealed class ControlPlaneLifecycleCommandHandlerTests
 
         repository.GetByKey("duplicate", Arg.Any<CancellationToken>())
             .Returns(new Domain { Id = Id.New(), Key = "duplicate", DisplayName = "Duplicate", IsActive = true });
-        await Assert.ThrowsAsync<InvalidOperationException>(() => handler.Handle(
+        var duplicateError = await Assert.ThrowsAsync<FluentValidation.ValidationException>(() => handler.Handle(
             new UpsertDomainCommand(current.Id.ToString(), "duplicate", "Duplicate", ""),
             CancellationToken.None));
+        var failure = Assert.Single(duplicateError.Errors);
+        Assert.Equal("Key", failure.PropertyName);
+        Assert.Equal("DuplicateKey", failure.ErrorCode);
     }
 
     [Fact]

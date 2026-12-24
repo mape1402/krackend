@@ -266,7 +266,7 @@
         if (!settingsDrawer) return;
         settingsDrawer.hidden = false;
         if (settingsBackdrop) settingsBackdrop.hidden = false;
-        settingsDrawer.querySelector('input:not([type="hidden"]), button')?.focus({ preventScroll: true });
+        (settingsDrawer.querySelector('.input-validation-error') ?? settingsDrawer.querySelector('input:not([type="hidden"]), button'))?.focus({ preventScroll: true });
     };
     const closeSettings = () => {
         if (settingsDrawer) settingsDrawer.hidden = true;
@@ -275,6 +275,7 @@
     document.querySelector('[data-open-version-settings]')?.addEventListener('click', openSettings);
     document.querySelectorAll('[data-close-version-settings]').forEach(button => button.addEventListener('click', closeSettings));
     settingsBackdrop?.addEventListener('click', closeSettings);
+    if (settingsDrawer?.dataset.validationFailed === 'true') openSettings();
 
     const openEditor = (kind, title, content) => {
         if (!editorDrawer || !editorBody) return;

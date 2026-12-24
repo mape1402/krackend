@@ -8,6 +8,8 @@
             : $"Roadmap {Model.SelectedVersion.Version}";
 
     ViewData["Title"] = $"{Model.Orchestration?.Name ?? "Orchestration"} · {VersionLabel()}";
+    // The submitted policy drawer renders every ModelState error in its summary.
+    ViewData["OrchestratorInlineValidation"] = Model.ShowInstanceDurationValidation;
 }
 
 @if (!Model.CanEdit)
@@ -70,12 +72,13 @@
 </section>
 
 <div class="od-designer-drawer-backdrop" data-version-settings-backdrop hidden></div>
-<aside class="od-designer-drawer" data-version-settings-drawer hidden role="dialog" aria-modal="true" aria-labelledby="version-settings-title">
+<aside class="od-designer-drawer" data-version-settings-drawer data-validation-failed="@Model.ShowInstanceDurationValidation.ToString().ToLowerInvariant()" hidden role="dialog" aria-modal="true" aria-labelledby="version-settings-title">
     <header>
         <div><p>Version properties</p><h2 id="version-settings-title">Runtime policy</h2></div>
         <button type="button" data-close-version-settings aria-label="Close version properties"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
     </header>
     <form method="post" asp-page-handler="InstanceDurations" class="od-designer-drawer-form">
+        <div asp-validation-summary="All" class="text-danger" role="alert"></div>
         <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
         <input type="hidden" name="versionId" value="@Model.VersionId" />
         <section>
@@ -89,10 +92,12 @@
         <section>
             <h3>Instance lifetime</h3>
             <label>Maximum lifetime <span>seconds</span>
-                <input type="number" name="maxInstanceDurationSeconds" min="0" value="@Model.SelectedVersion?.MaxInstanceDurationSeconds" placeholder="Runtime default" disabled="@(!Model.CanEdit)" />
+                <input asp-for="MaxInstanceDurationSeconds" type="number" min="0" max="@int.MaxValue" step="1" aria-describedby="maximumDurationError" placeholder="Runtime default" disabled="@(!Model.CanEdit)" />
+                <span asp-validation-for="MaxInstanceDurationSeconds" id="maximumDurationError" class="text-danger"></span>
             </label>
             <label>Idle window <span>seconds</span>
-                <input type="number" name="idleDurationSeconds" min="1" value="@Model.SelectedVersion?.IdleDurationSeconds" placeholder="Runtime default" disabled="@(!Model.CanEdit)" />
+                <input asp-for="IdleDurationSeconds" type="number" min="1" max="@int.MaxValue" step="1" aria-describedby="idleDurationError" placeholder="Runtime default" disabled="@(!Model.CanEdit)" />
+                <span asp-validation-for="IdleDurationSeconds" id="idleDurationError" class="text-danger"></span>
             </label>
             <small>Blank values inherit runtime defaults. A maximum lifetime of 0 disables expiration.</small>
         </section>

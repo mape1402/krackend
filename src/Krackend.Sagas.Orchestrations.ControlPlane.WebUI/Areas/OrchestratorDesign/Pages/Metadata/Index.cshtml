@@ -86,7 +86,9 @@
                 style.id = 'krackend-schema-theme-fix';
                 style.textContent = '.event-editor > .platform-card-header span { color: var(--bm-sidebar-text); }' +
                     '.btn-primary { color: var(--krackend-bm-on-primary); }' +
-                    '.btn-primary:hover { color: var(--krackend-bm-on-primary-hover); }';
+                    '.btn-primary:hover { color: var(--krackend-bm-on-primary-hover); }' +
+                    '.krackend-metadata-error { display: block; overflow-wrap: anywhere; color: var(--bm-schema-danger); }' +
+                    '.form-control:has(+ .krackend-metadata-error) { border-color: var(--bm-schema-danger); }';
                 frameDocument.head.appendChild(style);
             }
             const hostTheme = window.getComputedStyle(document.documentElement);
@@ -166,8 +168,7 @@
         const frameDocument = frame.contentDocument;
         const validationErrors = validateMetadataSchemaHeader(form);
         if (validationErrors.length > 0) {
-            showMetadataSchemaMessage(frameDocument, 'Review the metadata descriptor.', validationErrors);
-            focusFirstInvalidMetadataHeader(form);
+            showMetadataValidation(form, validationErrors, 'Review the metadata descriptor.', validationErrors.map(error => error.message));
             return;
         }
 
@@ -203,8 +204,9 @@
                 return;
             }
 
-            showMetadataSchemaMessage(
-                frameDocument,
+            showMetadataValidation(
+                form,
+                result?.diagnostics || result?.Diagnostics || [],
                 result?.message || result?.Message || 'The metadata schema could not be saved.',
                 result?.details || result?.Details || []);
         } catch (error) {
@@ -221,27 +223,83 @@
         const version = form.querySelector('#SchemaVersion')?.value?.trim() || '';
 
         if (!key) {
-            errors.push('Key is required.');
+            errors.push({ path: 'Key', message: 'Key is required.' });
         } else if (!/^[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*$/.test(key)) {
-            errors.push('Key must use letters or numbers separated only by underscores, starting with a letter.');
+            errors.push({ path: 'Key', message: 'Key must use letters or numbers separated only by underscores, starting with a letter.' });
         }
 
         if (!name) {
-            errors.push('Name is required.');
+            errors.push({ path: 'DisplayName', message: 'Name is required.' });
         }
 
         if (!version) {
-            errors.push('Version is required.');
+            errors.push({ path: 'Version', message: 'Version is required.' });
         }
 
         return errors;
     };
 
-    const focusFirstInvalidMetadataHeader = (form) => {
-        const firstInvalid = ['#SchemaKey', '#SchemaName', '#SchemaVersion']
-            .map(selector => form.querySelector(selector))
-            .find(input => input && !input.value?.trim());
-        firstInvalid?.focus?.();
+    const showMetadataValidation = (form, diagnostics, message, details) => {
+        const doc = form.ownerDocument;
+        const fields = new Map([
+            ['Key', '#SchemaKey'], ['DisplayName', '#SchemaName'],
+            ['Description', '#SchemaDescription'], ['Version', '#SchemaVersion']
+        ]);
+        const errors = new Map();
+        let needsSummary = !Array.isArray(diagnostics) || diagnostics.length === 0;
+        for (const diagnostic of Array.isArray(diagnostics) ? diagnostics : []) {
+            const path = diagnostic?.path || diagnostic?.Path;
+            const text = diagnostic?.message || diagnostic?.Message;
+            const sourceKey = path === 'Metadata.sourceKey';
+            if (sourceKey && !errors.has(path)) {
+                // Opening the editor rebuilds its controls from the captured metadata.
+                doc.getElementById('open-schema-metadata-btn')?.click();
+            }
+            const input = sourceKey
+                ? doc.querySelector('#schema-metadata-fields [data-path="schema.sourceKey"] .schema-metadata-value')
+                : fields.has(path) && form.querySelector(fields.get(path));
+            if (!input || !text) {
+                needsSummary = true;
+                continue;
+            }
+            if (!errors.has(path)) errors.set(path, { input, messages: [] });
+            errors.get(path).messages.push(text);
+        }
+
+        for (const [path, error] of errors) {
+            showMetadataFieldError(error.input, path, error.messages.join(' '));
+        }
+        if (needsSummary) {
+            showMetadataSchemaMessage(doc, message, details);
+            return;
+        }
+        const first = errors.get('Metadata.sourceKey') || errors.values().next().value;
+        first.input.focus();
+    };
+
+    const showMetadataFieldError = (input, path, message) => {
+        const doc = input.ownerDocument;
+        const id = 'krackend-metadata-error-' + path;
+        let error = doc.getElementById(id);
+        if (!error) {
+            error = doc.createElement('small');
+            error.id = id;
+            error.className = 'krackend-metadata-error';
+            error.setAttribute('role', 'alert');
+            input.after(error);
+            const previousInvalid = input.getAttribute('aria-invalid');
+            input.setAttribute('aria-invalid', 'true');
+            input.setAttribute('aria-describedby', [input.getAttribute('aria-describedby'), id].filter(Boolean).join(' '));
+            input.addEventListener('input', () => {
+                error.remove();
+                const remaining = input.getAttribute('aria-describedby')?.split(/\s+/).filter(token => token !== id).join(' ');
+                if (remaining) input.setAttribute('aria-describedby', remaining);
+                else input.removeAttribute('aria-describedby');
+                if (previousInvalid === null) input.removeAttribute('aria-invalid');
+                else input.setAttribute('aria-invalid', previousInvalid);
+            }, { once: true });
+        }
+        error.textContent = message;
     };
 
     const setMetadataSchemaSaving = (form, isSaving) => {

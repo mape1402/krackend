@@ -10,8 +10,7 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 public sealed class UpdateOrchestrationDefinitionCommandHandler : IRequestHandler<UpdateOrchestrationDefinitionCommand, bool>
 {
     private readonly IOrchestrationDefinitionRepository _repository;
-    private readonly IDomainRepository _domainRepository;
-    private readonly ITeamRepository _teamRepository;
+    private readonly OrchestrationDefinitionSelectionReader _selectionReader;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="UpdateOrchestrationDefinitionCommandHandler"/> class.
@@ -23,8 +22,7 @@ public sealed class UpdateOrchestrationDefinitionCommandHandler : IRequestHandle
         ITeamRepository teamRepository)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
-        _domainRepository = domainRepository ?? throw new ArgumentNullException(nameof(domainRepository));
-        _teamRepository = teamRepository ?? throw new ArgumentNullException(nameof(teamRepository));
+        _selectionReader = new OrchestrationDefinitionSelectionReader(domainRepository, teamRepository);
     }
 
     /// <summary>
@@ -36,16 +34,7 @@ public sealed class UpdateOrchestrationDefinitionCommandHandler : IRequestHandle
     public async Task<bool> Handle(UpdateOrchestrationDefinitionCommand request, CancellationToken cancellationToken)
     {
         global::Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.OrchestrationDefinition current = await _repository.GetById(PrimitiveParser.ParseId(request.Id), cancellationToken);
-        var domain = await _domainRepository.GetById(PrimitiveParser.ParseId(request.DomainId), cancellationToken);
-        var ownerTeam = await _teamRepository.GetById(PrimitiveParser.ParseId(request.OwnerTeamId), cancellationToken);
-        if (!domain.IsActive)
-        {
-            throw new InvalidOperationException("Selected domain is disabled.");
-        }
-        if (ownerTeam is null || !ownerTeam.IsActive)
-        {
-            throw new InvalidOperationException("Selected team is invalid or disabled.");
-        }
+        var (domain, ownerTeam) = await _selectionReader.Read(request.DomainId, request.OwnerTeamId, cancellationToken);
 
         current.Name = request.Name;
         current.DomainId = domain.Id;

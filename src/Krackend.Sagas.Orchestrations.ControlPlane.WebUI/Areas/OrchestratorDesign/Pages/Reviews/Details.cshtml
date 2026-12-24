@@ -8,6 +8,8 @@
     var isDeployment = Model.Review?.Operation == OrchestrationVersionReviewOperation.Deploy;
     var reviewTarget = Model.Orchestration?.Name ?? "Orchestration";
     ViewData["Title"] = $"Review · {reviewTarget}";
+    // The recovered deployment form displays every ModelState error.
+    ViewData["OrchestratorInlineValidation"] = Model.ShowDeploymentValidation;
     var approvalTone = Model.Review?.ApprovalStatus.ToString() switch { "Approved" => "success", "Rejected" => "danger", _ => "warning" };
     var applicationTone = Model.Review?.ApplicationStatus.ToString() switch { "Applied" => "success", "Aborted" => "danger", _ => "warning" };
     var applyLabel = Model.Review?.Operation switch
@@ -231,6 +233,10 @@ document.addEventListener('click', async event => {
     (!ViewData.ModelState.IsValid || !string.IsNullOrWhiteSpace(Model.ErrorMessage)))
 {
     <text>document.getElementById('deployModal')?.open?.();</text>
+    @if (Model.ShowDeploymentValidation)
+    {
+        <text>document.querySelector('#deployReviewForm .input-validation-error')?.focus({ preventScroll: true });</text>
+    }
 }
 </script>
 }

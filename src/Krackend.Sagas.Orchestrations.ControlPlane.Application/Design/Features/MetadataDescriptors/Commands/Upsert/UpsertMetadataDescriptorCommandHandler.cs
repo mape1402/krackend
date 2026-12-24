@@ -1,3 +1,5 @@
+using FluentValidation;
+using FluentValidation.Results;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Pelican.Mediator;
@@ -37,7 +39,12 @@ public sealed class UpsertMetadataDescriptorCommandHandler : IRequestHandler<Ups
         var duplicate = await _repository.GetByKey(key, cancellationToken);
         if (duplicate is not null && !string.Equals(duplicate.Id.ToString(), id, StringComparison.Ordinal))
         {
-            throw new InvalidOperationException($"Metadata descriptor key '{request.Key}' already exists.");
+            throw new ValidationException([
+                new ValidationFailure(nameof(request.Key), $"Metadata descriptor key '{request.Key}' already exists.")
+                {
+                    ErrorCode = "DuplicateKey"
+                }
+            ]);
         }
 
         var duplicateSourceKey = (await _repository.GetAllDescriptors(cancellationToken))
@@ -46,7 +53,12 @@ public sealed class UpsertMetadataDescriptorCommandHandler : IRequestHandler<Ups
                 string.Equals(descriptor.SourceKey, sourceKey, StringComparison.OrdinalIgnoreCase));
         if (duplicateSourceKey is not null)
         {
-            throw new InvalidOperationException($"Metadata source key '{sourceKey}' is already used by descriptor '{duplicateSourceKey.Key}'.");
+            throw new ValidationException([
+                new ValidationFailure(nameof(request.SourceKey), $"Metadata source key '{sourceKey}' is already used by descriptor '{duplicateSourceKey.Key}'.")
+                {
+                    ErrorCode = "DuplicateSourceKey"
+                }
+            ]);
         }
 
         var normalizedSchema = MetadataDescriptorSchemaHasher.Normalize(request.SchemaJson);

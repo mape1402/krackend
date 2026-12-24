@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Validation;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
 using DesignPagedSettings = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design.ApplicationPagedSettings;
 using SecurityPagedSettings = Krackend.Sagas.Orchestrations.ControlPlane.Application.Security.ApplicationPagedSettings;
@@ -125,34 +126,42 @@ public sealed class IndexModel : PageModel
             return Page();
         }
 
-        if (IsValidUlid(NewOrchestration.OrchestrationId))
+        try
         {
-            await _orchestrationService.Update(
-                new UpdateOrchestrationDefinitionCommand(
-                    NewOrchestration.OrchestrationId,
+            if (IsValidUlid(NewOrchestration.OrchestrationId))
+            {
+                await _orchestrationService.Update(
+                    new UpdateOrchestrationDefinitionCommand(
+                        NewOrchestration.OrchestrationId,
+                        NewOrchestration.Name.Trim(),
+                        NewOrchestration.DomainId.Trim(),
+                        NewOrchestration.Description?.Trim() ?? string.Empty,
+                        NewOrchestration.OwnerTeamId.Trim(),
+                        ParseTags(NewOrchestration.Tags),
+                        NewOrchestration.UpdatedBy.Trim()),
+                    cancellationToken);
+
+                return RedirectToPage("/Orchestrations/Index", new { area = "OrchestratorDesign" });
+            }
+
+            await _orchestrationService.Create(
+                new CreateOrchestrationDefinitionCommand(
+                    NewOrchestration.Key.Trim(),
                     NewOrchestration.Name.Trim(),
                     NewOrchestration.DomainId.Trim(),
                     NewOrchestration.Description?.Trim() ?? string.Empty,
                     NewOrchestration.OwnerTeamId.Trim(),
                     ParseTags(NewOrchestration.Tags),
-                    NewOrchestration.UpdatedBy.Trim()),
+                    NewOrchestration.CreatedBy.Trim()),
                 cancellationToken);
 
             return RedirectToPage("/Orchestrations/Index", new { area = "OrchestratorDesign" });
         }
-
-        await _orchestrationService.Create(
-            new CreateOrchestrationDefinitionCommand(
-                NewOrchestration.Key.Trim(),
-                NewOrchestration.Name.Trim(),
-                NewOrchestration.DomainId.Trim(),
-                NewOrchestration.Description?.Trim() ?? string.Empty,
-                NewOrchestration.OwnerTeamId.Trim(),
-                ParseTags(NewOrchestration.Tags),
-                NewOrchestration.CreatedBy.Trim()),
-            cancellationToken);
-
-        return RedirectToPage("/Orchestrations/Index", new { area = "OrchestratorDesign" });
+        catch (FluentValidation.ValidationException error)
+        {
+            ModelState.AddValidationFailures(error.Errors, nameof(NewOrchestration));
+            return Page();
+        }
     }
 
     private async Task ResolveTypedKeys(CancellationToken cancellationToken)
