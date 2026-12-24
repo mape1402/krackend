@@ -2,6 +2,7 @@ namespace Krackend.Sagas.Orchestrations.Tests.Messaging;
 
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime.Metadata;
 using Krackend.Sagas.Orchestrations.Client.DependencyInjection;
@@ -22,12 +23,13 @@ using SquirrelBox.Messaging;
 using SquirrelBox.Messaging.Pigeon;
 using SquirrelBox.Mule;
 
+/// <summary>Verifies legacy inbox compatibility and callback outbox delivery.</summary>
 public sealed class PigeonClientOutboxIntegrationTests
 {
     private const string DuplicateRequestTopic = "krackend.test.duplicate.request";
 
     [Fact]
-    public async Task CompletedDuplicateSkipsHandlerAndPublishesSuccessThroughRealPigeonPipeline()
+    public async Task LegacyCompletionSkipsHandlerAndPublishesUnavailableThroughRealPigeonPipeline()
     {
         const string replyTopic = "krackend.test.duplicate.reply";
         var replies = new ConcurrentQueue<(OrchestrationExecutionResultMetadata Result, OrchestrationMessageMetadata Message)>();
@@ -58,6 +60,7 @@ public sealed class PigeonClientOutboxIntegrationTests
             try { await client.ReportSuccessAsync<JsonObject, JsonObject>(new JsonObject { ["accepted"] = true }); }
             finally { client.Close(); }
         });
+        pigeon.ForConsumer(DuplicateRequestTopic, SemanticVersion.Default, "worker").UseOrchestration();
         pigeon.AddConsumeHandler<JsonObject>(replyTopic, SemanticVersion.Default, "runtime", (context, _) =>
         {
             replies.Enqueue((
@@ -97,8 +100,9 @@ public sealed class PigeonClientOutboxIntegrationTests
             Assert.Equal(1, Volatile.Read(ref executions));
             var messages = replies.ToArray();
             Assert.True(messages[0].Result.Succeeded);
-            Assert.True(messages[1].Result.Succeeded);
-            Assert.Equal("AlreadyProcessed", messages[1].Result.Status);
+            Assert.False(messages[1].Result.Succeeded);
+            Assert.Equal("ReplayUnavailable", messages[1].Result.Status);
+            Assert.Equal("Krackend.ResponseReplay.Unavailable", messages[1].Result.ErrorCode);
             Assert.Equal("saga-1", messages[1].Message.SagaId);
             Assert.Equal("instance-1", messages[1].Message.OrchestrationInstanceId);
             Assert.Equal("task-1", messages[1].Message.TaskExecutionId);
@@ -112,6 +116,7 @@ public sealed class PigeonClientOutboxIntegrationTests
         }
     }
 
+    /// <summary>Enables idempotency for the legacy completion fixture.</summary>
     public sealed class DuplicateInboxPolicy : InboxMessagePolicyProfile
     {
         public override void Configure(InboxMessagePolicyProfileBuilder builder) => builder.ForTopic(DuplicateRequestTopic);
@@ -161,6 +166,7 @@ public sealed class PigeonClientOutboxIntegrationTests
                 OrchestrationMetadataConstants.OrchestrationExecutionResultMetadataKey));
             return Task.CompletedTask;
         });
+        pigeon.ForConsumer(DuplicateRequestTopic, SemanticVersion.Default, "worker").UseOrchestration();
         var client = services.AddKrackendOrchestrationsClient();
         Krackend.Sagas.Orchestrations.Client.Messaging.Pigeon.ServiceCollectionExtensions.AddPigeon(client);
         Krackend.Sagas.Orchestrations.Client.Messaging.Pigeon.ServiceCollectionExtensions.AddPigeon(client);
@@ -181,7 +187,13 @@ public sealed class PigeonClientOutboxIntegrationTests
             var observers = scope.ServiceProvider.GetServices<IConsumeDecisionObserver>()
                 .Where(observer => observer.GetType().Name == "KrackendPigeonConsumeDecisionObserver")
                 .ToArray();
-            var observer = Assert.Single(observers);
+            IConsumeDecisionObserver observer = Assert.Single(observers);
+            if (kind == PigeonConsumeOutcomeKind.AlreadyProcessed)
+            {
+                var replayType = observer.GetType().Assembly.GetType(
+                    "Krackend.Sagas.Orchestrations.Client.Messaging.Pigeon.KrackendPigeonReplayDecisionObserver", true)!;
+                observer = (IConsumeDecisionObserver)scope.ServiceProvider.GetRequiredService(replayType);
+            }
             var context = new ConsumeContext();
             var metadata = new OrchestrationMessageMetadata
             {
@@ -199,6 +211,18 @@ public sealed class PigeonClientOutboxIntegrationTests
             ((ConcurrentDictionary<string, object>)field.GetValue(context)!)[OrchestrationMetadataConstants.OrchestrationMessageMetadataKey] = metadata;
             var decision = new PigeonConsumeDecisionResult(PigeonConsumeDecision.AckAndSkip, "rejected")
             {
+                Metadata = succeeded ? new Dictionary<string, string>
+                {
+                    ["SquirrelBox.Inbox.Completion.Metadata.v1"] = JsonSerializer.Serialize(new Dictionary<string, string>
+                    {
+                        ["Krackend.Orchestration.Response.v1"] = JsonSerializer.Serialize(new
+                        {
+                            schemaVersion = 1,
+                            payload = new { accepted = true },
+                            result = new OrchestrationExecutionResultMetadata { Succeeded = true, Status = "Succeeded" }
+                        })
+                    })
+                } : new Dictionary<string, string>(),
                 Outcome = new PigeonConsumeOutcome
                 {
                     Kind = kind,

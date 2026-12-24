@@ -49,6 +49,12 @@ public sealed class PigeonSquirrelBoxTerminalDecisionIntegrationTests
         var propagationScope = new PropagationMetadataScope();
         var callbackPublisher = new RecordingPublisher(messageScope, resultScope, propagationScope);
         var krackendObserver = CreateKrackendObserver(callbackPublisher, messageScope, resultScope, propagationScope);
+        if (expectedOutcome == PigeonConsumeOutcomeKind.AlreadyProcessed)
+        {
+            var replayType = krackendObserver.GetType().Assembly.GetType(
+                "Krackend.Sagas.Orchestrations.Client.Messaging.Pigeon.KrackendPigeonReplayDecisionObserver", true)!;
+            krackendObserver = (IConsumeDecisionObserver)Activator.CreateInstance(replayType, InstanceFlags, null, [krackendObserver], null)!;
+        }
 
         var context = new ConsumeContext
         {
@@ -90,9 +96,10 @@ public sealed class PigeonSquirrelBoxTerminalDecisionIntegrationTests
             Assert.Equal(1, callbackPublisher.PublishCount);
             Assert.Same(orchestrationMetadata.ReplyAddress, callbackPublisher.Address);
             Assert.Same(orchestrationMetadata, callbackPublisher.Message);
-            Assert.True(callbackPublisher.Result!.Succeeded);
-            Assert.Equal("AlreadyProcessed", callbackPublisher.Result.Status);
-            Assert.Null(callbackPublisher.Result.IsRetryableCandidate);
+            Assert.False(callbackPublisher.Result!.Succeeded);
+            Assert.Equal("ReplayUnavailable", callbackPublisher.Result.Status);
+            Assert.Equal("Krackend.ResponseReplay.Unavailable", callbackPublisher.Result.ErrorCode);
+            Assert.False(callbackPublisher.Result.IsRetryableCandidate);
             Assert.NotNull(callbackPublisher.Result.CompletedOnUtc);
             return;
         }

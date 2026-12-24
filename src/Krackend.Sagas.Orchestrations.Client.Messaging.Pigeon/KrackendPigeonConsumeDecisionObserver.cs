@@ -7,8 +7,7 @@ using global::Pigeon.Messaging.Consuming.Dispatching;
 using System.Text.Json.Nodes;
 
 /// <summary>
-/// Publishes orchestration replies for terminal Pigeon rejections and successfully
-/// processed duplicate messages.
+/// Publishes orchestration failure replies for terminal Pigeon rejections.
 /// </summary>
 /// <remarks>
 /// A typed outcome takes precedence over the transport settlement. If no typed
@@ -55,13 +54,6 @@ internal sealed class KrackendPigeonConsumeDecisionObserver : IConsumeDecisionOb
         ArgumentNullException.ThrowIfNull(observation);
 
         var outcome = observation.Result.Outcome;
-        if (observation.Result.Decision == PigeonConsumeDecision.AckAndSkip &&
-            outcome?.Kind == PigeonConsumeOutcomeKind.AlreadyProcessed)
-        {
-            await PublishAlreadyProcessedAsync(observation, cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
         if (outcome is not null
             ? outcome.Kind != PigeonConsumeOutcomeKind.Rejected
             : observation.Result.Decision != PigeonConsumeDecision.Reject)
@@ -165,7 +157,7 @@ internal sealed class KrackendPigeonConsumeDecisionObserver : IConsumeDecisionOb
         }
     }
 
-    private async Task PublishAlreadyProcessedAsync(ConsumeDecisionObservation observation, CancellationToken cancellationToken)
+    internal async Task PublishAlreadyProcessedAsync(ConsumeDecisionObservation observation, CancellationToken cancellationToken)
     {
         if (!TryGetOrchestrationMetadata(observation.Context, out var messageMetadata) ||
             messageMetadata.ReplyAddress is null ||
@@ -178,12 +170,24 @@ internal sealed class KrackendPigeonConsumeDecisionObserver : IConsumeDecisionOb
         var previousMessageMetadata = _messageMetadataAccessor.Get();
         var previousResultMetadata = _resultMetadataAccessor.Get();
         var previousPropagationMetadata = _propagationMetadataAccessor.Get();
-        var resultMetadata = new OrchestrationExecutionResultMetadata
+        var hasResponse = PigeonOrchestrationResponseSnapshot.TryRead(observation.Result.Metadata, out var response);
+        var resultMetadata = hasResponse ? response.Result : new OrchestrationExecutionResultMetadata
         {
-            Succeeded = true,
-            Status = "AlreadyProcessed",
+            Succeeded = false,
+            Status = "ReplayUnavailable",
+            ErrorCode = "Krackend.ResponseReplay.Unavailable",
+            ErrorType = "Krackend.ResponseReplay",
+            ErrorMessage = "The original response is unavailable for this completed delivery.",
+            IsRetryableCandidate = false,
             CompletedOnUtc = DateTime.UtcNow
         };
+        if (hasResponse && resultMetadata.Succeeded)
+        {
+            if (!string.IsNullOrWhiteSpace(resultMetadata.Status))
+                resultMetadata.Metadata["Krackend.Pigeon.OriginalStatus"] = JsonValue.Create(resultMetadata.Status);
+            resultMetadata.Status = "AlreadyProcessed";
+        }
+        resultMetadata.Metadata["Krackend.Pigeon.Duplicate"] = JsonValue.Create(true);
         AddMetadataGroup(resultMetadata.Metadata, DecisionMetadataKey, observation.Result.Metadata);
         AddMetadataGroup(resultMetadata.Metadata, ReplyMetadataKey, observation.Context.ReplyMetadata);
 
@@ -193,10 +197,10 @@ internal sealed class KrackendPigeonConsumeDecisionObserver : IConsumeDecisionOb
             _resultMetadataSetter.Set(resultMetadata);
             _propagationMetadataSetter.Set(_propagationMetadataMapper.Capture(observation.Context));
 
-            await _publisher.PublishAsync(null!, messageMetadata.ReplyAddress, cancellationToken).ConfigureAwait(false);
+            await _publisher.PublishAsync(hasResponse ? response.Payload : null!, messageMetadata.ReplyAddress, cancellationToken).ConfigureAwait(false);
 
             _logger.LogInformation(
-                "Published orchestration success reply for already processed Pigeon consumption. SagaId={SagaId} OrchestrationInstanceId={OrchestrationInstanceId} TaskExecutionId={TaskExecutionId} Attempt={Attempt} Topic={Topic} Subscription={Subscription} MessageId={MessageId} Decision={Decision} Outcome={Outcome}",
+                "Published orchestration replay reply for already processed Pigeon consumption. SagaId={SagaId} OrchestrationInstanceId={OrchestrationInstanceId} TaskExecutionId={TaskExecutionId} Attempt={Attempt} Topic={Topic} Subscription={Subscription} MessageId={MessageId} Decision={Decision} Outcome={Outcome}",
                 messageMetadata.SagaId, messageMetadata.OrchestrationInstanceId, messageMetadata.TaskExecutionId,
                 messageMetadata.Attempt, observation.Context.Topic, observation.Context.Subscription,
                 observation.Context.MessageId, observation.Result.Decision, observation.Result.Outcome?.Kind);
@@ -204,7 +208,7 @@ internal sealed class KrackendPigeonConsumeDecisionObserver : IConsumeDecisionOb
         catch (Exception exception)
         {
             _logger.LogError(exception,
-                "Failed to publish orchestration success reply for already processed Pigeon consumption. SagaId={SagaId} OrchestrationInstanceId={OrchestrationInstanceId} TaskExecutionId={TaskExecutionId} Attempt={Attempt}",
+                "Failed to publish orchestration replay reply for already processed Pigeon consumption. SagaId={SagaId} OrchestrationInstanceId={OrchestrationInstanceId} TaskExecutionId={TaskExecutionId} Attempt={Attempt}",
                 messageMetadata.SagaId, messageMetadata.OrchestrationInstanceId, messageMetadata.TaskExecutionId, messageMetadata.Attempt);
             throw;
         }
@@ -269,7 +273,9 @@ internal sealed class KrackendPigeonConsumeDecisionObserver : IConsumeDecisionOb
         var values = new JsonObject();
         foreach (var item in metadata)
         {
-            if (!string.IsNullOrWhiteSpace(item.Key))
+            if (!string.IsNullOrWhiteSpace(item.Key)
+                && !string.Equals(item.Key, PigeonOrchestrationResponseSnapshot.CompletionMetadataKey, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(item.Key, PigeonOrchestrationResponseSnapshot.ResponseMetadataKey, StringComparison.OrdinalIgnoreCase))
             {
                 values[item.Key] = JsonValue.Create(item.Value);
             }
