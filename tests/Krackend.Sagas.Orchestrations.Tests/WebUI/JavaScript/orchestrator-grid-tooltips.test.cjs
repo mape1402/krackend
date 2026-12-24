@@ -16,7 +16,7 @@ function grid(renderCell) {
         columns: ['name', 'status', 'actions'].map(field => ({ field, title: field, sortable: true })) };
     const search = { value: '', addEventListener() {} };
     const status = {};
-    const root = { querySelector(selector) { return {
+    const root = { setAttribute() {}, querySelector(selector) { return {
         '[data-grid-host]': {}, '[data-grid-search]': search, '[data-grid-state]': status,
         '[data-krackend-grid-config]': { textContent: JSON.stringify(config) }
     }[selector]; }, addEventListener() {} };
