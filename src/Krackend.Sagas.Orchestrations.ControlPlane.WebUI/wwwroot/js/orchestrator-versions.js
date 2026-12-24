@@ -103,6 +103,7 @@
         const group = make('div', 'd-flex'); group.dataset.versionActions = '';
         const dropdown = make('div', 'dropdown'); const toggle = make('button', 'z-button z-button-ghost od-icon-action');
         toggle.type = 'button'; toggle.title = 'Version actions'; toggle.setAttribute('aria-label', `Actions for ${item.version}`);
+        toggle.dataset.zTooltipText = `Actions for ${item.version}`;
         toggle.setAttribute('data-bs-toggle', 'dropdown'); toggle.setAttribute('aria-expanded', 'false');
         const dots = make('i', 'bi bi-three-dots-vertical'); dots.setAttribute('aria-hidden', 'true'); toggle.append(dots);
         const menu = make('ul', 'dropdown-menu dropdown-menu-end');
@@ -123,6 +124,11 @@
         item.actions.forEach(action => {
             const li = document.createElement('li'); const form = document.createElement('form');
             form.method = 'post'; form.action = action === 'ExportVersion' ? root.dataset.exportUrl : root.dataset.actionUrl;
+            if (['RequestDeployment', 'RequestDeprecation', 'RequestArchive', 'Abandon'].includes(action)) {
+                const label = actionLabels[action];
+                Object.assign(form.dataset, { confirm: 'true', confirmTitle: label,
+                    confirmMessage: `${label} for version "${item.version || 'Draft'}"?`, confirmAccept: label, confirmType: 'warning' });
+            }
             const token = document.querySelector('#version-catalog-token input[name="__RequestVerificationToken"]');
             if (token) form.append(token.cloneNode());
             const values = action === 'ExportVersion'
@@ -148,14 +154,14 @@
         if (target) target.append(toolbarEnd);
         if (viewControls) toolbarEnd.append(viewControls);
     };
-    const setLoadedCount = (loaded, total) => {
-        gridCount.textContent = total > loaded
+    const counts = window.KrackendCatalogUI.createLoadedCount({ element: gridCount, format: (loaded, total) => total > loaded
             ? `Showing ${loaded.toLocaleString()} loaded of ${total.toLocaleString()}`
-            : total ? `Showing ${loaded.toLocaleString()} of ${total.toLocaleString()}` : 'Showing 0 records';
-    };
+            : total ? `Showing ${loaded.toLocaleString()} of ${total.toLocaleString()}` : 'Showing 0 records'
+    });
     const catalogGrid = window.KrackendCatalogGrid.mount(grid, {
         renderCell: (field, item) => field === 'actions' ? actions(item) : null,
-        onLoaded: (result, loaded) => { if (!gridView.hidden) setLoadedCount(loaded, Number(result.totalCount ?? 0)); },
+        onLoaded: (result, loaded) => counts.update('grid', loaded, Number(result.totalCount ?? 0)),
+        onReset: () => counts.reset('grid'),
         onCellClicked: event => { if (event.data && event.colDef.field !== 'actions' && !event.event.target.closest('button, a, input')) location.href = roadmapUrl(event.data.id); }
     });
     const addCard = item => {
@@ -169,7 +175,7 @@
         cards.append(card);
     };
     const load = async reset => {
-        if (reset) { clearTimeout(timer); searchPending = false; generation++; request?.abort(); request = null; page = 0; hasMore = true; cards.replaceChildren(); }
+        if (reset) { clearTimeout(timer); searchPending = false; generation++; request?.abort(); request = null; page = 0; hasMore = true; cards.replaceChildren(); counts.reset('cards'); }
         if (searchPending || request || !hasMore) return;
         const current = generation, controller = new AbortController(); request = controller;
         const query = search.value.trim();
@@ -180,7 +186,7 @@
             const response = await fetch(url, { signal: controller.signal }); if (!response.ok) throw new Error();
             const result = await response.json(); if (current !== generation || request !== controller || controller.signal.aborted) return;
             result.items.forEach(addCard); page++; hasMore = result.hasMore; feedback.complete(query, cards.childElementCount);
-            more.hidden = !hasMore; if (!cardView.hidden) setLoadedCount(cards.childElementCount, Number(result.totalCount ?? 0));
+            more.hidden = !hasMore; counts.update('cards', cards.childElementCount, Number(result.totalCount ?? 0));
             if (hasMore && result.items.length) requestAnimationFrame(() => {
                 const rect = sentinel.getBoundingClientRect();
                 if (current === generation && !cardView.hidden && rect.top <= window.innerHeight + 200 && rect.bottom >= -200) load(false);
@@ -200,6 +206,7 @@
     const setView = button => {
         const showCards = button.dataset.versionView === 'cards'; gridView.hidden = showCards; cardView.hidden = !showCards;
         placeToolbarEnd(showCards);
+        counts.select(showCards ? 'cards' : 'grid');
         root.querySelectorAll('[data-version-view]').forEach(x => x.setAttribute('aria-pressed', String(x === button)));
         try { localStorage.setItem('krackend-version-view', button.dataset.versionView); } catch { }
         if (showCards) { search.value = gridSearch.value; load(true); }

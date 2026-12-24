@@ -36,11 +36,10 @@
         toolbarEnd.append(gridCount);
         if (viewControls) toolbarEnd.append(viewControls);
     };
-    const setLoadedCount = (loaded, total) => {
-        gridCount.textContent = total > loaded
+    const counts = window.KrackendCatalogUI.createLoadedCount({ element: gridCount, format: (loaded, total) => total > loaded
             ? `${loaded.toLocaleString()} of ${total.toLocaleString()} matching rows loaded`
-            : total ? `${loaded.toLocaleString()} matching rows loaded` : 'No matching artifacts';
-    };
+            : total ? `${loaded.toLocaleString()} matching rows loaded` : 'No matching artifacts'
+    });
     const make = (tag, className, text) => {
         const node = document.createElement(tag);
         if (className) node.className = className;
@@ -58,6 +57,7 @@
         const toggle = make('button', 'z-button z-button-ghost');
         toggle.type = 'button'; toggle.title = 'Artifact actions';
         toggle.setAttribute('aria-label', `Actions for ${kind === 'groups' ? item.key : `version ${item.version}`}`);
+        toggle.dataset.zTooltipText = `Actions for ${kind === 'groups' ? item.key : `version ${item.version}`}`;
         toggle.setAttribute('data-bs-toggle', 'dropdown'); toggle.setAttribute('aria-expanded', 'false');
         const dots = make('i', 'bi bi-three-dots-vertical'); dots.setAttribute('aria-hidden', 'true'); toggle.append(dots);
         const menu = make('ul', 'dropdown-menu dropdown-menu-end');
@@ -85,7 +85,10 @@
             const standupEntry = document.createElement('li');
             const standup = make('button', 'dropdown-item', 'Request standup'); standup.type = 'button';
             standup.addEventListener('click', () => {
-                const form = document.getElementById('artifact-standup-form'); form.elements.artifactId.value = item.id; form.requestSubmit();
+                const form = document.getElementById('artifact-standup-form'); form.elements.artifactId.value = item.id;
+                Object.assign(form.dataset, { confirm: 'true', confirmTitle: 'Request standup',
+                    confirmMessage: `Request standup for version "${item.version}"?`, confirmAccept: 'Request standup', confirmType: 'warning' });
+                form.requestSubmit();
             });
             standupEntry.append(standup); menu.append(standupEntry);
         }
@@ -93,7 +96,10 @@
             const rollbackEntry = document.createElement('li');
             const rollback = make('button', 'dropdown-item', 'Rollback to this version'); rollback.type = 'button';
             rollback.addEventListener('click', () => {
-                const form = document.getElementById('artifact-rollback-form'); form.elements.artifactId.value = item.id; form.requestSubmit();
+                const form = document.getElementById('artifact-rollback-form'); form.elements.artifactId.value = item.id;
+                Object.assign(form.dataset, { confirm: 'true', confirmTitle: 'Request rollback',
+                    confirmMessage: `Request rollback to version "${item.version}"?`, confirmAccept: 'Request rollback', confirmType: 'warning' });
+                form.requestSubmit();
             });
             rollbackEntry.append(rollback); menu.append(rollbackEntry);
         }
@@ -101,7 +107,8 @@
     };
     const catalogGrid = window.KrackendCatalogGrid.mount(grid, {
         renderCell: (field, item) => field === 'actions' ? cardActions(item) : null,
-        onLoaded: (result, loaded) => { if (!gridView.hidden) setLoadedCount(loaded, Number(result.totalCount ?? 0)); }
+        onLoaded: (result, loaded) => counts.update('grid', loaded, Number(result.totalCount ?? 0)),
+        onReset: () => counts.reset('grid')
     });
 
     const addCard = item => {
@@ -117,7 +124,7 @@
         cards.append(card);
     };
     const load = async reset => {
-        if (reset) { generation++; request?.abort(); request = null; page = 0; hasMore = true; cards.replaceChildren(); }
+        if (reset) { generation++; request?.abort(); request = null; page = 0; hasMore = true; cards.replaceChildren(); counts.reset('cards'); }
         if (request || !hasMore) return;
         const current = generation, controller = new AbortController(); request = controller;
         status.hidden = true; more.hidden = true;
@@ -128,7 +135,7 @@
             const result = await response.json(); if (current !== generation) return;
             result.items.forEach(addCard); page++; hasMore = result.hasMore;
             empty.hidden = cards.childElementCount !== 0; more.hidden = !hasMore;
-            if (!cardView.hidden) setLoadedCount(cards.childElementCount, Number(result.totalCount ?? 0));
+            counts.update('cards', cards.childElementCount, Number(result.totalCount ?? 0));
             if (hasMore && result.items.length) requestAnimationFrame(() => {
                 const rect = sentinel.getBoundingClientRect();
                 if (current === generation && !cardView.hidden && rect.top <= window.innerHeight + 200 && rect.bottom >= -200) load(false);
@@ -146,6 +153,7 @@
         const showCards = button.dataset.artifactView === 'cards';
         gridView.hidden = showCards; cardView.hidden = !showCards;
         placeToolbarEnd(showCards);
+        counts.select(showCards ? 'cards' : 'grid');
         root.querySelectorAll('[data-artifact-view]').forEach(x => x.setAttribute('aria-pressed', String(x === button)));
         try { localStorage.setItem('krackend-runtime-artifact-view', button.dataset.artifactView); } catch { }
         if (showCards) { search.value = gridSearch.value; load(true); }

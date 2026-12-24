@@ -4,6 +4,8 @@
     let busyHost = null;
     let formEventsWired = false;
     let globalErrorsWired = false;
+    const pendingFormConfirmations = new WeakMap();
+    const approvedFormSubmissions = new WeakMap();
 
     const ensureHost = () => {
         let host = document.getElementById('orchestrator-message-modal-host');
@@ -56,16 +58,21 @@
 
         const acceptButton = host.querySelector('.orchestrator-message-accept');
         const cancelButton = host.querySelector('.orchestrator-message-cancel');
+        const previousFocus = document.activeElement;
+        let closed = false;
         const close = value => {
+            if (closed) return;
+            closed = true;
             document.removeEventListener('keydown', onKeyDown);
             host.classList.remove('orchestrator-message-modal-host-open');
             host.innerHTML = '';
             activeMessage = null;
             resolve(value);
+            if (previousFocus?.isConnected) previousFocus.focus();
             renderNextMessage();
         };
 
-        acceptButton.focus();
+        (cancelButton || acceptButton).focus();
         acceptButton.addEventListener('click', () => close(true), { once: true });
         cancelButton?.addEventListener('click', () => close(false), { once: true });
 
@@ -74,18 +81,39 @@
             if (event.key === 'Escape') {
                 event.preventDefault();
                 close(!isConfirm);
+            } else if (event.key === 'Tab') {
+                const first = cancelButton || acceptButton;
+                const last = acceptButton;
+                if (event.shiftKey && document.activeElement === first) {
+                    event.preventDefault();
+                    last.focus();
+                } else if (!event.shiftKey && document.activeElement === last) {
+                    event.preventDefault();
+                    first.focus();
+                }
             }
         };
         document.addEventListener('keydown', onKeyDown);
     };
 
-    const notify = ({ title, message, type, okText }) => showMessage({
-        mode: 'notify',
-        title,
-        message,
-        type,
-        okText
-    });
+    const notify = ({ title, message, type, okText }) => {
+        if ((type || '').toLowerCase() === 'success'
+            && typeof window.Zoorce?.success === 'function'
+            && document.querySelector('[data-z-toast-stack]')) {
+            return Promise.resolve().then(() => {
+                window.Zoorce.success(title || 'Saved', message || '');
+                return true;
+            });
+        }
+
+        return showMessage({
+            mode: 'notify',
+            title,
+            message,
+            type,
+            okText
+        });
+    };
 
     const confirm = ({ title, message, confirmText, cancelText, type }) => showMessage({
         mode: 'confirm',
@@ -155,14 +183,18 @@
 
     const handleFormSubmit = async event => {
         const form = event.target;
-        if (!form || form.tagName?.toLowerCase() !== 'form') return;
+        if (event.defaultPrevented || !form || form.tagName?.toLowerCase() !== 'form') return;
         prepareForm(form);
 
-        if (form.dataset.orchestratorSubmitReady === 'true') {
-            form.dataset.orchestratorSubmitReady = 'false';
+        const approved = approvedFormSubmissions.get(form);
+        if (approved) {
+            approvedFormSubmissions.delete(form);
+            if (!matchesSubmission(form, event.submitter, approved)) { event.preventDefault(); return; }
             showBusyIfConfigured(form);
             return;
         }
+
+        if (pendingFormConfirmations.has(form)) { event.preventDefault(); return; }
 
         const errors = shouldValidateForm(form)
             ? collectValidationErrors(form)
@@ -175,21 +207,58 @@
 
         if (form.dataset.confirm === 'true') {
             event.preventDefault();
-            const accepted = await confirm({
-                title: form.dataset.confirmTitle,
-                message: form.dataset.confirmMessage,
-                confirmText: form.dataset.confirmAccept,
-                cancelText: form.dataset.confirmCancel,
-                type: form.dataset.confirmType
-            });
+            const submitter = event.submitter || null;
+            const snapshot = captureSubmission(form, submitter);
+            pendingFormConfirmations.set(form, snapshot);
+            try {
+                const accepted = await confirm({
+                    title: form.dataset.confirmTitle,
+                    message: form.dataset.confirmMessage,
+                    confirmText: form.dataset.confirmAccept,
+                    cancelText: form.dataset.confirmCancel,
+                    type: form.dataset.confirmType
+                });
 
-            if (!accepted) return;
-            form.dataset.orchestratorSubmitReady = 'true';
-            form.requestSubmit();
+                if (accepted !== true || !matchesSubmission(form, submitter, snapshot)) return;
+                approvedFormSubmissions.set(form, snapshot);
+                if (submitter) form.requestSubmit(submitter);
+                else form.requestSubmit();
+            } finally {
+                approvedFormSubmissions.delete(form);
+                pendingFormConfirmations.delete(form);
+            }
             return;
         }
 
         showBusyIfConfigured(form);
+    };
+
+    // Keep the confirmed target and values private; a reused form must not redirect an older approval.
+    const captureSubmission = (form, submitter) => ({
+        destination: JSON.stringify([form.action, form.method, form.enctype, form.target, form.noValidate,
+            submitter?.formAction, submitter?.formMethod, submitter?.formEnctype, submitter?.formTarget,
+            submitter?.formNoValidate,
+            form.dataset.confirm, form.dataset.confirmTitle, form.dataset.confirmMessage,
+            form.dataset.confirmAccept, form.dataset.confirmCancel, form.dataset.confirmType]),
+        submitter: submitter || null,
+        fields: Array.from(form.elements, field => ({
+            element: field,
+            state: JSON.stringify([field.name, field.type, field.value, field.checked, field.disabled,
+                field.matches?.(':disabled'), field.selectedOptions ? Array.from(field.selectedOptions, option => option.value) : null]),
+            files: Array.from(field.files || [])
+        }))
+    });
+
+    const matchesSubmission = (form, submitter, expected) => {
+        if (!form.isConnected || (submitter || null) !== expected.submitter
+            || submitter && (!submitter.isConnected || submitter.form !== form || submitter.disabled || submitter.matches?.(':disabled'))) return false;
+        const current = captureSubmission(form, submitter);
+        return current.destination === expected.destination && current.fields.length === expected.fields.length
+            && current.fields.every((field, index) => {
+                const previous = expected.fields[index];
+                return field.element === previous.element && field.state === previous.state
+                    && field.files.length === previous.files.length && field.files.every((file, i) => file === previous.files[i]);
+            });
     };
 
     const showBusyIfConfigured = form => {

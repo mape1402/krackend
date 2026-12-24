@@ -26,25 +26,25 @@ test('card icons use the requested icon and are hidden from assistive technology
 test('success states receive a success chip', () => {
     const { status } = setup();
     for (const value of ['Active', 'Completed', 'Deployed', 'Approved']) {
-        assert.match(status(value).className, /od-list-status--success/);
+        assert.match(status(value).className, /\bz-badge-success\b/);
     }
 });
 
 test('pending states and failed states have distinct semantic colors', () => {
     const { status } = setup();
-    assert.match(status('In Review').className, /od-list-status--warning/);
+    assert.match(status('In Review').className, /\bz-badge-warning\b/);
     for (const value of ['Pending deployment', 'Pending deprecation', 'Pending archive']) {
-        assert.match(status(value).className, /od-list-status--warning/);
+        assert.match(status(value).className, /\bz-badge-warning\b/);
     }
-    assert.match(status('DeadLettered').className, /od-list-status--danger/);
-    assert.match(status('Rejected').className, /od-list-status--danger/);
+    assert.match(status('DeadLettered').className, /\bz-badge-danger\b/);
+    assert.match(status('Rejected').className, /\bz-badge-danger\b/);
 });
 
 test('unknown states are neutral and their text is not interpreted as markup', () => {
     const { status } = setup();
     const value = '<img src=x onerror=alert(1)>';
     const badge = status(value);
-    assert.equal(badge.className, 'od-list-status');
+    assert.equal(badge.className, 'z-badge');
     assert.equal(badge.textContent, value);
     assert.equal(status(null).textContent, '');
 });
@@ -115,4 +115,24 @@ test('grid accounts for layout space below it without causing page overflow', ()
     vm.runInNewContext(source, { window, document, MutationObserver, requestAnimationFrame: fn => { fn(); return 1; }, cancelAnimationFrame() {} });
     assert.equal(height, 570);
     assert.equal(document.documentElement.scrollHeight, 800);
+});
+
+
+test('switching views restores its count and fences late results from the hidden view', () => {
+    const element = { textContent: '' };
+    const counts = setup().createLoadedCount({ element, format: (loaded, total) => loaded + '/' + total });
+    counts.update('grid', 10, 100);
+    assert.equal(element.textContent, '10/100');
+    counts.select('cards');
+    assert.equal(element.textContent, '');
+    counts.update('grid', 25, 100);
+    assert.equal(element.textContent, '');
+    counts.update('cards', 5, 100);
+    assert.equal(element.textContent, '5/100');
+    counts.select('grid');
+    assert.equal(element.textContent, '25/100');
+    counts.reset('grid');
+    assert.equal(element.textContent, '');
+    counts.select('cards');
+    assert.equal(element.textContent, '5/100');
 });

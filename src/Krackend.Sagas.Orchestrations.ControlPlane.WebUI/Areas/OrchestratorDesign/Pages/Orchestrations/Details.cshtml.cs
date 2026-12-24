@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Krackend.Sagas.Orchestrations.WebUI.Shell.Feedback;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
@@ -222,11 +223,13 @@ public sealed class DetailsModel : PageModel
 
             if (orchestration.IsActive)
             {
-                await _orchestrationService.Deactivate(new DeactivateOrchestrationDefinitionCommand(orchestrationId, actor), cancellationToken);
+                if (await _orchestrationService.Deactivate(new DeactivateOrchestrationDefinitionCommand(orchestrationId, actor), cancellationToken))
+                    TempData.SetOrchestratorSuccess("Orchestration updated", "The orchestration state was saved.");
             }
             else
             {
-                await _orchestrationService.Activate(new ActivateOrchestrationDefinitionCommand(orchestrationId, actor), cancellationToken);
+                if (await _orchestrationService.Activate(new ActivateOrchestrationDefinitionCommand(orchestrationId, actor), cancellationToken))
+                    TempData.SetOrchestratorSuccess("Orchestration updated", "The orchestration state was saved.");
             }
 
             return RedirectToPage("/Orchestrations/Details", new { area = "OrchestratorDesign", orchestrationId });
