@@ -10,13 +10,15 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.Reposito
 
 internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispatchRepository, ITaskDispatchCancellationRepository, ITaskDispatchBatchReader, ITaskDispatchPublicationReceiptRepository, ITaskDispatchPublicationStateRepository, ITaskDispatchAwaitedPublicationRepository, ITaskDispatchActionReferenceRepository, ITaskDispatchCallbackReceiptRepository, ITaskDispatchExecutionStateReader, ITaskDispatchCallbackExecutionStateReader, ITaskDispatchIdentifiedCallbackExecutionStateReader, ITaskDispatchCachedExecutionStateReader, IEmbeddedTaskTransportStateRepository
 {
-    private readonly bool _persistSuccessfulTransportOutcomes;
-    private readonly bool _embedCurrentTransportState;
+    // Compatibility applies only to existing embedded state; new writes are canonical rows.
+    private readonly bool _legacyEmbeddedCompatibility = true;
     private readonly IRuntimeHotStateStore _hotState;
     private readonly RuntimeMutationLeaseScope _mutationLease;
     private readonly RuntimeEntityFrameworkProviderOptimizations? _providerOptimizations;
 
-    public bool EmbedsCurrentTransportState => _embedCurrentTransportState;
+    // Legacy buffering callers use this capability to defer callback claims to the owning hot-state lease.
+    // It never changes attempt/dispatch identity allocation or new-row persistence.
+    public bool EmbedsCurrentTransportState => _hotState?.IsEnabled == true;
 
     public TaskDispatchRepository(
         RuntimeDbContext dbContext,
@@ -26,8 +28,6 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
         RuntimeMutationLeaseScope mutationLease = null)
         : base(dbContext, unitOfWork)
     {
-        _persistSuccessfulTransportOutcomes = storageOptions?.Value.PersistSuccessfulTransportOutcomes ?? true;
-        _embedCurrentTransportState = storageOptions?.Value.EmbedCurrentTransportState ?? false;
         _hotState = hotState;
         _mutationLease = mutationLease;
         _providerOptimizations = storageOptions?.Value.ProviderOptimizations;
@@ -35,36 +35,14 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
 
     public async Task Create(TaskDispatch dispatch, CancellationToken cancellationToken = default)
     {
-        if (_embedCurrentTransportState && dispatch.Id == dispatch.TaskExecutionAttemptId)
-        {
-            var task = DbContext.TaskExecutions.Local.FirstOrDefault(x => x.Id == dispatch.TaskExecutionAttemptId)
-                ?? throw new RuntimeStateConflictException(
-                    $"Embedded dispatch '{dispatch.Id}' has no tracked task execution.");
-            EmbeddedTaskTransportState.StoreDispatch(task, dispatch);
-            await SaveChanges(cancellationToken);
-            return;
-        }
-
         DbContext.TaskDispatches.Add(dispatch);
         await SaveChanges(cancellationToken);
     }
 
     public async Task Update(TaskDispatch dispatch, CancellationToken cancellationToken = default)
     {
-        if (!_persistSuccessfulTransportOutcomes &&
-            string.Equals(dispatch.DispatchStatus, "Acknowledged", StringComparison.OrdinalIgnoreCase) &&
-            !dispatch.CallbackPending &&
-            string.IsNullOrWhiteSpace(dispatch.CallbackReceiptId))
-        {
-            // TaskExecution is the functional completion record. This transport row is
-            // retained as the immutable publication intent; failure/recovery paths still
-            // persist their exact outcome. Detach so SaveChanges cannot rediscover the
-            // in-memory audit mutation through automatic change detection.
-            DbContext.Entry(dispatch).State = EntityState.Detached;
-            return;
-        }
-
-        if (_embedCurrentTransportState && dispatch.Id == dispatch.TaskExecutionAttemptId)
+        if (dispatch.Id == dispatch.TaskExecutionAttemptId
+            && await DbContext.TaskDispatches.FindAsync([dispatch.Id], cancellationToken) is null)
         {
             var task = DbContext.TaskExecutions.Local.FirstOrDefault(x => x.Id == dispatch.Id)
                 ?? await DbContext.TaskExecutions.FirstOrDefaultAsync(x => x.Id == dispatch.Id, cancellationToken);
@@ -100,7 +78,36 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
     public async Task<TaskDispatch> TryAcceptCallback(Id dispatchId, string receiptId, string payload, DateTime acceptedOnUtc,
         CancellationToken cancellationToken = default, TaskCallbackIdentity identity = null)
     {
-        if (_embedCurrentTransportState && _hotState?.IsEnabled == true)
+        if (_hotState?.IsEnabled == true && _mutationLease?.Current is null &&
+            await _hotState.TryReadAsync(typeof(TaskDispatch).FullName!, dispatchId.ToString(), cancellationToken) is { Operation: RuntimeHotStateOperation.Upsert })
+            return await MutateHotDispatch(dispatchId, async current =>
+            {
+                if (!await MatchesIdentity(current.Task, current.Attempt, identity, cancellationToken)) return (false, false);
+                if (current.Dispatch.CallbackReceiptId is not null || IsFinished(current.Dispatch.DispatchStatus)) return (true, false);
+                current.Dispatch.CallbackReceiptId = receiptId;
+                current.Dispatch.CallbackAcceptedOnUtc = acceptedOnUtc;
+                current.Dispatch.PendingCallbackPayload = payload;
+                current.Dispatch.CallbackPending = true;
+                return (true, true);
+            }, cancellationToken);
+        if (_hotState?.IsEnabled == true && _mutationLease?.Current is not null)
+        {
+            var current = await TryReadHotExecutionState(dispatchId, cancellationToken);
+            if (current is not null)
+            {
+                if (!await MatchesIdentity(current.Task, current.Attempt, identity, cancellationToken)) return null;
+                if (current.Dispatch.CallbackReceiptId is null && !IsFinished(current.Dispatch.DispatchStatus))
+                {
+                    current.Dispatch.CallbackReceiptId = receiptId;
+                    current.Dispatch.CallbackAcceptedOnUtc = acceptedOnUtc;
+                    current.Dispatch.PendingCallbackPayload = payload;
+                    current.Dispatch.CallbackPending = true;
+                    await Update(current.Dispatch, cancellationToken);
+                }
+                return current.Dispatch;
+            }
+        }
+        if (_legacyEmbeddedCompatibility && _hotState?.IsEnabled == true)
         {
             var hotTask = await TryReadHotTask(dispatchId, cancellationToken);
             if (hotTask is not null &&
@@ -145,7 +152,20 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
 
     public async Task CompleteCallback(Id dispatchId, string receiptId, CancellationToken cancellationToken = default)
     {
-        if (_embedCurrentTransportState && _hotState?.IsEnabled == true)
+        if (_hotState?.IsEnabled == true && _mutationLease?.Current is null &&
+            await _hotState.TryReadAsync(typeof(TaskDispatch).FullName!, dispatchId.ToString(), cancellationToken) is { Operation: RuntimeHotStateOperation.Upsert })
+        {
+            await MutateHotDispatch(dispatchId, current =>
+            {
+                if (current.Dispatch.CallbackReceiptId != receiptId || !current.Dispatch.CallbackPending)
+                    return Task.FromResult((true, false));
+                current.Dispatch.CallbackPending = false;
+                current.Dispatch.PendingCallbackPayload = null;
+                return Task.FromResult((true, true));
+            }, cancellationToken);
+            return;
+        }
+        if (_legacyEmbeddedCompatibility && _hotState?.IsEnabled == true)
         {
             var hotTask = await TryReadHotTask(dispatchId, cancellationToken);
             if (hotTask is not null && EmbeddedTaskTransportState.TryReadDispatch(hotTask, out var hotDispatch) &&
@@ -205,7 +225,7 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
 
     public async Task RecordPublicationReceipt(Id dispatchId, DateTime publishedOnUtc, CancellationToken cancellationToken = default)
     {
-        if (_embedCurrentTransportState)
+        if (_legacyEmbeddedCompatibility)
         {
             if (_hotState is IRuntimeHotStateDispatchReceiptStore hotReceipts)
             {
@@ -260,7 +280,7 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
         DateTime publishedOnUtc,
         CancellationToken cancellationToken = default)
     {
-        if (_embedCurrentTransportState)
+        if (_legacyEmbeddedCompatibility)
         {
             if (_hotState is IRuntimeHotStateDispatchReceiptStore hotReceipts)
             {
@@ -318,7 +338,51 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
         DateTime? responseDeadlineUtc,
         CancellationToken cancellationToken = default)
     {
-        if (_embedCurrentTransportState && _hotState?.IsEnabled == true)
+        if (_hotState?.IsEnabled == true && _mutationLease?.Current is null)
+        {
+            var initial = await TryReadHotExecutionState(dispatchId, cancellationToken);
+            if (initial is not null)
+            {
+                var leaseId = Guid.NewGuid().ToString("N");
+                if (!await _hotState.TryAcquireLeaseAsync(initial.Instance.Id, leaseId, TimeSpan.FromSeconds(30), cancellationToken))
+                    throw new RuntimeStateConflictException("The publication graph is busy; retry confirmation using its retained publication receipt.");
+                var released = false;
+                try
+                {
+                    var current = await TryReadHotExecutionState(dispatchId, cancellationToken);
+                    if (current is null || current.Task.Id != taskExecutionId || current.Attempt.Id != taskExecutionAttemptId)
+                        throw new RuntimeStateConflictException("The canonical publication ownership changed.");
+                    if (!SetCanonicalWaitingState(current, sentOnUtc, responseDeadlineUtc)) return false;
+                    var owner = current.Instance.Id.ToString();
+                    await _hotState.CommitAndReleaseAsync(
+                    [
+                        RuntimeHotStateEntityCodec.CreateCacheMutation(current.Task) with { InstanceId = owner },
+                        RuntimeHotStateEntityCodec.CreateCacheMutation(current.Attempt) with { InstanceId = owner },
+                        RuntimeHotStateEntityCodec.CreateCacheMutation(current.Dispatch) with { InstanceId = owner }
+                    ], current.Instance.Id, leaseId, cancellationToken);
+                    released = true;
+                    return true;
+                }
+                finally { if (!released) await _hotState.ReleaseLeaseAsync(initial.Instance.Id, leaseId, cancellationToken); }
+            }
+        }
+        if (_hotState?.IsEnabled == true && _mutationLease?.Current is not null)
+        {
+            var current = await TryReadHotExecutionState(dispatchId, cancellationToken);
+            if (current is not null && current.Task.Id == taskExecutionId && current.Attempt.Id == taskExecutionAttemptId)
+            {
+                if (!SetCanonicalWaitingState(current, sentOnUtc, responseDeadlineUtc)) return false;
+                DetachLocalTrackedEntity(DbContext.TaskExecutions, current.Task);
+                DbContext.TaskExecutions.Update(current.Task);
+                DetachLocalTrackedEntity(DbContext.TaskExecutionAttempts, current.Attempt);
+                DbContext.TaskExecutionAttempts.Update(current.Attempt);
+                DetachLocalTrackedEntity(DbContext.TaskDispatches, current.Dispatch);
+                DbContext.TaskDispatches.Update(current.Dispatch);
+                await SaveChanges(cancellationToken);
+                return true;
+            }
+        }
+        if (_legacyEmbeddedCompatibility && _hotState?.IsEnabled == true)
         {
             var hotTask = await TryReadHotTask(taskExecutionId, cancellationToken);
             if (hotTask is not null &&
@@ -442,7 +506,15 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
 
     public async Task<TaskDispatch> TryGetById(Id dispatchId, CancellationToken cancellationToken = default)
     {
-        if (_embedCurrentTransportState && _hotState?.IsEnabled == true)
+        var pending = DbContext.TaskDispatches.Local.FirstOrDefault(dispatch => dispatch.Id == dispatchId);
+        if (pending is not null && (_mutationLease?.Current is not null || DbContext.Entry(pending).State != EntityState.Unchanged)) return pending;
+        if (_hotState?.IsEnabled == true)
+        {
+            var canonical = RuntimeHotStateEntityCodec.Deserialize<TaskDispatch>(
+                await _hotState.TryReadAsync(typeof(TaskDispatch).FullName!, dispatchId.ToString(), cancellationToken));
+            if (canonical is not null) return canonical;
+        }
+        if (_legacyEmbeddedCompatibility && _hotState?.IsEnabled == true)
         {
             var hotTask = await TryReadHotTask(dispatchId, cancellationToken);
             if (hotTask is not null && EmbeddedTaskTransportState.TryReadDispatch(hotTask, out var hotDispatch))
@@ -459,7 +531,7 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
         var dispatch = await DbContext.TaskDispatches.AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == dispatchId, cancellationToken);
         if (dispatch is not null) return dispatch;
-        if (_embedCurrentTransportState)
+        if (_legacyEmbeddedCompatibility)
         {
             var task = await DbContext.TaskExecutions.FindAsync([dispatchId], cancellationToken);
             if (task is not null && EmbeddedTaskTransportState.TryReadDispatch(task, out dispatch)) return dispatch;
@@ -471,7 +543,7 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
         Id dispatchId,
         CancellationToken cancellationToken = default)
     {
-        if (_embedCurrentTransportState && _hotState?.IsEnabled == true)
+        if (_legacyEmbeddedCompatibility && _hotState?.IsEnabled == true)
         {
             var hotState = await TryReadHotExecutionState(dispatchId, cancellationToken);
             if (hotState is not null) return hotState;
@@ -489,7 +561,7 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
                   select new TaskDispatchExecutionState(instance, task, attempt, dispatch, stage))
             .FirstOrDefaultAsync(cancellationToken);
         if (state is not null) return state;
-        if (_embedCurrentTransportState)
+        if (_legacyEmbeddedCompatibility)
         {
             var task = await DbContext.TaskExecutions.FirstOrDefaultAsync(x => x.Id == dispatchId, cancellationToken);
             if (task is not null &&
@@ -510,7 +582,7 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
         Id dispatchId,
         CancellationToken cancellationToken = default)
     {
-        if (_embedCurrentTransportState && _hotState?.IsEnabled == true)
+        if (_legacyEmbeddedCompatibility && _hotState?.IsEnabled == true)
         {
             var execution = await TryReadHotExecutionState(dispatchId, cancellationToken);
             if (execution is not null)
@@ -561,7 +633,7 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
                     execution, new OrchestrationExecutionGraph(logicalStages, logicalTasks));
             }
         }
-        if (_embedCurrentTransportState)
+        if (_legacyEmbeddedCompatibility)
         {
             if (_providerOptimizations?.TryReadCallbackGraphAsync is { } readCallbackGraph)
             {
@@ -707,7 +779,7 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
         Id dispatchId,
         CancellationToken cancellationToken = default)
     {
-        if (_embedCurrentTransportState &&
+        if (_legacyEmbeddedCompatibility &&
             _hotState is IRuntimeHotStateInstanceGraphStore graphStore)
         {
             var protectedGraph = _mutationLease?.CurrentGraph;
@@ -764,7 +836,10 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
 
         // Instances created before this layout (or durable-only providers) keep the
         // existing migration/provider path without weakening callback identity checks.
-        return await GetCallbackExecutionState(dispatchId, cancellationToken);
+        var fallback = await GetCallbackExecutionState(dispatchId, cancellationToken);
+        if (fallback.ExecutionState.Instance.Id != instanceId || fallback.ExecutionState.Task.Id != taskExecutionId)
+            throw new RuntimeStateConflictException("The callback ownership does not match its identified graph.");
+        return fallback;
     }
 
     public bool TryReadCachedExecutionState(
@@ -774,7 +849,7 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
         out TaskDispatchExecutionState executionState)
     {
         executionState = null;
-        if (!_embedCurrentTransportState ||
+        if (!_legacyEmbeddedCompatibility ||
             instance is null ||
             task is null ||
             stage is null)
@@ -827,16 +902,22 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
         {
             results.AddRange(await DbContext.TaskDispatches.AsNoTracking()
                 .Where(x => batch.Contains(x.Id)).ToArrayAsync(cancellationToken));
-            if (_embedCurrentTransportState)
+            if (_legacyEmbeddedCompatibility)
             {
                 var tasks = await DbContext.TaskExecutions.AsNoTracking()
                     .Where(x => batch.Contains(x.Id)).ToArrayAsync(cancellationToken);
-                results.AddRange(tasks.Select(task => EmbeddedTaskTransportState.TryReadDispatch(task, out var dispatch)
-                        ? dispatch
-                        : null)
-                    .Where(dispatch => dispatch is not null));
+                foreach (var task in tasks)
+                    if (EmbeddedTaskTransportState.TryReadDispatch(task, out var dispatch)
+                        && results.All(existing => existing.Id != dispatch.Id)) results.Add(dispatch);
             }
         }
+        if (_hotState?.IsEnabled == true)
+            foreach (var id in dispatchIds.Distinct())
+            {
+                var hot = RuntimeHotStateEntityCodec.Deserialize<TaskDispatch>(
+                    await _hotState.TryReadAsync(typeof(TaskDispatch).FullName!, id.ToString(), cancellationToken));
+                if (hot is not null) { results.RemoveAll(dispatch => dispatch.Id == hot.Id); results.Add(hot); }
+            }
         return results;
     }
 
@@ -847,16 +928,36 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
         cancellationToken.ThrowIfCancellationRequested();
         var results = new List<TaskDispatch>();
         foreach (var batch in attemptIds.Distinct().Chunk(200))
+        {
             results.AddRange(await DbContext.TaskDispatches.AsNoTracking()
                 .Where(x => batch.Contains(x.TaskExecutionAttemptId)).ToArrayAsync(cancellationToken));
+            var tasks = await DbContext.TaskExecutions.AsNoTracking()
+                .Where(x => batch.Contains(x.Id)).ToArrayAsync(cancellationToken);
+            foreach (var task in tasks)
+                if (EmbeddedTaskTransportState.TryReadDispatch(task, out var dispatch)
+                    && results.All(existing => existing.Id != dispatch.Id)) results.Add(dispatch);
+        }
+        if (_hotState?.IsEnabled == true)
+            foreach (var id in attemptIds.Distinct())
+            {
+                var hot = RuntimeHotStateEntityCodec.Deserialize<TaskDispatch>(
+                    await _hotState.TryReadByIndexAsync(typeof(TaskDispatch).FullName!, "attempt", id.ToString(), cancellationToken));
+                if (hot is not null) { results.RemoveAll(dispatch => dispatch.Id == hot.Id); results.Add(hot); }
+            }
         return results;
     }
 
     public async Task<TaskDispatch> GetByCommandId(string commandId, CancellationToken cancellationToken = default)
     {
+        if (_hotState?.IsEnabled == true)
+        {
+            var hot = RuntimeHotStateEntityCodec.Deserialize<TaskDispatch>(
+                await _hotState.TryReadByIndexAsync(typeof(TaskDispatch).FullName!, "command", commandId, cancellationToken));
+            if (hot is not null) return hot;
+        }
         var dispatch = await DbContext.TaskDispatches.FirstOrDefaultAsync(x => x.CommandId == commandId, cancellationToken);
         if (dispatch is not null) return dispatch;
-        if (_embedCurrentTransportState)
+        if (_legacyEmbeddedCompatibility)
         {
             var tasks = await DbContext.TaskExecutions.AsNoTracking()
                 .Where(x => x.Status == TaskExecutionStatus.WaitingResponse || x.Status == TaskExecutionStatus.Running)
@@ -874,6 +975,12 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
         Id taskExecutionAttemptId,
         CancellationToken cancellationToken = default)
     {
+        if (_hotState?.IsEnabled == true)
+        {
+            var hot = RuntimeHotStateEntityCodec.Deserialize<TaskDispatch>(
+                await _hotState.TryReadByIndexAsync(typeof(TaskDispatch).FullName!, "attempt", taskExecutionAttemptId.ToString(), cancellationToken));
+            if (hot is not null) return hot;
+        }
         var dispatch = await DbContext.TaskDispatches.FirstOrDefaultAsync(
             x => x.TaskExecutionAttemptId == taskExecutionAttemptId,
             cancellationToken);
@@ -883,7 +990,7 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
         // Embedded transport state deliberately shares task, attempt and dispatch
         // identity. Retain that fast fallback without applying the same assumption to
         // ordinary relational dispatch rows whose own Id is independent.
-        if (_embedCurrentTransportState)
+        if (_legacyEmbeddedCompatibility)
         {
             dispatch = await TryGetById(taskExecutionAttemptId, cancellationToken);
             if (dispatch is not null)
@@ -928,7 +1035,7 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
             .ToArrayAsync(cancellationToken);
 
         var embedded = Array.Empty<TaskDispatch>();
-        if (_embedCurrentTransportState)
+        if (_legacyEmbeddedCompatibility)
         {
             var tasks = await DbContext.TaskExecutions.AsNoTracking()
                 .Where(x => x.Status == TaskExecutionStatus.WaitingResponse)
@@ -987,13 +1094,30 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
         Id dispatchId,
         CancellationToken cancellationToken)
     {
-        var task = await TryReadHotTask(dispatchId, cancellationToken)
-            ?? await DbContext.TaskExecutions.AsNoTracking().FirstOrDefaultAsync(
-                item => item.Id == dispatchId, cancellationToken);
-        if (task is null ||
-            !EmbeddedTaskTransportState.TryReadAttempt(task, out var attempt) ||
-            !EmbeddedTaskTransportState.TryReadDispatch(task, out var dispatch))
-            return null;
+        var dispatch = RuntimeHotStateEntityCodec.Deserialize<TaskDispatch>(
+            await _hotState.TryReadAsync(typeof(TaskDispatch).FullName!, dispatchId.ToString(), cancellationToken));
+        TaskExecution task;
+        TaskExecutionAttempt attempt;
+        if (dispatch is not null)
+        {
+            attempt = RuntimeHotStateEntityCodec.Deserialize<TaskExecutionAttempt>(
+                await _hotState.TryReadAsync(typeof(TaskExecutionAttempt).FullName!, dispatch.TaskExecutionAttemptId.ToString(), cancellationToken))
+                ?? await DbContext.TaskExecutionAttempts.AsNoTracking().FirstOrDefaultAsync(item => item.Id == dispatch.TaskExecutionAttemptId, cancellationToken);
+            if (attempt is null) return null;
+            task = RuntimeHotStateEntityCodec.Deserialize<TaskExecution>(
+                await _hotState.TryReadAsync(typeof(TaskExecution).FullName!, attempt.TaskExecutionId.ToString(), cancellationToken))
+                ?? await DbContext.TaskExecutions.AsNoTracking().FirstOrDefaultAsync(item => item.Id == attempt.TaskExecutionId, cancellationToken);
+            if (task is null) return null;
+            if (_hotState is IRuntimeHotStateDispatchReceiptStore receipts && dispatch.SentOnUtc is null)
+                dispatch.SentOnUtc = await receipts.TryReadDispatchPublicationAsync(dispatchId, cancellationToken);
+        }
+        else
+        {
+            task = await TryReadHotTask(dispatchId, cancellationToken)
+                ?? await DbContext.TaskExecutions.AsNoTracking().FirstOrDefaultAsync(item => item.Id == dispatchId, cancellationToken);
+            if (task is null || !EmbeddedTaskTransportState.TryReadAttempt(task, out attempt)
+                || !EmbeddedTaskTransportState.TryReadDispatch(task, out dispatch)) return null;
+        }
 
         var instanceRecordTask = _hotState.TryReadAsync(typeof(OrchestrationInstance).FullName!,
             task.OrchestrationInstanceId.ToString(), cancellationToken);
@@ -1053,9 +1177,54 @@ internal sealed class TaskDispatchRepository : RuntimeRepositoryBase, ITaskDispa
             await SaveChanges(cancellationToken);
             return;
         }
+        // CommitAsync is the durable journal boundary; CacheAsync would omit projection work.
+        await _hotState.CommitAsync([RuntimeHotStateEntityCodec.CreateCacheMutation(task)], cancellationToken);
+    }
 
-        await _hotState.CommitAsync(
-            [RuntimeHotStateEntityCodec.CreateCacheMutation(task)], cancellationToken);
+    private static bool SetCanonicalWaitingState(TaskDispatchExecutionState current, DateTime sentOnUtc, DateTime? responseDeadlineUtc)
+    {
+        if (IsFinished(current.Dispatch.DispatchStatus)) return false;
+        if (current.Dispatch.DispatchStatus is not ("QueuePending" or "Enqueued" or "Scheduled" or "RetryPending" or "ReplayPending")
+            || current.Attempt.Status != TaskExecutionStatus.Running || current.Task.Status != TaskExecutionStatus.Running)
+            throw new RuntimeStateConflictException("The canonical task graph changed before awaited publication confirmation.");
+        current.Dispatch.SentOnUtc = sentOnUtc;
+        current.Dispatch.DispatchStatus = "WaitingResponse";
+        current.Dispatch.FailedOnUtc = null;
+        current.Dispatch.FailureReason = null;
+        current.Attempt.Status = TaskExecutionStatus.WaitingResponse;
+        current.Attempt.WaitingSinceUtc = sentOnUtc;
+        current.Task.Status = TaskExecutionStatus.WaitingResponse;
+        current.Task.WaitingSinceUtc = sentOnUtc;
+        current.Task.ResponseDeadlineUtc = responseDeadlineUtc;
+        current.Task.TimeoutActionId = null;
+        current.Task.TimeoutActionLane = null;
+        return true;
+    }
+
+    private async Task<TaskDispatch> MutateHotDispatch(
+        Id dispatchId, Func<TaskDispatchExecutionState, Task<(bool Accepted, bool Changed)>> mutation, CancellationToken cancellationToken)
+    {
+        var initial = await TryReadHotExecutionState(dispatchId, cancellationToken);
+        if (initial is null) return null;
+        var leaseId = Guid.NewGuid().ToString("N");
+        if (!await _hotState.TryAcquireLeaseAsync(initial.Instance.Id, leaseId, TimeSpan.FromSeconds(30), cancellationToken))
+            throw new RuntimeStateConflictException("The callback graph is busy; retry the same immutable callback receipt.");
+        var released = false;
+        try
+        {
+            var current = await TryReadHotExecutionState(dispatchId, cancellationToken);
+            if (current is null || current.Instance.Id != initial.Instance.Id)
+                throw new RuntimeStateConflictException("The callback ownership changed while reserving its graph.");
+            var decision = await mutation(current);
+            if (!decision.Accepted) return null;
+            if (!decision.Changed) return current.Dispatch;
+            await _hotState.CommitAndReleaseAsync(
+                [RuntimeHotStateEntityCodec.CreateCacheMutation(current.Dispatch) with { InstanceId = current.Instance.Id.ToString() }],
+                current.Instance.Id, leaseId, cancellationToken);
+            released = true;
+            return current.Dispatch;
+        }
+        finally { if (!released) await _hotState.ReleaseLeaseAsync(initial.Instance.Id, leaseId, cancellationToken); }
     }
 
     private static bool IsFinished(string status)

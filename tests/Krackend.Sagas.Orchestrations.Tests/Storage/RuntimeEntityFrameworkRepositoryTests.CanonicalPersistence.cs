@@ -1,0 +1,333 @@
+using System.IO.Compression;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.Abstractions.Runtime;
+using Krackend.Sagas.Orchestrations.Abstractions.Runtime.Storage;
+using Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.Infrastructure;
+using Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+
+namespace Krackend.Sagas.Orchestrations.Tests.Storage;
+
+/// <summary>Verifies canonical writes and backward-compatible transport projections.</summary>
+public sealed partial class RuntimeEntityFrameworkRepositoryTests
+{
+    /// <summary>Every successful attempt retains its terminal outcome across a fresh storage scope.</summary>
+    [Fact]
+    public async Task SuccessfulAttemptOutcomeIsDurable()
+    {
+        await using var provider = CreateProvider();
+        var attempt = new TaskExecutionAttempt
+        {
+            Id = Id.New(), TaskExecutionId = Id.New(), AttemptNumber = 2,
+            Status = TaskExecutionStatus.WaitingResponse, StartedOnUtc = DateTime.UtcNow
+        };
+        using (var scope = provider.CreateScope())
+        {
+            var repository = scope.ServiceProvider.GetRequiredService<ITaskExecutionAttemptRepository>();
+            await repository.Create(attempt);
+            attempt.Status = TaskExecutionStatus.Completed;
+            attempt.CompletedOnUtc = DateTime.UtcNow;
+            attempt.ResponsePayload = JsonNode.Parse("""{"outcome":"retained"}""");
+            await repository.Update(attempt);
+        }
+        using var readScope = provider.CreateScope();
+        var saved = await readScope.ServiceProvider.GetRequiredService<ITaskExecutionAttemptRepository>().GetById(attempt.Id);
+        Assert.Equal(TaskExecutionStatus.Completed, saved.Status);
+        Assert.Equal("retained", saved.ResponsePayload!["outcome"]!.GetValue<string>());
+    }
+
+    /// <summary>Successful dispatches retain their terminal publication outcome.</summary>
+    [Fact]
+    public async Task SuccessfulDispatchOutcomeIsDurable()
+    {
+        await using var provider = CreateProvider();
+        var dispatch = new TaskDispatch
+        {
+            Id = Id.New(), TaskExecutionAttemptId = Id.New(), Destination = "test.route",
+            DispatchType = "Messaging", DispatchStatus = "Scheduled", ScheduledOnUtc = DateTime.UtcNow
+        };
+        using (var scope = provider.CreateScope())
+        {
+            var repository = scope.ServiceProvider.GetRequiredService<ITaskDispatchRepository>();
+            await repository.Create(dispatch);
+            dispatch.DispatchStatus = "Acknowledged";
+            dispatch.AcknowledgedOnUtc = DateTime.UtcNow;
+            await repository.Update(dispatch);
+        }
+        using var readScope = provider.CreateScope();
+        var saved = await readScope.ServiceProvider.GetRequiredService<ITaskDispatchRepository>().GetById(dispatch.Id);
+        Assert.Equal("Acknowledged", saved.DispatchStatus);
+        Assert.Equal(dispatch.AcknowledgedOnUtc, saved.AcknowledgedOnUtc);
+    }
+
+    /// <summary>Routine and operational transitions share the same durable history contract.</summary>
+    [Theory]
+    [InlineData("TaskCompleted")]
+    [InlineData("TaskRetryScheduled")]
+    [InlineData("TaskTimedOut")]
+    [InlineData("CompensationCompleted")]
+    [InlineData("TaskRecovered")]
+    public async Task LifecycleTransitionIsAlwaysDurable(string transitionType)
+    {
+        await using var provider = CreateProvider();
+        var instanceId = Id.New();
+        using (var scope = provider.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<IExecutionTransitionRepository>().Create(new ExecutionTransition
+            {
+                Id = Id.New(), OrchestrationInstanceId = instanceId,
+                TransitionType = transitionType, OccurredOnUtc = DateTime.UtcNow
+            });
+        using var readScope = provider.CreateScope();
+        var saved = await readScope.ServiceProvider.GetRequiredService<IExecutionTransitionRepository>().GetByInstanceId(instanceId);
+        Assert.Equal(transitionType, Assert.Single(saved).TransitionType);
+    }
+
+    /// <summary>Batch and point reads include old embedded attempts without enabling a storage mode.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EmbeddedLegacyAttemptHasConsistentPointBatchAndSummaryReads(bool compressed)
+    {
+        await using var provider = CreateProvider();
+        using var scope = provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<RuntimeDbContext>();
+        var task = new TaskExecution { Id = Id.New(), TaskKey = "legacy.task", Status = TaskExecutionStatus.WaitingResponse, LastAttemptNumber = 1 };
+        var attempt = new TaskExecutionAttempt { Id = task.Id, TaskExecutionId = task.Id, DispatchId = task.Id, AttemptNumber = 1, Status = TaskExecutionStatus.WaitingResponse };
+        var dispatch = new TaskDispatch { Id = task.Id, TaskExecutionAttemptId = task.Id, DispatchType = "Messaging", DispatchStatus = "Sent", CommandId = "legacy-command", Destination = "legacy.route" };
+        StoreLegacyTransport(task, attempt, dispatch, compressed);
+        db.TaskExecutions.Add(task);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var repository = scope.ServiceProvider.GetRequiredService<ITaskExecutionAttemptRepository>();
+        var batch = await ((ITaskExecutionAttemptBatchReader)repository).GetByTaskExecutionIds([task.Id]);
+        var summaries = await ((ITaskExecutionAttemptSummaryBatchReader)repository).GetSummariesByTaskExecutionIds([task.Id]);
+        Assert.Equal((await repository.GetById(task.Id)).Id, Assert.Single(batch).Id);
+        Assert.Equal(task.Id, Assert.Single(summaries).DispatchId);
+    }
+
+    /// <summary>Old dispatches are visible through both batch lookup contracts.</summary>
+    [Fact]
+    public async Task EmbeddedLegacyDispatchAppearsInBatchReads()
+    {
+        await using var provider = CreateProvider();
+        using var scope = provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<RuntimeDbContext>();
+        var task = new TaskExecution { Id = Id.New(), TaskKey = "legacy.task", Status = TaskExecutionStatus.WaitingResponse, LastAttemptNumber = 1 };
+        StoreLegacyTransport(task,
+            new TaskExecutionAttempt { Id = task.Id, TaskExecutionId = task.Id, AttemptNumber = 1 },
+            new TaskDispatch { Id = task.Id, TaskExecutionAttemptId = task.Id, DispatchType = "Messaging", DispatchStatus = "Sent", CommandId = "legacy-command", Destination = "legacy.route" });
+        db.TaskExecutions.Add(task);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var reader = (ITaskDispatchBatchReader)scope.ServiceProvider.GetRequiredService<ITaskDispatchRepository>();
+        Assert.Equal(task.Id, Assert.Single(await reader.GetByIds([task.Id])).Id);
+        Assert.Equal(task.Id, Assert.Single(await reader.GetByAttemptIds([task.Id])).Id);
+    }
+
+    /// <summary>A quiesced relational migration retains identities and payloads and is idempotent.</summary>
+    [Fact]
+    public async Task LegacyTransportMigrationIsDurableAndIdempotentOnSqlite()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var provider = CreateProvider(configureDbContext: options => options.UseSqlite(connection));
+        using var scope = provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<RuntimeDbContext>();
+        await db.Database.EnsureCreatedAsync();
+        var now = DateTime.UtcNow;
+        var artifact = RuntimeArtifact(new SemanticVersion(1, 0, 0), RuntimeOrchestrationArtifactStatus.Ready);
+        var instance = Instance(artifact.Id, OrchestrationInstanceStatus.Running, now);
+        var stage = new StageExecution { Id = Id.New(), OrchestrationInstanceId = instance.Id, StageKey = "migration.stage", Order = 1, Status = StageExecutionStatus.Running };
+        var task = new TaskExecution
+        {
+            Id = Id.New(), OrchestrationInstanceId = instance.Id, StageExecutionId = stage.Id,
+            TaskKey = "migration.task", TaskKind = TaskKind.Messaging, ExecutionMode = TaskExecutionMode.Sequential,
+            Status = TaskExecutionStatus.Completed, LastAttemptNumber = 1
+        };
+        StoreLegacyTransport(task,
+            new TaskExecutionAttempt { Id = task.Id, TaskExecutionId = task.Id, AttemptNumber = 1, Status = TaskExecutionStatus.Completed, ResponsePayload = JsonNode.Parse("""{"result":"retained"}""") },
+            new TaskDispatch { Id = task.Id, TaskExecutionAttemptId = task.Id, DispatchType = "Messaging", Destination = "migration.route", DispatchStatus = "Acknowledged", CommandId = "migration-command" }, compressed: true);
+        db.AddRange(artifact, instance, stage, task);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var processor = scope.ServiceProvider.GetRequiredService<IRuntimeTransportMigrationProcessor>();
+
+        var first = await processor.MigrateQuiescedBatchAsync();
+        var repeat = await processor.MigrateQuiescedBatchAsync();
+
+        Assert.Equal(new RuntimeTransportMigrationResult(1, 1, 1, 1, 0), first);
+        Assert.Equal(new RuntimeTransportMigrationResult(1, 0, 0, 0, 0), repeat);
+        db.ChangeTracker.Clear();
+        Assert.Equal("retained", (await db.TaskExecutionAttempts.SingleAsync()).ResponsePayload!["result"]!.GetValue<string>());
+        Assert.Equal(task.Id, (await db.TaskDispatches.SingleAsync()).TaskExecutionAttemptId);
+        var migratedTask = await db.TaskExecutions.SingleAsync();
+        Assert.False(migratedTask.Metadata.ContainsKey("Runtime.Transport.Current"));
+        Assert.True(migratedTask.Metadata.ContainsKey("Runtime.Transport.LegacyArchive"));
+    }
+
+    /// <summary>A damaged projection is reported without inventing rows or discarding its original data.</summary>
+    [Fact]
+    public async Task LegacyTransportMigrationPreservesUnresolvedProjection()
+    {
+        await using var provider = CreateProvider();
+        using var scope = provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<RuntimeDbContext>();
+        var task = new TaskExecution { Id = Id.New(), TaskKey = "damaged.legacy" };
+        task.Metadata["Runtime.Transport.Current"] = JsonValue.Create("br1:invalid-compressed-projection");
+        db.TaskExecutions.Add(task);
+        await db.SaveChangesAsync();
+        var result = await scope.ServiceProvider.GetRequiredService<IRuntimeTransportMigrationProcessor>().MigrateQuiescedBatchAsync();
+        Assert.Equal(1, result.UnresolvedProjections);
+        Assert.Empty(await db.TaskExecutionAttempts.ToArrayAsync());
+        Assert.Empty(await db.TaskDispatches.ToArrayAsync());
+        Assert.True(task.Metadata.ContainsKey("Runtime.Transport.Current"));
+    }
+
+    /// <summary>Canonical transport remains queryable before its acknowledged hot-state journal projects to SQL.</summary>
+    [Fact]
+    public async Task UnprojectedCanonicalTransportSupportsPointBatchAndCallbackReads()
+    {
+        var instance = Instance(Id.New(), OrchestrationInstanceStatus.Running, DateTime.UtcNow);
+        var stage = new StageExecution { Id = Id.New(), OrchestrationInstanceId = instance.Id, StageKey = "hot.stage", Order = 1, Status = StageExecutionStatus.Running };
+        var task = new TaskExecution { Id = Id.New(), OrchestrationInstanceId = instance.Id, StageExecutionId = stage.Id, TaskKey = "hot.task", Status = TaskExecutionStatus.WaitingResponse, LastAttemptNumber = 1 };
+        var attempt = new TaskExecutionAttempt { Id = Id.New(), TaskExecutionId = task.Id, AttemptNumber = 1, Status = TaskExecutionStatus.WaitingResponse };
+        var dispatch = new TaskDispatch { Id = Id.New(), TaskExecutionAttemptId = attempt.Id, DispatchType = "Messaging", Destination = "hot.route", DispatchStatus = "WaitingResponse" };
+        attempt.DispatchId = dispatch.Id;
+        var records = new[] { HotRecord(instance, instance.Id), HotRecord(stage, instance.Id), HotRecord(task, instance.Id), HotRecord(attempt, instance.Id), HotRecord(dispatch, instance.Id) };
+        var hot = Substitute.For<IRuntimeHotStateStore>();
+        hot.IsEnabled.Returns(true);
+        hot.TryReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(records.FirstOrDefault(record => record.EntityType == call.ArgAt<string>(0) && record.EntityId == call.ArgAt<string>(1))));
+        hot.ReadByInstanceAsync(Arg.Any<string>(), instance.Id, Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult<IReadOnlyCollection<RuntimeHotStateRecord>>(records.Where(record => record.EntityType == call.ArgAt<string>(0)).ToArray()));
+        hot.TryReadByIndexAsync(typeof(TaskDispatch).FullName!, "attempt", attempt.Id.ToString(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<RuntimeHotStateRecord?>(records.Single(record => record.EntityId == dispatch.Id.ToString())));
+        await using var provider = CreateProvider(hotState: hot);
+        using var scope = provider.CreateScope();
+        var attempts = scope.ServiceProvider.GetRequiredService<ITaskExecutionAttemptRepository>();
+        var dispatches = scope.ServiceProvider.GetRequiredService<ITaskDispatchRepository>();
+
+        Assert.Equal(attempt.Id, (await attempts.GetById(attempt.Id)).Id);
+        Assert.Equal(attempt.Id, Assert.Single(await ((ITaskExecutionAttemptBatchReader)attempts).GetByTaskExecutionIds([task.Id])).Id);
+        Assert.Equal(dispatch.Id, (await dispatches.GetById(dispatch.Id)).Id);
+        Assert.Equal(dispatch.Id, Assert.Single(await ((ITaskDispatchBatchReader)dispatches).GetByIds([dispatch.Id])).Id);
+        Assert.Equal(dispatch.Id, Assert.Single(await ((ITaskDispatchBatchReader)dispatches).GetByAttemptIds([attempt.Id])).Id);
+        Assert.Equal(task.Id, (await ((ITaskDispatchExecutionStateReader)dispatches).GetExecutionState(dispatch.Id)).Task.Id);
+        Assert.NotNull(await ((ITaskDispatchCallbackExecutionStateReader)dispatches).GetCallbackExecutionState(dispatch.Id));
+        await Assert.ThrowsAsync<RuntimeStateConflictException>(() => ((ITaskDispatchIdentifiedCallbackExecutionStateReader)dispatches)
+            .GetCallbackExecutionState(Id.New(), task.Id, dispatch.Id));
+        Assert.Empty(await scope.ServiceProvider.GetRequiredService<RuntimeDbContext>().TaskDispatches.ToArrayAsync());
+    }
+
+    /// <summary>Publication updates the entire unprojected graph through the store's fenced commit-and-release boundary.</summary>
+    [Fact]
+    public async Task UnprojectedPublicationCommitsTheWholeWaitingGraphUnderItsLease()
+    {
+        var instance = Instance(Id.New(), OrchestrationInstanceStatus.Running, DateTime.UtcNow);
+        var stage = new StageExecution { Id = Id.New(), OrchestrationInstanceId = instance.Id, StageKey = "hot.stage", Order = 1, Status = StageExecutionStatus.Running };
+        var task = new TaskExecution { Id = Id.New(), OrchestrationInstanceId = instance.Id, StageExecutionId = stage.Id, TaskKey = "hot.task", Status = TaskExecutionStatus.Running, LastAttemptNumber = 1 };
+        var attempt = new TaskExecutionAttempt { Id = Id.New(), TaskExecutionId = task.Id, AttemptNumber = 1, Status = TaskExecutionStatus.Running };
+        var dispatch = new TaskDispatch { Id = Id.New(), TaskExecutionAttemptId = attempt.Id, DispatchType = "Messaging", Destination = "hot.route", DispatchStatus = "Scheduled" };
+        attempt.DispatchId = dispatch.Id;
+        var records = new[] { HotRecord(instance, instance.Id), HotRecord(stage, instance.Id), HotRecord(task, instance.Id), HotRecord(attempt, instance.Id), HotRecord(dispatch, instance.Id) };
+        var hot = Substitute.For<IRuntimeHotStateStore>();
+        hot.IsEnabled.Returns(true);
+        hot.TryReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(records.FirstOrDefault(record => record.EntityType == call.ArgAt<string>(0) && record.EntityId == call.ArgAt<string>(1))));
+        hot.TryAcquireLeaseAsync(instance.Id, Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult(true));
+        IReadOnlyCollection<RuntimeHotStateMutation>? committed = null;
+        hot.CommitAndReleaseAsync(Arg.Any<IReadOnlyCollection<RuntimeHotStateMutation>>(), instance.Id, Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => { committed = call.ArgAt<IReadOnlyCollection<RuntimeHotStateMutation>>(0); return Task.FromResult(2L); });
+        await using var provider = CreateProvider(hotState: hot);
+        using var scope = provider.CreateScope();
+        var publication = (ITaskDispatchAwaitedPublicationRepository)scope.ServiceProvider.GetRequiredService<ITaskDispatchRepository>();
+
+        Assert.True(await publication.TryConfirmAwaitedPublication(dispatch.Id, task.Id, attempt.Id, DateTime.UtcNow, DateTime.UtcNow.AddMinutes(1)));
+
+        Assert.NotNull(committed);
+        Assert.Equal(3, committed.Count);
+        Assert.All(committed, mutation => Assert.Equal(instance.Id.ToString(), mutation.InstanceId));
+        var dispatchMutation = Assert.Single(committed.Where(mutation => mutation.EntityType == typeof(TaskDispatch).FullName));
+        using var payload = JsonDocument.Parse(dispatchMutation.Payload);
+        Assert.Equal("WaitingResponse", payload.RootElement.GetProperty("dispatchStatus").GetString());
+        Assert.Empty(await scope.ServiceProvider.GetRequiredService<RuntimeDbContext>().TaskDispatches.ToArrayAsync());
+    }
+
+    /// <summary>An unprojected callback retains its first receipt and only matching cleanup clears the pending payload.</summary>
+    [Fact]
+    public async Task UnprojectedCallbackKeepsItsFirstReceiptUntilMatchingCleanup()
+    {
+        var instance = Instance(Id.New(), OrchestrationInstanceStatus.Running, DateTime.UtcNow);
+        var stage = new StageExecution { Id = Id.New(), OrchestrationInstanceId = instance.Id, StageKey = "hot.stage", Order = 1, Status = StageExecutionStatus.Running };
+        var task = new TaskExecution { Id = Id.New(), OrchestrationInstanceId = instance.Id, StageExecutionId = stage.Id, TaskKey = "hot.task", Status = TaskExecutionStatus.WaitingResponse, LastAttemptNumber = 1 };
+        var attempt = new TaskExecutionAttempt { Id = Id.New(), TaskExecutionId = task.Id, AttemptNumber = 1, Status = TaskExecutionStatus.WaitingResponse };
+        var dispatch = new TaskDispatch { Id = Id.New(), TaskExecutionAttemptId = attempt.Id, DispatchType = "Messaging", Destination = "hot.route", DispatchStatus = "WaitingResponse" };
+        attempt.DispatchId = dispatch.Id;
+        var records = new[] { HotRecord(instance, instance.Id), HotRecord(stage, instance.Id), HotRecord(task, instance.Id), HotRecord(attempt, instance.Id), HotRecord(dispatch, instance.Id) }
+            .ToDictionary(record => record.EntityType + ":" + record.EntityId);
+        var hot = Substitute.For<IRuntimeHotStateStore>();
+        hot.IsEnabled.Returns(true);
+        hot.TryReadAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(records.GetValueOrDefault(call.ArgAt<string>(0) + ":" + call.ArgAt<string>(1))));
+        hot.TryAcquireLeaseAsync(instance.Id, Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult(true));
+        hot.ReleaseLeaseAsync(instance.Id, Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+        hot.CommitAndReleaseAsync(Arg.Any<IReadOnlyCollection<RuntimeHotStateMutation>>(), instance.Id, Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                foreach (var mutation in call.ArgAt<IReadOnlyCollection<RuntimeHotStateMutation>>(0))
+                    records[mutation.EntityType + ":" + mutation.EntityId] = new(mutation.EntityType, mutation.EntityId, mutation.InstanceId, mutation.Operation, mutation.Payload, 2);
+                return Task.FromResult(2L);
+            });
+        await using var provider = CreateProvider(hotState: hot);
+        using var scope = provider.CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<ITaskDispatchRepository>();
+        var callbacks = (ITaskDispatchCallbackReceiptRepository)repository;
+        var first = await callbacks.TryAcceptCallback(dispatch.Id, "first-receipt", "{\"original\":true}", DateTime.UtcNow);
+        var duplicate = await callbacks.TryAcceptCallback(dispatch.Id, "second-receipt", "{\"replacement\":true}", DateTime.UtcNow);
+        Assert.Equal("first-receipt", first.CallbackReceiptId);
+        Assert.Equal("first-receipt", duplicate.CallbackReceiptId);
+        Assert.Equal("{\"original\":true}", duplicate.PendingCallbackPayload);
+        await callbacks.CompleteCallback(dispatch.Id, "wrong-receipt");
+        Assert.True((await repository.GetById(dispatch.Id)).CallbackPending);
+        await callbacks.CompleteCallback(dispatch.Id, "first-receipt");
+        var completed = await repository.GetById(dispatch.Id);
+        Assert.False(completed.CallbackPending);
+        Assert.Null(completed.PendingCallbackPayload);
+        Assert.Equal("first-receipt", completed.CallbackReceiptId);
+        await hot.Received(2).CommitAndReleaseAsync(Arg.Any<IReadOnlyCollection<RuntimeHotStateMutation>>(), instance.Id, Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    private static RuntimeHotStateRecord HotRecord(object entity, Id instanceId)
+    {
+        var payload = JsonSerializer.SerializeToNode(entity, new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();
+        foreach (var property in entity.GetType().GetProperties())
+            if (property.GetValue(entity) is Id id)
+                payload[JsonNamingPolicy.CamelCase.ConvertName(property.Name)] = id.ToString();
+        return new(entity.GetType().FullName!, entity.GetType().GetProperty("Id")!.GetValue(entity)!.ToString()!,
+            instanceId.ToString(), RuntimeHotStateOperation.Upsert, payload.ToJsonString(), 1);
+    }
+
+    private static void StoreLegacyTransport(TaskExecution task, TaskExecutionAttempt attempt, TaskDispatch dispatch, bool compressed = false)
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        options.Converters.Add(new JsonStringEnumConverter());
+        var root = new JsonObject
+        {
+            ["attempt"] = JsonSerializer.SerializeToNode(attempt, options),
+            ["dispatch"] = JsonSerializer.SerializeToNode(dispatch, options)
+        };
+        if (!compressed) { task.Metadata["Runtime.Transport.Current"] = root; return; }
+        using var output = new MemoryStream();
+        using (var compressor = new BrotliStream(output, CompressionLevel.Fastest, leaveOpen: true))
+            compressor.Write(Encoding.UTF8.GetBytes(root.ToJsonString()));
+        task.Metadata["Runtime.Transport.Current"] = JsonValue.Create("br1:" + Convert.ToBase64String(output.ToArray()));
+    }
+}
