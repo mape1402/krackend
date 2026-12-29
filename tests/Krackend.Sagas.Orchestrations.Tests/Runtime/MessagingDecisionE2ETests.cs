@@ -28,6 +28,7 @@ using NSubstitute;
 using Pigeon.Messaging.Consuming.Dispatching;
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 public sealed class MessagingDecisionE2ETests
@@ -71,9 +72,9 @@ public sealed class MessagingDecisionE2ETests
             Outcome = new PigeonConsumeOutcome { Kind = PigeonConsumeOutcomeKind.AlreadyProcessed },
             Metadata = new Dictionary<string, string>
             {
-                ["SquirrelBox.Inbox.Completion.Metadata.v1"] = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string>
+                ["SquirrelBox.Inbox.Completion.Metadata.v1"] = JsonSerializer.Serialize(new Dictionary<string, string>
                 {
-                    ["Krackend.Orchestration.Response.v1"] = System.Text.Json.JsonSerializer.Serialize(new
+                    ["Krackend.Orchestration.Response.v1"] = JsonSerializer.Serialize(new
                     {
                         schemaVersion = 1, payload = originalPayload, result = originalResult
                     })
@@ -94,9 +95,8 @@ public sealed class MessagingDecisionE2ETests
         Assert.Equal(originalResult.CompletedOnUtc, publisher.ResultMetadata!.CompletedOnUtc);
         await harness.ForwardAsync(command, publisher.Payload as JsonNode, publisher.ResultMetadata);
 
-
-
         Assert.Equal(TaskExecutionStatus.Completed, (await harness.GetTaskAsync(command)).Status);
+        Assert.Equal("retained-response", (await harness.GetAttemptAsync(command)).ResponsePayload!["value"]!.GetValue<string>());
         Assert.Equal(OrchestrationInstanceStatus.Completed, (await harness.GetInstanceAsync(command)).Status);
         Assert.Null((await harness.GetTaskAsync(command)).ResponseDeadlineUtc);
         Assert.Single(harness.Dispatcher.Commands);
