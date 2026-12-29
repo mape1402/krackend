@@ -1,8 +1,13 @@
 using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
+using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
+using Krackend.Sagas.Orchestrations.ControlPlane.Security.Storage;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Authorization;
 
@@ -38,7 +43,93 @@ public sealed class DesignActionAuthorizationFilter : IAsyncPageFilter
             return;
         }
 
+        if (pagePath?.EndsWith("/OrchestrationVersions/Details", StringComparison.OrdinalIgnoreCase) == true ||
+            pagePath?.EndsWith("/OrchestrationStages/Details", StringComparison.OrdinalIgnoreCase) == true ||
+            pagePath?.EndsWith("/Reviews/Details", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            var http = context.HttpContext;
+            var registered = http.RequestServices.GetService<IServiceProviderIsService>();
+            if (registered?.IsService(typeof(ITeamMemberRepository)) == true &&
+                registered.IsService(typeof(IOrchestrationDefinitionRepository)))
+            {
+                var ownership = http.RequestServices.GetRequiredService<KrackendOrchestrationOwnershipService>();
+                foreach (var (resource, id) in await ResourceIdsAsync(context))
+                {
+                    string orchestrationId;
+                    try { orchestrationId = await ResolveOrchestrationIdAsync(http, resource, id); }
+                    catch (KeyNotFoundException) { orchestrationId = null; }
+                    if (orchestrationId is null || !await ownership.OwnsAsync(http.User, orchestrationId, http.RequestAborted))
+                    {
+                        context.Result = new NotFoundResult();
+                        return;
+                    }
+                }
+            }
+        }
+
         await next();
+    }
+
+    private static async Task<IReadOnlyCollection<(string Resource, string Id)>> ResourceIdsAsync(PageHandlerExecutingContext context)
+    {
+        string[] keys = ["orchestrationId", "versionId", "reviewId", "stageId", "triggerId", "taskId"];
+        var ids = new HashSet<(string Resource, string Id)>();
+        var http = context.HttpContext;
+        var form = http.Request.HasFormContentType ? await http.Request.ReadFormAsync(http.RequestAborted) : null;
+        foreach (var key in keys)
+        {
+            Add(http.Request.Query[key].ToString());
+            Add(form?[key].ToString());
+            if (context.HandlerArguments.TryGetValue(key, out var argument)) Add(argument?.ToString());
+            foreach (var value in context.HandlerArguments.Values)
+            {
+                var property = value?.GetType().GetProperty(key,
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public |
+                    System.Reflection.BindingFlags.IgnoreCase);
+                if (property?.PropertyType == typeof(string)) Add(property.GetValue(value) as string);
+            }
+            void Add(string id)
+            {
+                if (!string.IsNullOrWhiteSpace(id)) ids.Add((key, id));
+            }
+        }
+        return ids;
+    }
+
+    private static async Task<string> ResolveOrchestrationIdAsync(HttpContext http, string resource, string value)
+    {
+        if (!Ulid.TryParse(value, out var parsed)) return null;
+        var id = new Id(parsed);
+        var services = http.RequestServices;
+        var token = http.RequestAborted;
+        if (resource == "orchestrationId") return value;
+        if (resource == "versionId") return await ResolveVersionAsync(http, id);
+        if (resource == "reviewId")
+        {
+            var reviews = services.GetService<IOrchestrationVersionReviewRepository>();
+            return reviews is null ? null : await ResolveVersionAsync(http, (await reviews.GetById(id, token)).OrchestrationVersionId);
+        }
+        if (resource == "triggerId")
+        {
+            var triggers = services.GetService<ITriggerBindingRepository>();
+            return triggers is null ? null : await ResolveVersionAsync(http, (await triggers.GetById(id, token)).OrchestrationVersionId);
+        }
+        var stages = services.GetService<IStageRepository>();
+        if (resource == "stageId")
+            return stages is null ? null : await ResolveVersionAsync(http, (await stages.GetById(id, token)).OrchestrationVersionId);
+        if (resource == "taskId")
+        {
+            var tasks = services.GetService<ITaskRepository>();
+            return tasks is null || stages is null ? null : await ResolveVersionAsync(http,
+                (await stages.GetById((await tasks.GetById(id, token)).StageDefinitionId, token)).OrchestrationVersionId);
+        }
+        return null;
+    }
+
+    private static async Task<string> ResolveVersionAsync(HttpContext http, Id versionId)
+    {
+        var versions = http.RequestServices.GetService<IOrchestrationVersionRepository>();
+        return versions is null ? null : (await versions.GetById(versionId, http.RequestAborted)).OrchestrationDefinitionId.ToString();
     }
 
     /// <summary>Maps editor handlers to the declared action catalog.</summary>

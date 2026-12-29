@@ -7,11 +7,13 @@ using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Authorization;
 using Krackend.Sagas.Orchestrations.WebUI.Roadmaps;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Reviews;
 
 /// <summary>Displays and applies an independent orchestration lifecycle review.</summary>
+[ServiceFilter(typeof(DesignActionAuthorizationFilter))]
 public sealed class DetailsModel : PageModel
 {
     [BindProperty(SupportsGet = true)]
