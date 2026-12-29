@@ -2,6 +2,7 @@ namespace Krackend.Sagas.Orchestrations.Tests.Runtime;
 
 using System.Text.Json.Nodes;
 using global::ButterMorph.Json.Schema;
+using global::ButterMorph.SchemaDesign;
 using global::ButterMorph.Validation;
 using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
@@ -81,8 +82,35 @@ public sealed class ButterMorphSchemaSnapshotValidatorTests
         Assert.False(nested.Succeeded);
     }
 
+    [Fact]
+    public async Task ValidatesButterMorphPayloadDefinitionsUsingFrozenSnapshot()
+    {
+        const string schema = """{"key":"payload","name":"Payload","version":"1.0.0","type":"object","properties":{"Name":{"type":"string","required":true}}}""";
+        var binding = Binding(schema);
+        binding = binding with { Snapshot = binding.Snapshot with { SchemaFormat = "ButterMorph" } };
+        var validator = Validator();
+        var valid = await validator.ValidateAsync(binding, JsonNode.Parse("""{"Name":"Ada"}"""), "Input");
+        var missing = await validator.ValidateAsync(binding, JsonNode.Parse("{}"), "Input");
+        Assert.True(valid.Succeeded, $"{valid.ErrorCode}: {valid.ErrorMessage}");
+        Assert.False(missing.Succeeded);
+        Assert.Equal("InputSchemaValidationFailed", missing.ErrorCode);
+        var unsupported = binding with { Snapshot = binding.Snapshot with { SchemaJson = schema.Replace("\"type\":\"string\",\"required\":true", "\"type\":\"string\",\"required\":true,\"pattern\":\"x\"") } };
+        var unsupportedResult = await validator.ValidateAsync(unsupported, JsonNode.Parse("""{"Name":"x"}"""), "Input");
+        Assert.Equal("InputSchemaUnsupported", unsupportedResult.ErrorCode);
+    }
+
+    [Fact]
+    public async Task ButterMorphFormatCanCarryAStandardJsonSchema()
+    {
+        var binding = Binding("""{"type":"object","properties":{"Name":{"type":"string"}},"required":["Name"]}""");
+        binding = binding with { Snapshot = binding.Snapshot with { SchemaFormat = "ButterMorph" } };
+        var result = await Validator().ValidateAsync(binding, JsonNode.Parse("{}"), "Input");
+        Assert.Equal("InputSchemaValidationFailed", result.ErrorCode);
+    }
+
     private static ButterMorphSchemaSnapshotValidator Validator() =>
-        new(new JsonSchemaImporter(), new SchemaValidator(), new ButterMorphDiagnosticMetadataMapper());
+        new(new JsonSchemaImporter(), new SchemaValidator(), new ButterMorphDiagnosticMetadataMapper(),
+            new PayloadSchemaDefinitionHydrator(), new PayloadSchemaBuilder());
 
     private static SchemaBindingArtifact Binding(string schema) => new(
         Id.New(), ElementType.Task, Id.New(), Id.New(), "payload", new SemanticVersion(1, 0, 0), Id.New(), false)

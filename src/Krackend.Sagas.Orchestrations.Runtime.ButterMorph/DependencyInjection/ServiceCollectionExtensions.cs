@@ -2,6 +2,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.ButterMorph.DependencyInjection;
 
 using global::ButterMorph.DependencyInjection;
 using global::ButterMorph.Json.Schema;
+using global::ButterMorph.SchemaDesign;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Conditions;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Transformations;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Validation;
@@ -23,6 +24,7 @@ public static class ServiceCollectionExtensions
 
         services.AddButterMorph();
         services.AddButterMorphJsonSchema();
+        services.AddButterMorphSchemaDesign();
         services.AddSingleton<IButterMorphDiagnosticMetadataMapper, ButterMorphDiagnosticMetadataMapper>();
         services.AddSingleton<IButterMorphAliasNameFormatter, ButterMorphAliasNameFormatter>();
         services.AddSingleton<IButterMorphSourceGraphBuilder, ButterMorphSourceGraphBuilder>();
