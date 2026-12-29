@@ -126,6 +126,24 @@
                         <li>@input.Key: @input.InputSchema.ContractKey @input.InputSchema.ContractVersion (@input.Mapping.Engine)</li>
                     }
                 </ul>
+                @if (Model.CanEdit)
+                {
+                    <details>
+                        <summary>Add input variant to @gate.Key</summary>
+                        <form method="post" asp-page-handler="AddNormalizationVariant">
+                            <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                            <input type="hidden" name="versionId" value="@Model.VersionId" />
+                            <input type="hidden" name="gateId" value="@gate.Id" />
+                            <label>Input variant key <input name="inputKey" required /></label>
+                            <label>Input schema key <input name="inputContractKey" required /></label>
+                            <label>Input schema version <input name="inputVersion" value="1.0.0" required /></label>
+                            <label>Input contract ID <input name="inputContractId" required /></label>
+                            <label>Registry provider ID <input name="registryProviderId" required /></label>
+                            <label>Mapping DSL <textarea name="mappingDsl" required></textarea></label>
+                            <button type="submit">Add variant</button>
+                        </form>
+                    </details>
+                }
             }
         </section>
     }

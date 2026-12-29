@@ -29,6 +29,29 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
     [Fact]
+    public async Task AddNormalizationVariantPreservesGateAndRejectsDuplicateKeys()
+    {
+        var context = CreateContext();
+        var orchestration = Id.New().ToString();
+        var version = CreateVersion(); version.OrchestrationDefinitionId = orchestration;
+        var gateId = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(), "canonical", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+        version.NormalizationGates = [new NormalizationGateArtifact(gateId, "normalize", schema, [new NormalizationInputArtifact("v1", schema, mapping)])];
+        context.VersionService.GetById(Arg.Any<GetOrchestrationVersionByIdQuery>(), Arg.Any<CancellationToken>()).Returns(version);
+        context.VersionService.Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>()).Returns(true);
+        var inputId = Id.New(); var provider = Id.New();
+        var result = await context.Page.OnPostAddNormalizationVariantAsync(orchestration, "version-1", gateId.ToString(), "v2", "source", "2.0.0", inputId.ToString(), provider.ToString(), "{}");
+        Assert.IsType<RedirectToPageResult>(result);
+        await context.VersionService.Received(1).Update(Arg.Is<UpdateOrchestrationVersionCommand>(command => command.UpdateNormalizationGates &&
+            command.NormalizationGates.Single().Id == gateId && command.NormalizationGates.Single().CanonicalOutput == schema &&
+            command.NormalizationGates.Single().Inputs.Count == 2 && command.NormalizationGates.Single().Inputs[1].InputSchema.ContractId == inputId), Arg.Any<CancellationToken>());
+        var duplicate = await context.Page.OnPostAddNormalizationVariantAsync(orchestration, "version-1", gateId.ToString(), "V1", "source", "2.0.0", inputId.ToString(), provider.ToString(), "{}");
+        Assert.IsType<BadRequestObjectResult>(duplicate);
+        await context.VersionService.Received(1).Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task AddNormalizationGateBuildsSchemaBindingsAndRejectsInvalidInput()
     {
         var context = CreateContext();
