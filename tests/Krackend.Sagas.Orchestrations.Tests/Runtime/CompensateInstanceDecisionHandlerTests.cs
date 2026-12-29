@@ -814,6 +814,30 @@ public sealed class CompensateInstanceDecisionHandlerTests
     }
 
     [Fact]
+    public async Task HandleAsyncDoesNotGuessTriggerForLegacyInstanceWithMultipleTriggers()
+    {
+        var fixture = new CompensationFixture();
+        fixture.AdapterRegistry.Adapter = new RecordingTaskRuntimeAdapter();
+        var instance = CreateInstance();
+        var first = Trigger("orders.created"); var second = Trigger("orders.cancelled");
+        var firstTask = ExplicitCompensationTask("undo-created");
+        var secondTask = ExplicitCompensationTask("undo-cancelled", order: 2);
+        var plan = ExplicitPlan([ExplicitCompensationStage("rollback", firstTask, secondTask)],
+        [
+            new CompensationRelationArtifact(Id.New(), ForwardElementType.Trigger, first.Id, firstTask.Id),
+            new CompensationRelationArtifact(Id.New(), ForwardElementType.Trigger, second.Id, secondTask.Id)
+        ]);
+        var resolved = CreateResolvedArtifactWithPlan(instance.RuntimeOrchestrationArtifactId, plan, Stage("forward", MessagingTask("work")));
+        fixture.Arrange(instance, [], [], new ResolvedOrchestrationArtifact
+        { RuntimeArtifact = resolved.RuntimeArtifact, Artifact = resolved.Artifact with { TriggerBindings = [first, second] } });
+
+        await fixture.Handler.HandleAsync(new CompensateInstanceDecision(instance.Id, instance.RuntimeOrchestrationArtifactId.ToString(), "{}"));
+
+        Assert.Empty(fixture.CreatedCompensations);
+        Assert.False(instance.Metadata.ContainsKey("TriggerBindingId"));
+    }
+
+    [Fact]
     public async Task HandleAsyncUsesSingleEnabledTriggerWhenMetadataHasNoTriggerIdentity()
     {
         var fixture = new CompensationFixture();
