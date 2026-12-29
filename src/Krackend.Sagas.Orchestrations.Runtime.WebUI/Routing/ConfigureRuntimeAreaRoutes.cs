@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -16,6 +17,8 @@ internal sealed class ConfigureRuntimeAreaRoutes : IConfigureOptions<RazorPagesO
 
     public void Configure(RazorPagesOptions options)
     {
+        options.Conventions.AddAreaFolderApplicationModelConvention("OrchestratorRuntime", "/",
+            model => model.Filters.Add(new ServiceFilterAttribute(typeof(Authorization.RuntimeWebUIActionAuthorizationFilter))));
         var prefix = string.IsNullOrWhiteSpace(_options.RoutePrefix) ? "runtime" : _options.RoutePrefix.Trim('/');
         options.Conventions.AddAreaPageRoute("OrchestratorRuntime", "/Instances/Index", prefix);
         options.Conventions.AddAreaPageRoute("OrchestratorRuntime", "/Dashboard/Index", $"{prefix}/dashboard");

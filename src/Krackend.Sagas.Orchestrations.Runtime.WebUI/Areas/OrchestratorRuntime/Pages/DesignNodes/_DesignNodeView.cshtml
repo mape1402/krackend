@@ -7,8 +7,11 @@
                             <h2 class="od-section-title">Identity</h2>
                         </div>
                         <div class="od-modal-actions">
-                            <button type="button" class="z-button z-button-ghost js-open-design-node-setup">Configure</button>
-                            <button type="button" class="z-button z-button-ghost js-view-edit-basic">Edit data</button>
+                            @if (Model.CanEdit)
+                            {
+                                <button type="button" class="z-button z-button-ghost js-open-design-node-setup">Configure</button>
+                                <button type="button" class="z-button z-button-ghost js-view-edit-basic">Edit data</button>
+                            }
                         </div>
                     </div>
                     <div class="od-info-grid">

@@ -1,6 +1,7 @@
 #nullable enable
 
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime.Storage;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Artifacts;
@@ -22,6 +23,7 @@ public sealed class DetailModel : PageModel
     private readonly IRuntimeArtifactSerializer _serializer;
     private readonly ArtifactRoadmapSetBuilder _roadmapBuilder;
     private readonly IReadOnlyCollection<IRuntimeIngressPresentationDescriptor> _descriptors;
+    private readonly KrackendAuthorizationService? _actionAuthorization;
 
     [Microsoft.Extensions.DependencyInjection.ActivatorUtilitiesConstructor]
     public DetailModel(
@@ -29,13 +31,15 @@ public sealed class DetailModel : PageModel
         IRuntimeIngressConfigurationRepository ingresses,
         IRuntimeArtifactSerializer serializer,
         ArtifactRoadmapSetBuilder roadmapBuilder,
-        IEnumerable<IRuntimeIngressPresentationDescriptor> descriptors)
+        IEnumerable<IRuntimeIngressPresentationDescriptor> descriptors,
+        KrackendAuthorizationService? actionAuthorization = null)
     {
         _artifacts = artifacts ?? throw new ArgumentNullException(nameof(artifacts));
         _ingresses = ingresses ?? throw new ArgumentNullException(nameof(ingresses));
         _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
         _roadmapBuilder = roadmapBuilder ?? throw new ArgumentNullException(nameof(roadmapBuilder));
         _descriptors = (descriptors ?? []).OrderByDescending(x => x.Priority).ToArray();
+        _actionAuthorization = actionAuthorization;
     }
 
     public DetailModel(
@@ -56,9 +60,13 @@ public sealed class DetailModel : PageModel
     public string RuntimeState { get; private set; } = string.Empty;
     public string LifecycleState { get; private set; } = string.Empty;
     public string IngressState { get; private set; } = string.Empty;
+    /// <summary>Gets whether the current operator may manage the installed version lifecycle.</summary>
+    public bool CanDisable { get; private set; } = true;
 
     public async Task<IActionResult> OnGetAsync(string artifactId, string? view = null, CancellationToken cancellationToken = default)
     {
+        CanDisable = _actionAuthorization is null || await _actionAuthorization.CanAsync(
+            new KrackendAuthorizationRequest(User, "krackend.disable"), cancellationToken);
         if (!TryParseId(artifactId, out var id)) return NotFound();
         View = string.IsNullOrWhiteSpace(view) ? "roadmap" : view.Trim().ToLowerInvariant();
         if (View is not ("roadmap" or "ingresses")) return NotFound();

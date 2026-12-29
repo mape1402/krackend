@@ -23,7 +23,7 @@
     {
         <p role="status">@Model.Outcome</p>
     }
-    @if (!string.IsNullOrWhiteSpace(Model.ConfirmationSourceKey) && !string.IsNullOrWhiteSpace(Model.ConfirmationTargetId))
+    @if (Model.CanDisable && !string.IsNullOrWhiteSpace(Model.ConfirmationSourceKey) && !string.IsNullOrWhiteSpace(Model.ConfirmationTargetId))
     {
         <form method="post" asp-page-handler="Confirm">
             <input type="hidden" name="artifactId" value="@artifactId" />
@@ -55,7 +55,7 @@
     {
         <p role="status">No applicable approved change is available on this page. Request the lifecycle review and release in Control Plane, then refresh or check the next page.</p>
     }
-    @foreach (var change in selection.Changes)
+    @foreach (var change in Model.CanDisable ? selection.Changes : [])
     {
         <article class="od-artifact-summary">
             <h2>@(retiring ? "Retire version" : "Stop new instances")</h2>

@@ -61,7 +61,10 @@
     </header>
 
     <nav class="od-artifact-detail-tabs" aria-label="Artifact views">
-        <a asp-page="./Lifecycle" asp-route-artifactId="@artifactId">Manage version</a>
+        @if (Model.CanDisable)
+        {
+            <a asp-page="./Lifecycle" asp-route-artifactId="@artifactId">Manage version</a>
+        }
         <a asp-page="./Detail" asp-route-artifactId="@artifactId" asp-route-view="roadmap" aria-current="@(Model.View == "roadmap" ? "page" : null)">
             <i class="bi bi-diagram-3" aria-hidden="true"></i> Roadmap
         </a>

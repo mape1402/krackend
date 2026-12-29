@@ -5,6 +5,7 @@ using Krackend.Sagas.Orchestrations.Runtime.Distribution;
 using Krackend.Sagas.Orchestrations.Runtime.Gossip;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Artifacts;
 
@@ -18,6 +19,7 @@ public sealed class IndexModel : PageModel
     private readonly IRuntimeArtifactReadyNotifier _artifactReadyNotifier;
     private readonly IRuntimeArtifactTransferService _artifactTransferService;
     private readonly IRuntimeArtifactRollbackService _rollbackService;
+    private readonly KrackendAuthorizationService _actionAuthorization;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="IndexModel"/> class.
@@ -27,22 +29,29 @@ public sealed class IndexModel : PageModel
         IRuntimeArtifactDeploymentHistoryRepository deploymentHistoryRepository,
         IRuntimeArtifactReadyNotifier artifactReadyNotifier,
         IRuntimeArtifactTransferService artifactTransferService,
-        IRuntimeArtifactRollbackService rollbackService = null)
+        IRuntimeArtifactRollbackService rollbackService = null,
+        KrackendAuthorizationService actionAuthorization = null)
     {
         _artifactRepository = artifactRepository ?? throw new ArgumentNullException(nameof(artifactRepository));
         _deploymentHistoryRepository = deploymentHistoryRepository ?? throw new ArgumentNullException(nameof(deploymentHistoryRepository));
         _artifactReadyNotifier = artifactReadyNotifier ?? throw new ArgumentNullException(nameof(artifactReadyNotifier));
         _artifactTransferService = artifactTransferService ?? throw new ArgumentNullException(nameof(artifactTransferService));
         _rollbackService = rollbackService;
+        _actionAuthorization = actionAuthorization;
     }
 
     /// <summary>Orchestration selected for version details.</summary>
     [BindProperty(SupportsGet = true)] public string OrchestrationKey { get; set; } = string.Empty;
 
+    /// <summary>Gets whether deployment controls are available to the current operator.</summary>
+    public bool CanDeploy { get; private set; } = true;
+
     /// <summary>
     /// Handles the initial page request.
     /// </summary>
-    public Task OnGetAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+    public async Task OnGetAsync(CancellationToken cancellationToken = default)
+        => CanDeploy = _actionAuthorization is null || await _actionAuthorization.CanAsync(
+            new KrackendAuthorizationRequest(User, "krackend.deploy"), cancellationToken);
 
     /// <summary>Exports a runtime artifact as an integrity-protected release candidate.</summary>
     public async Task<IActionResult> OnGetExportCandidateAsync(string artifactId, CancellationToken cancellationToken = default)
