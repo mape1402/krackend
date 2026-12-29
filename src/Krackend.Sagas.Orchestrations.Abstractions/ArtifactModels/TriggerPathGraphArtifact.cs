@@ -18,10 +18,17 @@ public sealed record TriggerPathGraphArtifact(
     public void ValidateReferences(OrchestrationArtifact artifact)
     {
         ArgumentNullException.ThrowIfNull(artifact);
+        var gates = artifact.NormalizationGates ?? Array.Empty<NormalizationGateArtifact>();
+        foreach (var gate in gates)
+        {
+            if (gate is null) throw new ArgumentException("Normalization gate definitions cannot be null.");
+            gate.Validate();
+        }
         var stages = artifact.StageDefinitions ?? Array.Empty<StageArtifact>();
         var definitions = stages.Select(stage => stage.Id)
             .Concat(stages.SelectMany(stage => stage.TaskDefinitions ?? Array.Empty<TaskArtifact>())
-                .Select(task => task.Id)).ToArray();
+                .Select(task => task.Id))
+            .Concat(gates.Select(gate => gate.Id)).ToArray();
         var triggers = artifact.TriggerBindings ?? Array.Empty<TriggerBindingArtifact>();
         ValidateReferences(definitions, triggers.Select(trigger => (trigger.Id, trigger.IsEnabled)));
     }
@@ -34,7 +41,7 @@ public sealed record TriggerPathGraphArtifact(
         _ = ToGraph();
         var definitions = definitionIds.ToArray();
         if (definitions.Distinct().Count() != definitions.Length || Nodes.Any(node => !definitions.Contains(node)))
-            throw new ArgumentException("Graph nodes must reference unique stage or task definitions.");
+            throw new ArgumentException("Graph nodes must reference unique stage, task or gate definitions.");
         var triggerList = triggers.ToArray();
         var triggerIds = triggerList.Select(trigger => trigger.Id).ToHashSet();
         var entryIds = Entries.Select(entry => entry.Trigger).ToHashSet();

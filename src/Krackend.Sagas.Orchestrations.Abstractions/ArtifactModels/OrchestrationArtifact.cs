@@ -90,4 +90,8 @@ public sealed record OrchestrationArtifact(
     /// <summary>Optional trigger-specific graph; absent for existing linear artifacts.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TriggerPathGraphArtifact TriggerPathGraph { get; init; }
+
+    /// <summary>Optional normalization gates; absent for existing linear artifacts.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<NormalizationGateArtifact> NormalizationGates { get; init; }
 }

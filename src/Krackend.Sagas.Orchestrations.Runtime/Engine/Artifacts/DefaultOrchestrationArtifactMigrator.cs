@@ -18,6 +18,8 @@ public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifac
         // Never silently execute an explicit graph using the legacy linear scheduler.
         if (artifact.TriggerPathGraph is not null)
             throw new NotSupportedException("Trigger-specific graph execution is not yet supported by the runtime.");
+        if (artifact.NormalizationGates is { Count: > 0 })
+            throw new NotSupportedException("Normalization gate execution is not yet supported by the runtime.");
 
         var migratedStages = (artifact.StageDefinitions ?? Array.Empty<StageArtifact>())
             .Select(MigrateStage)
