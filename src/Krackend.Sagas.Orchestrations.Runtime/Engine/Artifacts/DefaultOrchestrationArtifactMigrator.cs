@@ -25,8 +25,8 @@ public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifac
     {
         if (artifact.TriggerPathGraph is { } graph)
         {
-            if (artifact.TriggerEventPlans is not { Count: > 0 } plans || artifact.SwitchGates is { Count: > 0 })
-                throw new NotSupportedException("Graph execution requires complete, non-switch event plans.");
+            if (artifact.TriggerEventPlans is not { Count: > 0 } plans)
+                throw new NotSupportedException("Graph execution requires complete event plans.");
             graph.ValidateReferences(artifact);
             var enabled = artifact.TriggerBindings.Where(t => t.IsEnabled).Select(t => t.Id).ToHashSet();
             if (plans.Count != enabled.Count || !enabled.SetEquals(plans.Select(plan => plan.Trigger)))
@@ -38,7 +38,7 @@ public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifac
         }
         else if (artifact.NormalizationGates is { Count: > 0 } || artifact.TriggerEventPlans is { Count: > 0 })
             throw new NotSupportedException("Normalization gates and frozen plans require a trigger graph.");
-        if (artifact.SwitchGates is { Count: > 0 })
+        else if (artifact.SwitchGates is { Count: > 0 })
             throw new NotSupportedException("Switch gate execution is not yet supported by the runtime.");
 
         var migratedStages = (artifact.StageDefinitions ?? Array.Empty<StageArtifact>())

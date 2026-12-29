@@ -67,11 +67,12 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             foreach (var gate in artifact.SwitchGates)
                 (gate ?? throw new ArgumentException("Switch gate definitions cannot be null.")).Validate();
         artifact.TriggerPathGraph?.ValidateReferences(artifact);
-        if (artifact.TriggerPathGraph is { } graph && (artifact.SwitchGates is null || artifact.SwitchGates.Count == 0))
+        if (artifact.TriggerPathGraph is { } graph)
         {
             var stages = artifact.StageDefinitions.Select(stage => stage.Id).ToArray();
             var owners = artifact.StageDefinitions.SelectMany(stage => stage.TaskDefinitions.Select(task => (task.Id, stage.Id))).ToArray();
-            var gateIds = (artifact.NormalizationGates ?? []).Select(gate => gate.Id).ToArray();
+            var gateIds = (artifact.NormalizationGates ?? []).Select(gate => gate.Id)
+                .Concat((artifact.SwitchGates ?? []).Select(gate => gate.Id)).ToArray();
             var enabled = artifact.TriggerBindings.Where(trigger => trigger.IsEnabled).Select(trigger => trigger.Id).ToHashSet();
             artifact = artifact with
             {

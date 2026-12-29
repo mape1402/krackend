@@ -37,7 +37,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control
             IOrchestrationPayloadState payloadState,
             OrchestrationDecisionStateCache stateCache = null,
             Validation.IOrchestrationSchemaSnapshotValidator graphValidator = null,
-            Transformations.IOrchestrationNormalizationGateExecutor gateExecutor = null)
+            Transformations.IOrchestrationNormalizationGateExecutor gateExecutor = null,
+            Conditions.IOrchestrationConditionEvaluator switchConditions = null)
         {
             _artifactResolver = artifactResolver ?? throw new ArgumentNullException(nameof(artifactResolver));
             _instanceRepository = instanceRepository ?? throw new ArgumentNullException(nameof(instanceRepository));
@@ -49,6 +50,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control
             _stateCache = stateCache;
             _graphValidator = graphValidator;
             _gateExecutor = gateExecutor;
+            _switchConditions = switchConditions;
         }
 
         public void CommitActivation()

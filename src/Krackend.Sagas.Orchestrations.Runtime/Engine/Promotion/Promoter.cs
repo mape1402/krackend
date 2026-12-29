@@ -150,7 +150,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion
                     var expected = TriggerEventGraph.Expand(artifact.TriggerPathGraph, triggerId,
                         stages.Select(stage => stage.Id),
                         stages.SelectMany(stage => (stage.TaskDefinitions ?? []).Select(task => (task.Id, stage.Id))),
-                        (artifact.NormalizationGates ?? []).Select(gate => gate.Id)).Freeze();
+                        (artifact.NormalizationGates ?? []).Select(gate => gate.Id)
+                            .Concat((artifact.SwitchGates ?? []).Select(gate => gate.Id))).Freeze();
                     if (!JsonNode.DeepEquals(JsonSerializer.SerializeToNode(expected), JsonSerializer.SerializeToNode(frozen[0])))
                         throw new ArgumentException("The frozen trigger event plan does not match the artifact graph.");
                     instance.TotalTaskCount = expected.Ports.Count(port => port.Kind == TriggerEventPortKind.TaskStarted);

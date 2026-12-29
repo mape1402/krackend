@@ -11,6 +11,7 @@ using Krackend.Sagas.Orchestrations.Runtime.Engine.Validation;
 
 internal partial class DecisionControl
 {
+    private readonly Conditions.IOrchestrationConditionEvaluator _switchConditions;
     private readonly IOrchestrationSchemaSnapshotValidator _graphValidator;
     private readonly IOrchestrationNormalizationGateExecutor _gateExecutor;
 
@@ -25,7 +26,7 @@ internal partial class DecisionControl
         var artifact = resolved.Artifact;
         var journal = TriggerEventJournalState.Read(instance) ?? throw new InvalidOperationException("Missing graph journal.");
         var frozen = journal.Freeze().Plan;
-        var plan = new TriggerPortPlan(artifact, frozen);
+        var plan = TriggerSwitchPath.Restore(artifact, instance, journal.Freeze());
         var metadata = artifact.MetadataDescriptors ?? [];
         StageExecution Execution(StageArtifact stage) => state.StageExecutions.Single(x => x.StageKey == stage.Key);
         CompensateInstanceDecision Compensate() => new(instance.Id, request.ArtifactId,
@@ -99,15 +100,37 @@ internal partial class DecisionControl
             var gatePort = ready.FirstOrDefault(p => p.Kind is TriggerEventPortKind.GateStarted or TriggerEventPortKind.GateCompleted);
             if (gatePort != default)
             {
-                if (_gateExecutor is null) throw new InvalidOperationException("Missing normalization executor.");
-                var gate = plan.Gates[gatePort.Element];
                 if (gatePort.Kind == TriggerEventPortKind.GateStarted)
                 {
-                    var input = await plan.InputAsync(instance, gate.Id, _graphValidator, cancellationToken);
+                    var input = await plan.InputAsync(instance, gatePort.Element, _graphValidator, cancellationToken);
                     TriggerPortState.Start(instance, gatePort, input.Payload?.ToJsonString(), input.Source);
+                }
+                else if (plan.Switches.TryGetValue(gatePort.Element, out var branch))
+                {
+                    if (_switchConditions is null || _graphValidator is null)
+                        throw new InvalidOperationException("Missing switch evaluator or contract validator.");
+                    var payload = TriggerPortState.Payload(instance, branch.Id, true);
+                    var context = new Payloads.DefaultOrchestrationPayloadContextFactory()
+                        .Create(instance, string.Empty, branch.Key, metadata);
+                    context.ContextPayload["input"] = payload?.DeepClone();
+                    var choice = await new Branching.SwitchGateEvaluator(_switchConditions)
+                        .EvaluateAsync(branch, context, cancellationToken);
+                    if (choice.SelectedOption is null ||
+                        !(await _graphValidator.ValidateAsync(choice.SelectedOption.PayloadSchema, payload,
+                            "Switch", cancellationToken)).Succeeded)
+                    {
+                        instance.ErrorSummary = choice.ErrorCode ?? "SwitchInvalidPayload";
+                        instance.FailedOnUtc = DateTime.UtcNow;
+                        instance.Status = OrchestrationInstanceStatus.Compensating;
+                        await _instanceRepository.Update(instance, cancellationToken);
+                        return [Compensate()];
+                    }
+                    TriggerSwitchPath.Commit(artifact, instance, plan, branch, choice.SelectedOption);
                 }
                 else
                 {
+                    if (_gateExecutor is null) throw new InvalidOperationException("Missing normalization executor.");
+                    var gate = plan.Gates[gatePort.Element];
                     var result = await _gateExecutor.ExecuteAsync(new NormalizationGateExecutionRequest
                     {
                         Gate = gate, IncomingContract = plan.Incoming(gate.Id),
@@ -126,6 +149,8 @@ internal partial class DecisionControl
                 }
                 await _instanceRepository.Update(instance, cancellationToken);
                 journal = TriggerEventJournalState.Read(instance);
+                frozen = journal.Freeze().Plan;
+                plan = TriggerSwitchPath.Restore(artifact, instance, journal.Freeze());
                 continue;
             }
 

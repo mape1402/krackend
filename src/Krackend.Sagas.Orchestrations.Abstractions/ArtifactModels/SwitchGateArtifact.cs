@@ -24,6 +24,8 @@ public sealed record SwitchGateArtifact(Id Id, string Key, IReadOnlyList<SwitchO
         ArgumentNullException.ThrowIfNull(graph);
         Validate();
         if (!graph.Nodes.Contains(Id)) throw new ArgumentException($"Switch gate '{Id}' is not a graph node.");
+        if (graph.Edges.Any(edge => edge.From == Id && !Options.Any(option => option.Target == edge.To)))
+            throw new ArgumentException($"Switch '{Id}' has an outgoing edge without an option.");
         foreach (var option in Options)
         {
             if (!graph.Nodes.Contains(option.Target) || !graph.Edges.Any(edge => edge.From == Id && edge.To == option.Target))

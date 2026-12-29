@@ -71,6 +71,9 @@ internal static class TriggerEventJournalState
         return true;
     }
 
+    internal static void ApplySelection(OrchestrationInstance instance, TriggerEventJournal journal)
+        => Write(instance, journal, instance.Metadata[MetadataKey]["Version"]!.GetValue<int>());
+
     private const string Outputs = "normalizationOutputs";
 
     /// <summary>Stages a validated result and its receipt for one revision-checked instance save.</summary>

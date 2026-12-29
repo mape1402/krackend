@@ -48,13 +48,15 @@ public sealed record NormalizationGateArtifact(
         };
     }
 
-    internal static bool HasIdentity(SchemaContractSnapshotArtifact snapshot) => snapshot is not null &&
+    /// <summary>Checks the required frozen contract identity fields.</summary>
+    public static bool HasIdentity(SchemaContractSnapshotArtifact snapshot) => snapshot is not null &&
         (!string.IsNullOrWhiteSpace(snapshot.RegistryProviderId) || !string.IsNullOrWhiteSpace(snapshot.RegistryProviderKey)) &&
         (!string.IsNullOrWhiteSpace(snapshot.ContractId) || !string.IsNullOrWhiteSpace(snapshot.ContractKey)) &&
         !string.IsNullOrWhiteSpace(snapshot.ContractVersion) && !string.IsNullOrWhiteSpace(snapshot.ContentHash) &&
         !string.IsNullOrWhiteSpace(snapshot.SchemaFormat) && !string.IsNullOrWhiteSpace(snapshot.SchemaJson);
 
-    internal static bool SameIdentity(SchemaContractSnapshotArtifact left, SchemaContractSnapshotArtifact right) =>
+    /// <summary>Compares complete frozen contracts without relying on the binding location.</summary>
+    public static bool SameIdentity(SchemaContractSnapshotArtifact left, SchemaContractSnapshotArtifact right) =>
         string.Equals(left.RegistryProviderId, right.RegistryProviderId, StringComparison.Ordinal) &&
         string.Equals(left.RegistryProviderKey, right.RegistryProviderKey, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(left.ContractId, right.ContractId, StringComparison.Ordinal) &&

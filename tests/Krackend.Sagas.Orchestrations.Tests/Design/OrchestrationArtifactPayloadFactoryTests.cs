@@ -66,6 +66,27 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
         Assert.Equal(plan.Entry, TriggerEventGraph.Restore(plan).Entry);
     }
 
+    [Fact]
+    public void FrozenPayloadIncludesTheSwitchBeforeItsAlternatives()
+    {
+        var definition = CreateDefinition();
+        var version = CreateVersion(definition.Id);
+        var trigger = version.TriggerBindings.Single();
+        var stage = version.StageDefinitions.Single();
+        var gate = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gate, Id.New(), "order",
+            new SemanticVersion(1, 0, 0), Id.New(), true);
+        var condition = new ExecutionConditionArtifact(EngineType.DSL,
+            new DslConditionConfigurationArtifact(new Expression("true"))) { IsEnabled = true };
+        version.SwitchGates = [new SwitchGateArtifact(gate, "route", [new(Id.New(), "first", condition, stage.Id, schema)])];
+        version.TriggerPathGraph = new TriggerPathGraphArtifact([gate, stage.Id], [new(gate, stage.Id)], [new(trigger.Id, gate)]);
+        var payload = JsonNode.Parse(new OrchestrationArtifactPayloadFactory().CreatePayloadJson(definition, version))!;
+        var plan = payload["TriggerEventPlans"]![0]!.Deserialize<TriggerEventPlanArtifact>()!;
+        Assert.Equal(new TriggerEventPort(gate, TriggerEventPortKind.GateStarted), plan.Entry);
+        Assert.Contains(new TriggerEventDependency(new(gate, TriggerEventPortKind.GateCompleted),
+            new(stage.Id, TriggerEventPortKind.StageEntered)), plan.Dependencies);
+    }
+
     [Theory]
     [InlineData(OrchestrationVersionReviewOperation.Deprecate, "deprecate")]
     [InlineData(OrchestrationVersionReviewOperation.Archive, "archive")]

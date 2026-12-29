@@ -23,10 +23,12 @@ public sealed record TriggerJoinArtifact(TriggerEventPort Target, IReadOnlyList<
 
     /// <summary>Validate authored convergence and all active edge contracts for one expanded plan.</summary>
     public static void Validate(TriggerPathGraphArtifact graph, TriggerEventPlanArtifact plan,
-        Func<Id, SchemaContractSnapshotArtifact> output)
+        Func<Id, SchemaContractSnapshotArtifact> output,
+        TriggerPathGraphArtifact activeGraph = null, IReadOnlySet<Id> unresolved = null)
     {
         var joins = graph.Joins ?? [];
-        var selected = graph.ToGraph().ReachableFrom(plan.Trigger);
+        activeGraph ??= graph;
+        var selected = activeGraph.ToGraph().ReachableFrom(plan.Trigger);
         if (joins.Any(j => j is null) || joins.Select(j => j.Target.Element).Distinct().Count() != joins.Count)
             throw new ArgumentException("Join declarations must be unique.");
         var incoming = graph.Edges.ToLookup(edge => edge.To, edge => edge.From);
@@ -43,14 +45,20 @@ public sealed record TriggerJoinArtifact(TriggerEventPort Target, IReadOnlyList<
                 throw new ArgumentException($"Invalid incoming edges or target at {target.Element}.");
             if (!selected.Contains(target.Element)) continue;
             if (!plan.Ports.Contains(target)) throw new ArgumentException("Join target does not match the frozen port.");
-            _ = join.SelectSource(selected);
+            var active = activeGraph.Edges.Where(e => e.To == target.Element && selected.Contains(e.From))
+                .Select(e => e.From).ToHashSet();
+            if (join.Mode != TriggerJoinMode.Exclusive || unresolved is not { Count: > 0 })
+                _ = join.SelectSource(active);
+            else if (join.PayloadSource.HasValue || active.Count == 0 ||
+                CanCoexist(activeGraph, plan.Trigger, target.Element, active, unresolved))
+                throw new ArgumentException($"Exclusive join {target.Element} requires exactly one active input.");
             var canonical = join.CanonicalPayload?.Snapshot;
             if (!NormalizationGateArtifact.HasIdentity(canonical) ||
                 join.CanonicalPayload.ContractVersion.ToString() != canonical.ContractVersion ||
                 !string.Equals(join.CanonicalPayload.ContractKey, canonical.ContractKey, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(join.CanonicalPayload.RegistryProviderKey, canonical.RegistryProviderKey, StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("A join requires a consistent frozen canonical contract.");
-            foreach (var source in join.Sources.Where(selected.Contains))
+            foreach (var source in join.Sources.Where(active.Contains))
             {
                 var snapshot = output(source);
                 if (!NormalizationGateArtifact.HasIdentity(snapshot) ||
@@ -58,5 +66,36 @@ public sealed record TriggerJoinArtifact(TriggerEventPort Target, IReadOnlyList<
                     throw new ArgumentException($"Join input {source} must be normalized to the canonical contract.");
             }
         }
+    }
+
+    // Walk a pair of paths backwards in topological order. Only distinct outgoing
+    // edges of the same switch are mutually exclusive. Memoization avoids enumerating
+    // all combinations of independent switches.
+    private static bool CanCoexist(TriggerPathGraphArtifact graph, Id trigger, Id target,
+        IReadOnlySet<Id> sources, IReadOnlySet<Id> switches)
+    {
+        var selected = graph.ToGraph().ReachableFrom(trigger);
+        var incoming = graph.Edges.Where(e => selected.Contains(e.From)).ToLookup(e => e.To);
+        var rank = new Dictionary<Id, int>();
+        int Depth(Id node)
+        {
+            if (!rank.TryGetValue(node, out var depth))
+                rank[node] = depth = incoming[node].Select(e => Depth(e.From) + 1).DefaultIfEmpty().Max();
+            return depth;
+        }
+        var memo = new Dictionary<(TriggerPathEdgeArtifact, TriggerPathEdgeArtifact), bool>();
+        bool Compatible(TriggerPathEdgeArtifact a, TriggerPathEdgeArtifact b)
+        {
+            if (a.From == b.From) return a.To == b.To || !switches.Contains(a.From);
+            if (Depth(a.From) < Depth(b.From)) return Compatible(b, a);
+            if (!memo.TryGetValue((a, b), out var result))
+                memo[(a, b)] = result = incoming[a.From].Any(previous => Compatible(previous, b));
+            return result;
+        }
+        var edges = sources.Select(id => new TriggerPathEdgeArtifact(id, target)).ToArray();
+        for (var i = 0; i < edges.Length; i++)
+            for (var j = i + 1; j < edges.Length; j++)
+                if (Compatible(edges[i], edges[j])) return true;
+        return false;
     }
 }

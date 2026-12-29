@@ -436,4 +436,81 @@ public sealed class TriggerPortRuntimeTests
         Assert.Equal(OrchestrationInstanceStatus.Completed, instance.Status);
         Assert.Equal(3, instance.CompletedTaskCount);
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SwitchPersistsOneChoiceAndExcludesTheOtherBeforeTheJoin(bool takeLeft)
+    {
+        var artifact = Build(true);
+        var stages = artifact.StageDefinitions;
+        var graph = artifact.TriggerPathGraph;
+        var trigger = artifact.TriggerBindings.Single().Id;
+        var gate = Id.New();
+        SwitchOptionArtifact Option(string name, bool enabled) => new(Id.New(), name,
+            new ExecutionConditionArtifact(EngineType.DSL,
+                new DslConditionConfigurationArtifact(new Expression(enabled.ToString()))) { IsEnabled = true },
+            stages.Single(s => s.Key == name).Id, Schema);
+        var branch = new SwitchGateArtifact(gate, "route", [Option("a", takeLeft), Option("b", !takeLeft)]);
+        var start = stages.Single(s => s.Key == "start");
+        graph = graph with
+        {
+            Nodes = [.. graph.Nodes, gate],
+            Edges = [new(start.Id, gate), .. graph.Edges.Select(edge => edge.From == start.Id ? edge with { From = gate } : edge)],
+            Joins = [graph.Joins.Single() with { Mode = TriggerJoinMode.Exclusive, PayloadSource = null }]
+        };
+        artifact = artifact with
+        {
+            SwitchGates = [branch], TriggerPathGraph = graph,
+            TriggerEventPlans = [TriggerEventGraph.Expand(graph, trigger, stages.Select(s => s.Id),
+                stages.SelectMany(s => s.TaskDefinitions.Select(t => (t.Id, s.Id))), [gate]).Freeze()]
+        };
+        using var harness = await MessagingEngineHarness.CreateAsync(artifact, services =>
+            services.AddKrackendOrchestrationsRuntimeButterMorph().AddSingleton<IOrchestrationArtifactMigrator>(new CandidateMigrator()));
+        await harness.Engine.StartOrchestrationAsync(new StartIntent
+        {
+            ArtifactId = harness.ArtifactId.ToString(), IngressConfigurationKey = $"trigger:{trigger}",
+            IngressTransport = IngressTransport.Messaging, MessageMetadata = new OrchestrationMessageMetadata(),
+            Payload = new JsonObject { ["value"] = "raw" }
+        });
+        var command = Assert.Single(harness.Dispatcher.Commands);
+        Assert.Equal(takeLeft ? "left" : "right", command.TaskKey);
+        var instance = await harness.GetInstanceAsync(command);
+        Assert.Equal(1, instance.TotalTaskCount);
+        var restored = JsonSerializer.Deserialize<OrchestrationInstance>(JsonSerializer.Serialize(instance))!;
+        var journal = TriggerEventJournalState.Read(restored).Freeze();
+        var choice = Assert.Single(restored.Metadata["TriggerGraph.Switches"].AsArray())!;
+        Assert.Equal(4, choice["Excluded"]!.AsArray().Count);
+        Assert.Single(journal.Events, e => e.Port.Kind == TriggerEventPortKind.GateCompleted);
+        _ = TriggerSwitchPath.Restore(artifact, restored, journal);
+        choice["Excluded"] = new JsonArray();
+        Assert.Throws<InvalidOperationException>(() => TriggerSwitchPath.Restore(artifact, restored, journal));
+        await harness.ForwardAsync(command, new JsonObject { ["value"] = "done" }, new() { Succeeded = true });
+        var completed = await harness.GetInstanceAsync(command);
+        Assert.Equal(OrchestrationInstanceStatus.Completed, completed.Status);
+        Assert.Single(harness.Dispatcher.Commands);
+        Assert.DoesNotContain(await harness.GetStagesAsync(command), s => s.StageKey == (takeLeft ? "b" : "a"));
+    }
+
+    [Fact]
+    public void AnUnrelatedSwitchCannotMakeParallelInputsExclusive()
+    {
+        var artifact = Build(true);
+        var graph = artifact.TriggerPathGraph;
+        var trigger = graph.Entries.Single().Trigger;
+        var branch = Id.New();
+        var exit = Id.New();
+        var entry = graph.Entries.Single().Entry;
+        graph = graph with
+        {
+            Nodes = [.. graph.Nodes, branch, exit],
+            Edges = [.. graph.Edges, new(entry, branch), new(branch, exit)],
+            Joins = [graph.Joins.Single() with { Mode = TriggerJoinMode.Exclusive, PayloadSource = null }],
+            Terminals = [.. graph.Terminals, new(exit, TriggerPathTerminalOutcome.Success)]
+        };
+        var plan = TriggerEventGraph.Expand(graph, trigger, artifact.StageDefinitions.Select(s => s.Id).Append(exit),
+            artifact.StageDefinitions.SelectMany(s => s.TaskDefinitions.Select(t => (t.Id, s.Id))), [branch]).Freeze();
+        Assert.Throws<ArgumentException>(() => TriggerJoinArtifact.Validate(graph, plan, _ => Schema.Snapshot,
+            graph, new HashSet<Id> { branch }));
+    }
 }
