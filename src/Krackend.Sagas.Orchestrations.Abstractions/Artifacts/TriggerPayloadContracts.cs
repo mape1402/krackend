@@ -8,7 +8,8 @@ public static class TriggerPayloadContracts
     /// <summary>Checks all selected inputs, including every possible switch option before activation.</summary>
     public static void Validate(TriggerPathGraphArtifact graph, TriggerEventPlanArtifact plan,
         SchemaBindingArtifact trigger, IReadOnlyDictionary<Id, MessagingTaskConfigurationArtifact> tasks,
-        IReadOnlyList<NormalizationGateArtifact> gates, IReadOnlyList<SwitchGateArtifact> switches)
+        IReadOnlyList<NormalizationGateArtifact> gates, IReadOnlyList<SwitchGateArtifact> switches,
+        SchemaBindingArtifact callableResult = null)
     {
         var selected = graph.ToGraph().ReachableFrom(plan.Trigger);
         var incoming = graph.Edges.Where(e => selected.Contains(e.From)).ToLookup(e => e.To, e => e.From);
@@ -39,6 +40,13 @@ public static class TriggerPayloadContracts
             if (normalized.TryGetValue(id, out var gate)) gate.SelectInput(input);
             if (tasks.TryGetValue(id, out var task))
                 Match(id, input, Require(task.RequestSchemaBinding ?? task.SchemaBinding, id));
+        }
+        if (callableResult is not null)
+        {
+            var result = Require(callableResult, plan.Trigger);
+            var terminals = graph.Terminals.Where(t => selected.Contains(t.Node) && t.Outcome == TriggerPathTerminalOutcome.Success).ToArray();
+            if (terminals.Length == 0) throw new ArgumentException($"Callable entry {plan.Trigger} has no successful terminal.");
+            foreach (var terminal in terminals) Match(terminal.Node, Output(terminal.Node), result);
         }
         foreach (var branch in switches.Where(s => selected.Contains(s.Id)))
             foreach (var option in branch.Options)

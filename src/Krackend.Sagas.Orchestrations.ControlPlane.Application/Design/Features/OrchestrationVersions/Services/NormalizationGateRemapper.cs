@@ -41,6 +41,7 @@ internal static class NormalizationGateRemapper
     {
         foreach (var pair in gateIds) localIds.Add(pair.Key, pair.Value);
         foreach (var gate in switches ?? []) localIds.Add(gate.Id, Id.New());
+        foreach (var entry in graph.CallableEntries ?? []) localIds.Add(entry.Id, Id.New());
         Id Map(Id id) => localIds.TryGetValue(id, out var mapped) ? mapped
             : throw new InvalidOperationException($"Unknown trigger graph reference {id}.");
         SchemaBindingArtifact Binding(SchemaBindingArtifact binding) => binding is null
@@ -60,6 +61,12 @@ internal static class NormalizationGateRemapper
             graph.Edges.Select(e => new TriggerPathEdgeArtifact(Map(e.From), Map(e.To))).ToArray(),
             graph.Entries.Select(e => new TriggerPathEntryArtifact(Map(e.Trigger), Map(e.Entry))).ToArray())
         {
+            Calls = graph.Calls?.Select(call => call with { Task = Map(call.Task) }).ToArray(),
+            CallableEntries = graph.CallableEntries?.Select(entry => entry with
+            {
+                Id = Map(entry.Id), EntryNode = Map(entry.EntryNode),
+                Request = Binding(entry.Request), Result = Binding(entry.Result)
+            }).ToArray(),
             Terminals = graph.Terminals?.Select(t => t with { Node = Map(t.Node) }).ToArray(),
             Joins = graph.Joins?.Select(j => j with
             {

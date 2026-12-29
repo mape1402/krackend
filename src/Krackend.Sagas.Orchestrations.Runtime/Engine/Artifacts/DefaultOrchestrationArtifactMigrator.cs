@@ -25,6 +25,8 @@ public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifac
     {
         if (artifact.TriggerPathGraph is { } graph)
         {
+            if (graph.Calls is { Count: > 0 } || graph.CallableEntries is { Count: > 0 })
+                throw new NotSupportedException("Linked commands require the child lifecycle adapter.");
             if (artifact.CompensationPlan is not null)
                 throw new NotSupportedException("A graph requires path-based compensation instead of a linear compensation plan.");
             if (artifact.TriggerEventPlans is not { Count: > 0 } plans)

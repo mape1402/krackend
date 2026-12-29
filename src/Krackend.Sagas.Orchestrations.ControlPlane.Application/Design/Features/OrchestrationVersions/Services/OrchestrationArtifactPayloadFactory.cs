@@ -69,11 +69,13 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
         artifact.TriggerPathGraph?.ValidateReferences(artifact);
         if (artifact.TriggerPathGraph is { } graph)
         {
+            graph = graph.WithCommandPaths();
             var stages = artifact.StageDefinitions.Select(stage => stage.Id).ToArray();
             var owners = artifact.StageDefinitions.SelectMany(stage => stage.TaskDefinitions.Select(task => (task.Id, stage.Id))).ToArray();
             var gateIds = (artifact.NormalizationGates ?? []).Select(gate => gate.Id)
                 .Concat((artifact.SwitchGates ?? []).Select(gate => gate.Id)).ToArray();
             var enabled = artifact.TriggerBindings.Where(trigger => trigger.IsEnabled).Select(trigger => trigger.Id).ToHashSet();
+            enabled.UnionWith((graph.CallableEntries ?? []).Select(e => e.Id));
             artifact = artifact with
             {
                 TriggerEventPlans = graph.Entries.Where(entry => enabled.Contains(entry.Trigger))

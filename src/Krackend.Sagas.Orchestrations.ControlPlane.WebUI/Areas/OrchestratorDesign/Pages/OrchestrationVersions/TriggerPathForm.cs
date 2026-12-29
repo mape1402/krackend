@@ -55,6 +55,8 @@ public static class TriggerPathForm
             throw new ArgumentException("Only one join can be declared per node.");
         var result = graph with
         {
+            CallableEntries = previous?.CallableEntries,
+            Calls = previous?.Calls,
             Terminals = outcomes.Length == 0 ? null : outcomes,
             Joins = declarations.Length == 0 ? null : declarations
         };

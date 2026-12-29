@@ -9,6 +9,14 @@ public sealed record TriggerPathGraphArtifact(
     IReadOnlyList<TriggerPathEdgeArtifact> Edges,
     IReadOnlyList<TriggerPathEntryArtifact> Entries)
 {
+    /// <summary>Command-only child entries, independent of external event bindings.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<CallableEntryArtifact> CallableEntries { get; init; }
+
+    /// <summary>Task calls to pinned child commands.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<OrchestrationCallArtifact> Calls { get; init; }
+
     /// <summary>Explicit outcomes on node completion; null is retained for legacy draft graphs.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<TriggerPathTerminalArtifact> Terminals { get; init; }
@@ -16,6 +24,12 @@ public sealed record TriggerPathGraphArtifact(
     /// <summary>Explicit payload selection for authored convergence points.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<TriggerJoinArtifact> Joins { get; init; }
+
+    /// <summary>Project command paths for planning without creating event trigger bindings.</summary>
+    public TriggerPathGraphArtifact WithCommandPaths() => CallableEntries is not { Count: > 0 } ? this : this with
+    {
+        Entries = [.. Entries, .. CallableEntries.Select(e => new TriggerPathEntryArtifact(e.Id, e.EntryNode))]
+    };
 
     /// <summary>Checks declared terminal references and prevents outgoing control-flow edges.</summary>
     public void ValidateTerminalDeclarations()

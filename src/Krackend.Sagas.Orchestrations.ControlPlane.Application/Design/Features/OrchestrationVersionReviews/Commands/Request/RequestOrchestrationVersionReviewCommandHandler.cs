@@ -17,6 +17,7 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
     private readonly IOrchestrationVersionTransitionPolicy _transitionPolicy;
     private readonly IOrchestrationVersionArtifactSnapshotBuilder _snapshotBuilder;
     private readonly IOrchestrationArtifactDslValidationService _dslValidationService;
+    private readonly IOrchestrationCallPolicy _callPolicy;
     private readonly IControlPlaneUnitOfWork _unitOfWork;
 
     /// <summary>Initializes a new instance.</summary>
@@ -26,8 +27,10 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
         IOrchestrationVersionTransitionPolicy transitionPolicy,
         IOrchestrationVersionArtifactSnapshotBuilder snapshotBuilder,
         IOrchestrationArtifactDslValidationService dslValidationService,
-        IControlPlaneUnitOfWork unitOfWork)
+        IControlPlaneUnitOfWork unitOfWork,
+        IOrchestrationCallPolicy callPolicy = null)
     {
+        _callPolicy = callPolicy;
         _versionRepository = versionRepository ?? throw new ArgumentNullException(nameof(versionRepository));
         _reviewRepository = reviewRepository ?? throw new ArgumentNullException(nameof(reviewRepository));
         _transitionPolicy = transitionPolicy ?? throw new ArgumentNullException(nameof(transitionPolicy));
@@ -57,6 +60,7 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
         {
             var snapshot = await _snapshotBuilder.Build(version, cancellationToken);
             ValidateTriggerPaths(snapshot);
+            await OrchestrationCallReview.ValidateAsync(snapshot, request.RequestedBy, _versionRepository, _snapshotBuilder, _callPolicy, cancellationToken);
             _dslValidationService.Validate(snapshot);
             if (snapshot.TriggerPathGraph is not null)
                 throw new InvalidOperationException("Trigger path Review is unavailable until payload compatibility validation and runtime qualification are complete.");
@@ -93,6 +97,12 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
         if (graph is null) return; // Existing linear orchestrations remain unchanged.
         if (snapshot.CompensationPlan is not null)
             throw new ArgumentException("A graph requires path-based compensation instead of a linear compensation plan.");
+        var commands = graph.CallableEntries ?? [];
+        if (commands.Any(e => e is null || e.Id == default || e.Result is null || e.AllowedCallerDefinitions is not { Count: > 0 } ||
+            e.AllowedCallerDefinitions.Contains(default) || snapshot.TriggerBindings.Any(t => t.Id == e.Id)) ||
+            commands.Select(e => e.Id).Distinct().Count() != commands.Count)
+            throw new ArgumentException("Callable entries require unique command identities and authorized callers.");
+        graph = graph.WithCommandPaths();
         var gates = snapshot.NormalizationGates ?? [];
         foreach (var gate in gates)
             (gate ?? throw new ArgumentException("Normalization gate definitions cannot be null.")).Validate();
@@ -104,8 +114,10 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
         var definitions = snapshot.StageDefinitions.Select(stage => stage.Id)
             .Concat(snapshot.StageDefinitions.SelectMany(stage => stage.TaskDefinitions).Select(task => task.Id))
             .Concat(gates.Select(gate => gate.Id)).Concat(switches.Select(gate => gate.Id));
-        graph.ValidateReferences(definitions, snapshot.TriggerBindings.Select(trigger => (trigger.Id, trigger.IsEnabled)));
+        graph.ValidateReferences(definitions, snapshot.TriggerBindings.Select(trigger => (trigger.Id, trigger.IsEnabled))
+            .Concat(commands.Select(e => (e.Id, true))));
         var enabled = snapshot.TriggerBindings.Where(trigger => trigger.IsEnabled).Select(trigger => trigger.Id).ToHashSet();
+        enabled.UnionWith(commands.Select(e => e.Id));
         var paths = graph.ToGraph();
         var reachable = graph.Entries.Where(entry => enabled.Contains(entry.Trigger))
             .SelectMany(entry => paths.ReachableFrom(entry.Trigger)).ToHashSet();
@@ -133,6 +145,12 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
         }
         foreach (var plan in plans)
         {
+            var command = commands.SingleOrDefault(e => e.Id == plan.Trigger);
+            if (command is not null)
+            {
+                TriggerPayloadContracts.Validate(graph, plan, command.Request, selectedTasks, gates, switches, command.Result);
+                continue;
+            }
             var trigger = snapshot.TriggerBindings.Single(t => t.Id == plan.Trigger);
             if (trigger.TriggerChannel is null ||
                 OrchestrationArtifactPayloadFactory.MapTriggerChannel(trigger.TriggerChannel) is not EventTriggerChannelArtifact channel)

@@ -79,10 +79,20 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
             joins[i] = join with { CanonicalPayload = await FreezeAsync(join.CanonicalPayload, cancellationToken) };
         }
 
+        var entries = graph.CallableEntries?.ToArray();
+        for (var i = 0; i < (entries?.Length ?? 0); i++)
+        {
+            var entry = entries[i] ?? throw new ArgumentException("Missing callable entry.");
+            entries[i] = entry with
+            {
+                Request = await FreezeAsync(entry.Request, cancellationToken),
+                Result = await FreezeAsync(entry.Result, cancellationToken)
+            };
+        }
         // Do not expose a partly resolved graph if a later binding cannot be frozen.
         version.NormalizationGates = gates;
         version.SwitchGates = switches;
-        version.TriggerPathGraph = graph with { Joins = joins };
+        version.TriggerPathGraph = graph with { Joins = joins, CallableEntries = entries };
     }
 
     private async Task<SchemaBindingArtifact> FreezeAsync(SchemaBindingArtifact binding, CancellationToken cancellationToken)
