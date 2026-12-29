@@ -15,6 +15,14 @@ public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifac
     {
         ArgumentNullException.ThrowIfNull(artifact);
 
+        // Keep production activation closed until Review and switch execution are qualified together.
+        if (artifact.TriggerPathGraph is not null)
+            throw new NotSupportedException("Trigger-specific graph execution is not yet supported by the runtime.");
+        return ValidateAndMigrate(artifact);
+    }
+
+    internal static OrchestrationArtifact ValidateAndMigrate(OrchestrationArtifact artifact)
+    {
         if (artifact.TriggerPathGraph is { } graph)
         {
             if (artifact.TriggerEventPlans is not { Count: > 0 } plans || artifact.SwitchGates is { Count: > 0 })

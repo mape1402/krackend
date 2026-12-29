@@ -33,6 +33,17 @@ using Krackend.Sagas.Orchestrations.Runtime.Engine.Dispatching;
 
 public sealed class TriggerPortRuntimeTests
 {
+    // Exercise candidate graph execution without enabling it for production consumers.
+    private sealed class CandidateMigrator : IOrchestrationArtifactMigrator
+    {
+        public OrchestrationArtifact Migrate(OrchestrationArtifact artifact)
+            => DefaultOrchestrationArtifactMigrator.ValidateAndMigrate(artifact);
+    }
+
+    [Fact]
+    public void ProductionMigrationStillRejectsGraphActivation()
+        => Assert.Throws<NotSupportedException>(() => new DefaultOrchestrationArtifactMigrator().Migrate(Build(true)));
+
     private static readonly SemanticVersion Version = new(1, 0, 0);
     private static readonly SchemaBindingArtifact Schema = new(Id.New(), ElementType.Orchestration, Id.New(),
         Id.New(), "order", Version, Id.New(), true)
@@ -113,7 +124,7 @@ public sealed class TriggerPortRuntimeTests
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
         var resolver = new DefaultRuntimeArtifactResolver(services.GetRequiredService<IRuntimeArtifactRepository>(),
-            new DefaultRuntimeArtifactSerializer());
+            new DefaultRuntimeArtifactSerializer(new CandidateMigrator()));
         var instances = services.GetRequiredService<IOrchestrationInstanceRepository>();
         var stages = services.GetRequiredService<IStageExecutionRepository>();
         var tasks = services.GetRequiredService<ITaskExecutionRepository>();
@@ -276,7 +287,7 @@ public sealed class TriggerPortRuntimeTests
                 Terminals = fault == "missing-terminal" ? [] : graph.Terminals
             }
         };
-        var migrator = new DefaultOrchestrationArtifactMigrator();
+        var migrator = new CandidateMigrator();
         if (fault == "missing-plan") Assert.Throws<NotSupportedException>(() => migrator.Migrate(invalid));
         else Assert.Throws<ArgumentException>(() => migrator.Migrate(invalid));
     }
@@ -337,7 +348,7 @@ public sealed class TriggerPortRuntimeTests
         };
         var artifacts = Substitute.For<IRuntimeArtifactRepository>();
         artifacts.GetById(runtime.Id, default).Returns(runtime);
-        var resolver = new DefaultRuntimeArtifactResolver(artifacts, new DefaultRuntimeArtifactSerializer());
+        var resolver = new DefaultRuntimeArtifactResolver(artifacts, new DefaultRuntimeArtifactSerializer(new CandidateMigrator()));
         var payloads = new DefaultOrchestrationPayloadState();
         var instance = new OrchestrationInstance
         {
@@ -401,7 +412,8 @@ public sealed class TriggerPortRuntimeTests
                 stages.SelectMany(s => s.TaskDefinitions.Select(t => (t.Id, s.Id)))).Freeze()]
         };
         using var harness = await MessagingEngineHarness.CreateAsync(artifact,
-            services => services.AddKrackendOrchestrationsRuntimeButterMorph());
+            services => services.AddKrackendOrchestrationsRuntimeButterMorph()
+                .AddSingleton<IOrchestrationArtifactMigrator>(new CandidateMigrator()));
         await harness.Engine.StartOrchestrationAsync(new StartIntent
         {
             ArtifactId = harness.ArtifactId.ToString(), IngressConfigurationKey = $"trigger:{trigger}",
