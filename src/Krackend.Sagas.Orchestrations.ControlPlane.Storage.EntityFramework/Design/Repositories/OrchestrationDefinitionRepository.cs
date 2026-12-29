@@ -110,6 +110,15 @@ public sealed class OrchestrationDefinitionRepository : IOrchestrationDefinition
 
     /// <inheritdoc />
     public async Task<PagedResult<OrchestrationDefinition>> Search(PagedSettings pagedSettings, string searchText, CancellationToken cancellationToken = default)
+        => await SearchCore(pagedSettings, searchText, null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<PagedResult<OrchestrationDefinition>> SearchVisible(PagedSettings pagedSettings, string searchText,
+        IReadOnlyCollection<Id> ownerTeamIds, CancellationToken cancellationToken = default)
+        => SearchCore(pagedSettings, searchText, ownerTeamIds ?? throw new ArgumentNullException(nameof(ownerTeamIds)), cancellationToken);
+
+    private async Task<PagedResult<OrchestrationDefinition>> SearchCore(PagedSettings pagedSettings, string searchText,
+        IReadOnlyCollection<Id> ownerTeamIds, CancellationToken cancellationToken)
     {
         var sieveModel = pagedSettings.ToSieveModel();
         var baseQuery = _dbContext.OrchestrationDefinitions
@@ -117,6 +126,8 @@ public sealed class OrchestrationDefinitionRepository : IOrchestrationDefinition
             .Include(x => x.DomainRef)
             .Include(x => x.OwnerTeamRef)
             .AsQueryable();
+        if (ownerTeamIds is not null)
+            baseQuery = baseQuery.Where(x => x.OwnerTeamId.HasValue && ownerTeamIds.Contains(x.OwnerTeamId.Value));
         if (!string.IsNullOrWhiteSpace(searchText))
         {
             var term = searchText.Trim();

@@ -46,6 +46,11 @@ public interface IOrchestrationDefinitionRepository
     Task<PagedResult<OrchestrationDefinition>> Search(PagedSettings pagedSettings, string searchText, CancellationToken cancellationToken = default)
         => throw new NotSupportedException("This storage provider does not support orchestration search.");
 
+    /// <summary>Filters owner teams before counting, sorting and paging visible search results.</summary>
+    Task<PagedResult<OrchestrationDefinition>> SearchVisible(PagedSettings pagedSettings, string searchText,
+        IReadOnlyCollection<Id> ownerTeamIds, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This storage provider does not support owner-scoped search.");
+
     /// <summary>
     /// Returns one orchestration definition by its identifier.
     /// </summary>

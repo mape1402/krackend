@@ -5,6 +5,7 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
 using Krackend.Sagas.Orchestrations.WebUI.Shell.Authentication;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Authorization;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 using DesignPagedSettings = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design.ApplicationPagedSettings;
 using SecurityPagedSettings = Krackend.Sagas.Orchestrations.ControlPlane.Application.Security.ApplicationPagedSettings;
 
@@ -19,6 +20,7 @@ public sealed class CreateModel : PageModel
     private readonly IOrchestrationApplicationService _orchestrationService;
     private readonly IDomainApplicationService _domainService;
     private readonly ITeamApplicationService _teamService;
+    private readonly KrackendOrchestrationOwnershipService _ownership;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CreateModel"/> class.
@@ -27,11 +29,13 @@ public sealed class CreateModel : PageModel
     public CreateModel(
         IOrchestrationApplicationService orchestrationService,
         IDomainApplicationService domainService,
-        ITeamApplicationService teamService)
+        ITeamApplicationService teamService,
+        KrackendOrchestrationOwnershipService ownership = null)
     {
         _orchestrationService = orchestrationService ?? throw new ArgumentNullException(nameof(orchestrationService));
         _domainService = domainService ?? throw new ArgumentNullException(nameof(domainService));
         _teamService = teamService ?? throw new ArgumentNullException(nameof(teamService));
+        _ownership = ownership;
     }
 
     /// <summary>
@@ -52,6 +56,8 @@ public sealed class CreateModel : PageModel
     /// <returns>Redirects to detail page when successful; otherwise returns current page.</returns>
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken = default)
     {
+        if (_ownership is not null && !await _ownership.CanCreateForOwnerTeamAsync(User, Input.OwnerTeamId, cancellationToken))
+            return NotFound();
         if (!ModelState.IsValid)
         {
             return Page();

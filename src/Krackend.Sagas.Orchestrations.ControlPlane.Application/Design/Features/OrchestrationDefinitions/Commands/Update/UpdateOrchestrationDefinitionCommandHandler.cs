@@ -46,6 +46,8 @@ public sealed class UpdateOrchestrationDefinitionCommandHandler : IRequestHandle
         {
             throw new InvalidOperationException("Selected team is invalid or disabled.");
         }
+        if (current.OwnerTeamId != ownerTeam.Id)
+            throw new InvalidOperationException("Ownership transfer requires the audited transfer operation.");
 
         current.Name = request.Name;
         current.DomainId = domain.Id;

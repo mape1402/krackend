@@ -85,6 +85,7 @@ public static class ServiceCollectionExtensions
         });
         services.TryAddSingleton<IKrackendWolfAuthRegistration, KrackendWolfAuthRegistration>();
         services.TryAddScoped<IIdentityAuditSource, WolfAuthIdentityAuditSource>();
+        services.TryAddScoped<IKrackendSubjectIdentityResolver, WolfAuthKrackendSubjectIdentityResolver>();
         services.AddKrackendAuthorization();
         services.TryAddScoped<IKrackendAuthorizationAdapter, WolfAuthKrackendAuthorizationAdapter>();
         services.TryAddSingleton<IOrchestratorWebUIAuthenticationRegistration, KrackendWebUIAuthenticationRegistration>();

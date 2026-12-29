@@ -4,10 +4,12 @@ using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
 using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Infrastructure;
 using DesignPagedSettings = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design.ApplicationPagedSettings;
@@ -28,6 +30,7 @@ public sealed class DetailsModel : PageModel
     private readonly ITaskApplicationService _taskService;
     private readonly ITriggerBindingApplicationService _triggerBindingService;
     private readonly KrackendAuthorizationService _authorization;
+    private readonly KrackendOrchestrationOwnershipService _ownership;
     private readonly KrackendPermissionCatalog _permissions = new();
     private bool _canReview = true;
     private bool _canRetire = true;
@@ -43,7 +46,8 @@ public sealed class DetailsModel : PageModel
         IStageApplicationService stageService,
         ITaskApplicationService taskService,
         ITriggerBindingApplicationService triggerBindingService,
-        KrackendAuthorizationService authorization = null)
+        KrackendAuthorizationService authorization = null,
+        KrackendOrchestrationOwnershipService ownership = null)
     {
         _orchestrationService = orchestrationService ?? throw new ArgumentNullException(nameof(orchestrationService));
         _versionService = versionService ?? throw new ArgumentNullException(nameof(versionService));
@@ -53,6 +57,23 @@ public sealed class DetailsModel : PageModel
         _taskService = taskService ?? throw new ArgumentNullException(nameof(taskService));
         _triggerBindingService = triggerBindingService ?? throw new ArgumentNullException(nameof(triggerBindingService));
         _authorization = authorization;
+        _ownership = ownership;
+    }
+
+    /// <summary>Hides unowned orchestration details before a page handler can load or mutate them.</summary>
+    public override async Task OnPageHandlerExecutionAsync(PageHandlerExecutingContext context, PageHandlerExecutionDelegate next)
+    {
+        if (_ownership is not null)
+        {
+            var id = context.HandlerArguments.TryGetValue("orchestrationId", out var value)
+                ? value?.ToString() : OrchestrationId;
+            if (!string.IsNullOrWhiteSpace(id) && !await _ownership.CanAsync(User, "view", id, context.HttpContext.RequestAborted))
+            {
+                context.Result = NotFound();
+                return;
+            }
+        }
+        await next();
     }
 
     /// <summary>Gets whether the current user can create or import a draft.</summary>

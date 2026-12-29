@@ -55,6 +55,12 @@ public sealed class TeamMemberRepository : ITeamMemberRepository
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyCollection<Id>> GetTeamIdsByExternalUserId(string externalUserId, CancellationToken cancellationToken = default)
+        => await _dbContext.TeamMembers.AsNoTracking()
+            .Where(member => member.ExternalUserId == externalUserId)
+            .Select(member => member.TeamId).Distinct().ToArrayAsync(cancellationToken);
+
+    /// <inheritdoc />
     public async Task<IReadOnlyCollection<TeamMember>> GetByTeam(Id teamId, CancellationToken cancellationToken = default)
     {
         var rows = await _dbContext.TeamMembers

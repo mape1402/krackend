@@ -234,72 +234,128 @@ public static class EndpointRouteBuilderExtensions
                 cancellationToken)));
 
         readGroup.MapGet("/design/orchestrations", async (
+            HttpContext http,
             [FromServices] CPDesign.IOrchestrationApplicationService service,
             int pageNumber,
             int pageSize,
             CancellationToken cancellationToken)
-            => Results.Ok(await service.GetAll(
-                new CPDesign.GetOrchestrationDefinitionsQuery(DesignPaged(options, pageNumber, pageSize)),
-                cancellationToken)));
+        =>
+        {
+            var ownership = http.RequestServices.GetService<KrackendOrchestrationOwnershipService>();
+            var ownerTeamIds = ownership is null ? null : await ownership.VisibleOwnerTeamsAsync(http.User, cancellationToken);
+            return Results.Ok(await service.GetAll(
+                new CPDesign.GetOrchestrationDefinitionsQuery(DesignPaged(options, pageNumber, pageSize), "", ownerTeamIds),
+                cancellationToken));
+        });
 
         readGroup.MapGet("/design/orchestrations/{orchestrationId}", async (
+            HttpContext http,
             string orchestrationId,
             [FromServices] CPDesign.IOrchestrationApplicationService service,
             CancellationToken cancellationToken)
-            => Results.Ok(await service.GetById(new CPDesign.GetOrchestrationDefinitionByIdQuery(orchestrationId), cancellationToken)));
+        =>
+        {
+            var ownership = http.RequestServices.GetService<KrackendOrchestrationOwnershipService>();
+            if (ownership is not null && !await ownership.CanAsync(http.User, "view", orchestrationId, cancellationToken))
+                return Results.NotFound();
+            return Results.Ok(await service.GetById(new CPDesign.GetOrchestrationDefinitionByIdQuery(orchestrationId), cancellationToken));
+        });
 
         writeGroup.MapPost("/design/orchestrations", async (
+            HttpContext http,
             CPDesign.CreateOrchestrationDefinitionCommand command,
             ClaimsPrincipal user,
             [FromServices] CPDesign.IOrchestrationApplicationService service,
             CancellationToken cancellationToken)
-            => ApiEndpointResults.Created(await service.Create(command with { CreatedBy = NormalizeActor(command.CreatedBy, user) }, cancellationToken)));
+        =>
+        {
+            var ownership = http.RequestServices.GetService<KrackendOrchestrationOwnershipService>();
+            if (ownership is not null && !await ownership.CanCreateForOwnerTeamAsync(http.User, command.OwnerTeamId, cancellationToken))
+                return Results.NotFound();
+            return ApiEndpointResults.Created(await service.Create(
+                command with { CreatedBy = NormalizeActor(command.CreatedBy, user) }, cancellationToken));
+        });
 
         writeGroup.MapPut("/design/orchestrations/{orchestrationId}", async (
+            HttpContext http,
             string orchestrationId,
             CPDesign.UpdateOrchestrationDefinitionCommand command,
             ClaimsPrincipal user,
             [FromServices] CPDesign.IOrchestrationApplicationService service,
             CancellationToken cancellationToken)
-            => ApiEndpointResults.Ok(await service.Update(
+        =>
+        {
+            var ownership = http.RequestServices.GetService<KrackendOrchestrationOwnershipService>();
+            if (ownership is not null && !await ownership.CanAsync(http.User, "edit", orchestrationId, cancellationToken))
+                return Results.NotFound();
+            return ApiEndpointResults.Ok(await service.Update(
                 command with { Id = orchestrationId, UpdatedBy = NormalizeActor(command.UpdatedBy, user) },
-                cancellationToken)));
+                cancellationToken));
+        });
 
         writeGroup.MapPost("/design/orchestrations/{orchestrationId}/activate", async (
+            HttpContext http,
             string orchestrationId,
             ClaimsPrincipal user,
             [FromServices] CPDesign.IOrchestrationApplicationService service,
             CancellationToken cancellationToken)
-            => await ExecuteStatusChange(() => service.Activate(new CPDesign.ActivateOrchestrationDefinitionCommand(
-                orchestrationId, NormalizeActor((ActorRequest)null, user)), cancellationToken)));
+        =>
+        {
+            var ownership = http.RequestServices.GetService<KrackendOrchestrationOwnershipService>();
+            if (ownership is not null && !await ownership.CanAsync(http.User, "edit", orchestrationId, cancellationToken))
+                return Results.NotFound();
+            return await ExecuteStatusChange(() => service.Activate(new CPDesign.ActivateOrchestrationDefinitionCommand(
+                orchestrationId, NormalizeActor((ActorRequest)null, user)), cancellationToken));
+        });
 
         writeGroup.MapPost("/design/orchestrations/{orchestrationId}/deactivate", async (
+            HttpContext http,
             string orchestrationId,
             ClaimsPrincipal user,
             [FromServices] CPDesign.IOrchestrationApplicationService service,
             CancellationToken cancellationToken)
-            => await ExecuteStatusChange(() => service.Deactivate(new CPDesign.DeactivateOrchestrationDefinitionCommand(
-                orchestrationId, NormalizeActor((ActorRequest)null, user)), cancellationToken)));
+        =>
+        {
+            var ownership = http.RequestServices.GetService<KrackendOrchestrationOwnershipService>();
+            if (ownership is not null && !await ownership.CanAsync(http.User, "disable", orchestrationId, cancellationToken))
+                return Results.NotFound();
+            return await ExecuteStatusChange(() => service.Deactivate(new CPDesign.DeactivateOrchestrationDefinitionCommand(
+                orchestrationId, NormalizeActor((ActorRequest)null, user)), cancellationToken));
+        });
 
         readGroup.MapGet("/design/orchestrations/{orchestrationId}/versions", async (
+            HttpContext http,
             string orchestrationId,
             [FromServices] CPDesign.IOrchestrationVersionApplicationService service,
             int pageNumber,
             int pageSize,
             CancellationToken cancellationToken)
-            => Results.Ok(await service.GetAll(
+        =>
+        {
+            var ownership = http.RequestServices.GetService<KrackendOrchestrationOwnershipService>();
+            if (ownership is not null && !await ownership.CanAsync(http.User, "view", orchestrationId, cancellationToken))
+                return Results.NotFound();
+            return Results.Ok(await service.GetAll(
                 new CPDesign.GetOrchestrationVersionsQuery(orchestrationId, DesignPaged(options, pageNumber, pageSize)),
-                cancellationToken)));
+                cancellationToken));
+        });
 
         writeGroup.MapPost("/design/orchestrations/{orchestrationId}/versions", async (
+            HttpContext http,
             string orchestrationId,
             CPDesign.CreateOrchestrationVersionCommand command,
             ClaimsPrincipal user,
             [FromServices] CPDesign.IOrchestrationVersionApplicationService service,
             CancellationToken cancellationToken)
-            => ApiEndpointResults.Created(await service.Create(
+        =>
+        {
+            var ownership = http.RequestServices.GetService<KrackendOrchestrationOwnershipService>();
+            if (ownership is not null && !await ownership.CanAsync(http.User, "edit", orchestrationId, cancellationToken))
+                return Results.NotFound();
+            return ApiEndpointResults.Created(await service.Create(
                 command with { OrchestrationDefinitionId = orchestrationId, CreatedBy = NormalizeActor(command.CreatedBy, user) },
-                cancellationToken)));
+                cancellationToken));
+        });
 
         readGroup.MapGet("/design/versions/{versionId}", async (
             string versionId,

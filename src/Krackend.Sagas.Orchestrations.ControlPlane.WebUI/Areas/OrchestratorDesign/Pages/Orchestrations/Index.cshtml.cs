@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
 using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 using DesignPagedSettings = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design.ApplicationPagedSettings;
 using SecurityPagedSettings = Krackend.Sagas.Orchestrations.ControlPlane.Application.Security.ApplicationPagedSettings;
 using Krackend.Sagas.Orchestrations.WebUI.Shell.Authentication;
@@ -21,6 +22,7 @@ public sealed class IndexModel : PageModel
     private readonly IDomainApplicationService _domainService;
     private readonly ITeamApplicationService _teamService;
     private readonly KrackendAuthorizationService _authorization;
+    private readonly KrackendOrchestrationOwnershipService _ownership;
     private readonly KrackendPermissionCatalog _permissions = new();
 
     /// <summary>
@@ -31,12 +33,14 @@ public sealed class IndexModel : PageModel
         IOrchestrationApplicationService orchestrationService,
         IDomainApplicationService domainService,
         ITeamApplicationService teamService,
-        KrackendAuthorizationService authorization = null)
+        KrackendAuthorizationService authorization = null,
+        KrackendOrchestrationOwnershipService ownership = null)
     {
         _orchestrationService = orchestrationService ?? throw new ArgumentNullException(nameof(orchestrationService));
         _domainService = domainService ?? throw new ArgumentNullException(nameof(domainService));
         _teamService = teamService ?? throw new ArgumentNullException(nameof(teamService));
         _authorization = authorization;
+        _ownership = ownership;
     }
 
     /// <summary>Gets whether the current user can create an orchestration.</summary>
@@ -111,10 +115,11 @@ public sealed class IndexModel : PageModel
         };
         var sorts = new List<ApplicationSort> { new(field, descending) };
         if (field != "key") sorts.Add(new ApplicationSort("key", false));
+        var ownerTeamIds = _ownership is null ? null : await _ownership.VisibleOwnerTeamsAsync(User, cancellationToken);
         var result = await _orchestrationService.GetAll(new GetOrchestrationDefinitionsQuery(new DesignPagedSettings
         {
             PageNumber = Math.Max(1, page), PageSize = Math.Clamp(pageSize, 1, 100), Sorts = sorts
-        }, search?.Trim() ?? string.Empty), cancellationToken);
+        }, search?.Trim() ?? string.Empty, ownerTeamIds), cancellationToken);
         return new JsonResult(new
         {
             items = result.Rows.Select(item => new
@@ -144,6 +149,10 @@ public sealed class IndexModel : PageModel
     {
         if (!await MayAsync(IsValidUlid(NewOrchestration.OrchestrationId) ? "edit" : "create", cancellationToken))
             return StatusCode(403);
+        if (_ownership is not null && !(IsValidUlid(NewOrchestration.OrchestrationId)
+            ? await _ownership.CanAsync(User, "edit", NewOrchestration.OrchestrationId, cancellationToken)
+            : await _ownership.CanCreateForOwnerTeamAsync(User, NewOrchestration.OwnerTeamId, cancellationToken)))
+            return NotFound();
         await LoadPermissionsAsync(cancellationToken);
         await ResolveTypedKeys(cancellationToken);
         if (!ModelState.IsValid)
@@ -226,6 +235,7 @@ public sealed class IndexModel : PageModel
     public async Task<IActionResult> OnPostSetActiveAsync(string orchestrationId, CancellationToken cancellationToken = default)
     {
         if (!await MayAsync("edit", cancellationToken)) return StatusCode(403);
+        if (_ownership is not null && !await _ownership.CanAsync(User, "edit", orchestrationId, cancellationToken)) return NotFound();
         string actor;
         try { actor = User.GetOrchestratorActor(); }
         catch (InvalidOperationException) { return StatusCode(403); }
@@ -243,6 +253,7 @@ public sealed class IndexModel : PageModel
     public async Task<IActionResult> OnPostSetInactiveAsync(string orchestrationId, CancellationToken cancellationToken = default)
     {
         if (!await MayAsync("disable", cancellationToken)) return StatusCode(403);
+        if (_ownership is not null && !await _ownership.CanAsync(User, "disable", orchestrationId, cancellationToken)) return NotFound();
         string actor;
         try { actor = User.GetOrchestratorActor(); }
         catch (InvalidOperationException) { return StatusCode(403); }

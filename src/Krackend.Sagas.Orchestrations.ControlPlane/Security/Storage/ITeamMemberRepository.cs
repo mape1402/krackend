@@ -32,6 +32,10 @@ public interface ITeamMemberRepository
     /// <returns>True when member exists.</returns>
     Task<bool> Exists(Id teamId, string externalUserId, CancellationToken cancellationToken = default);
 
+    /// <summary>Finds owner-team identifiers for one authenticated external subject.</summary>
+    Task<IReadOnlyCollection<Id>> GetTeamIdsByExternalUserId(string externalUserId, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("The configured team storage does not support subject ownership queries.");
+
     /// <summary>
     /// Gets members by team.
     /// </summary>
