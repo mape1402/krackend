@@ -302,6 +302,24 @@ public static class EndpointRouteBuilderExtensions
                 cancellationToken));
         });
 
+        writeGroup.MapPost("/design/orchestrations/{orchestrationId}/owner-team", async (
+            HttpContext http,
+            string orchestrationId,
+            [FromBody] TransferOwnershipRequest request,
+            ClaimsPrincipal user,
+            [FromServices] CPDesign.IOrchestrationApplicationService service,
+            CancellationToken cancellationToken) =>
+        {
+            var ownership = http.RequestServices.GetService<KrackendOrchestrationOwnershipService>();
+            if (ownership is not null && !await ownership.CanAsync(http.User, "edit", orchestrationId, cancellationToken))
+                return Results.NotFound();
+            if (request is null || !Ulid.TryParse(request.OwnerTeamId, out _))
+                return ApiEndpointResults.BadRequest("A valid destination owner team is required.");
+            return ApiEndpointResults.Ok(await service.TransferOwnership(
+                new CPDesign.TransferOrchestrationOwnershipCommand(orchestrationId, request.OwnerTeamId,
+                    NormalizeActor(request.Actor, user)), cancellationToken));
+        });
+
         writeGroup.MapPost("/design/orchestrations/{orchestrationId}/activate", async (
             HttpContext http,
             string orchestrationId,
