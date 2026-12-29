@@ -29,6 +29,24 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
     [Fact]
+    public async Task EditCanonicalOutputRetainsIdentityAndInvalidatesTargetDiagnostics()
+    {
+        var context = CreateContext(); var version = CreateVersion(); var gateId = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(), "old", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}", TargetSchemaHash = "stale" }) { IsEnabled = true };
+        version.NormalizationGates = [new NormalizationGateArtifact(gateId, "normalize", schema, [new NormalizationInputArtifact("v1", schema, mapping)])];
+        context.VersionService.GetById(Arg.Any<GetOrchestrationVersionByIdQuery>(), Arg.Any<CancellationToken>()).Returns(version);
+        context.VersionService.Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>()).Returns(true);
+        var contract = Id.New(); var provider = Id.New();
+        Assert.IsType<RedirectToPageResult>(await context.Page.OnPostEditNormalizationOutputAsync("orch-1", "version-1", gateId.ToString(), "new", "2.0.0", contract.ToString(), provider.ToString()));
+        await context.VersionService.Received(1).Update(Arg.Is<UpdateOrchestrationVersionCommand>(command => command.UpdateNormalizationGates &&
+            command.NormalizationGates.Single().CanonicalOutput.Id == schema.Id && command.NormalizationGates.Single().CanonicalOutput.ContractId == contract &&
+            ((DslTransformationConfigurationArtifact)command.NormalizationGates.Single().Inputs.Single().Mapping.Configuration).TargetSchemaHash == ""), Arg.Any<CancellationToken>());
+        Assert.IsType<BadRequestObjectResult>(await context.Page.OnPostEditNormalizationOutputAsync("orch-1", "version-1", gateId.ToString(), "new", "bad", contract.ToString(), provider.ToString()));
+        await context.VersionService.Received(1).Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task EditNormalizationVariantKeepsBindingIdentityAndClearsStaleDiagnostics()
     {
         var context = CreateContext(); var version = CreateVersion(); var gateId = Id.New();

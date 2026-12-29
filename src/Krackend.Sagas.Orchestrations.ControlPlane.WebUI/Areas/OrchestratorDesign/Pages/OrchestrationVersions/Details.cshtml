@@ -121,6 +121,22 @@
             {
                 <h3>@gate.Key</h3>
                 <p>Canonical output: @gate.CanonicalOutput.ContractKey @gate.CanonicalOutput.ContractVersion</p>
+                @if (Model.CanEdit)
+                {
+                    <details>
+                        <summary>Edit canonical output for @gate.Key</summary>
+                        <form method="post" asp-page-handler="EditNormalizationOutput">
+                            <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                            <input type="hidden" name="versionId" value="@Model.VersionId" />
+                            <input type="hidden" name="gateId" value="@gate.Id" />
+                            <label>Canonical schema key <input name="outputKey" value="@gate.CanonicalOutput.ContractKey" required /></label>
+                            <label>Canonical schema version <input name="outputVersion" value="@gate.CanonicalOutput.ContractVersion" required /></label>
+                            <label>Canonical contract ID <input name="outputContractId" value="@gate.CanonicalOutput.ContractId" required /></label>
+                            <label>Registry provider ID <input name="registryProviderId" value="@gate.CanonicalOutput.RegistryProviderId" required /></label>
+                            <button type="submit">Save canonical output</button>
+                        </form>
+                    </details>
+                }
                 <ul>
                     @foreach (var input in gate.Inputs)
                     {

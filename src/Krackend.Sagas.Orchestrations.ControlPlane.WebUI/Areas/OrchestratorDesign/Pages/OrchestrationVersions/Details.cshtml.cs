@@ -216,6 +216,36 @@ public sealed class DetailsModel : PageModel
         return RedirectToPage("/OrchestrationVersions/Details", new { area = "OrchestratorDesign", orchestrationId, versionId });
     }
 
+    /// <summary>Updates the canonical output binding of a draft normalization gate.</summary>
+    public async Task<IActionResult> OnPostEditNormalizationOutputAsync(string orchestrationId, string versionId, string gateId,
+        string outputKey, string outputVersion, string outputContractId, string registryProviderId, CancellationToken cancellationToken = default)
+    {
+        var current = await _versionService.GetById(new GetOrchestrationVersionByIdQuery(versionId), cancellationToken);
+        if (current is null || !string.Equals(current.OrchestrationDefinitionId, orchestrationId, StringComparison.Ordinal)) return NotFound();
+        if (current.Status != OrchestrationVersionStatus.Draft) return BadRequest("Only a draft version can be edited.");
+        try
+        {
+            var id = RequiredId(gateId);
+            var gates = (current.NormalizationGates ?? []).ToArray();
+            var index = Array.FindIndex(gates, gate => gate.Id == id);
+            if (index < 0) return NotFound();
+            if (string.IsNullOrWhiteSpace(outputKey)) throw new ArgumentException("A canonical schema key is required.");
+            var gate = gates[index];
+            var output = gate.CanonicalOutput with { ContractKey = outputKey.Trim(), ContractVersion = RequiredVersion(outputVersion),
+                ContractId = RequiredId(outputContractId), RegistryProviderId = RequiredId(registryProviderId), Snapshot = null };
+            var inputs = gate.Inputs.Select(input => input.Mapping.Configuration is DslTransformationConfigurationArtifact dsl
+                ? input with { Mapping = input.Mapping with { Configuration = dsl with { TargetSchemaHash = "", SemanticDiagnosticsJson = "{}" } } }
+                : input).ToArray();
+            gates[index] = gate with { CanonicalOutput = output, Inputs = inputs };
+            var saved = await _versionService.Update(new UpdateOrchestrationVersionCommand(versionId, current.VersionLabel,
+                current.Description, current.Checksum, current.Notes, "web-ui") { UpdateNormalizationGates = true, NormalizationGates = gates }, cancellationToken);
+            if (!saved) return BadRequest("The canonical output was not saved.");
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidOperationException)
+        { return BadRequest(exception.Message); }
+        return RedirectToPage("/OrchestrationVersions/Details", new { area = "OrchestratorDesign", orchestrationId, versionId });
+    }
+
     /// <summary>Updates an existing DSL input mapping without changing the gate or binding identity.</summary>
     public async Task<IActionResult> OnPostEditNormalizationVariantAsync(string orchestrationId, string versionId, string gateId,
         string inputKey, string inputContractKey, string inputVersion, string inputContractId, string registryProviderId,
