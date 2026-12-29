@@ -2,6 +2,7 @@
 @model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.OrchestrationVersions.DetailsModel
 @using Krackend.Sagas.Orchestrations.WebUI.Roadmaps
 @using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.OrchestrationVersions
+@using Krackend.Sagas.Orchestrations.Abstractions.Artifacts
 @{
     string VersionLabel()
         => string.IsNullOrWhiteSpace(Model.SelectedVersion?.Version)
@@ -125,6 +126,24 @@
                     {
                         <li>
                             @input.Key: @input.InputSchema.ContractKey @input.InputSchema.ContractVersion (@input.Mapping.Engine)
+                            @if (Model.CanEdit && input.Mapping.Configuration is DslTransformationConfigurationArtifact dsl)
+                            {
+                                <details>
+                                    <summary>Edit @input.Key</summary>
+                                    <form method="post" asp-page-handler="EditNormalizationVariant">
+                                        <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                                        <input type="hidden" name="versionId" value="@Model.VersionId" />
+                                        <input type="hidden" name="gateId" value="@gate.Id" />
+                                        <input type="hidden" name="inputKey" value="@input.Key" />
+                                        <label>Input schema key <input name="inputContractKey" value="@input.InputSchema.ContractKey" required /></label>
+                                        <label>Input schema version <input name="inputVersion" value="@input.InputSchema.ContractVersion" required /></label>
+                                        <label>Input contract ID <input name="inputContractId" value="@input.InputSchema.ContractId" required /></label>
+                                        <label>Registry provider ID <input name="registryProviderId" value="@input.InputSchema.RegistryProviderId" required /></label>
+                                        <label>Mapping DSL <textarea name="mappingDsl" required>@dsl.Dsl</textarea></label>
+                                        <button type="submit">Save @input.Key</button>
+                                    </form>
+                                </details>
+                            }
                             @if (Model.CanEdit && gate.Inputs.Count > 1)
                             {
                                 <form method="post" asp-page-handler="RemoveNormalizationGate">

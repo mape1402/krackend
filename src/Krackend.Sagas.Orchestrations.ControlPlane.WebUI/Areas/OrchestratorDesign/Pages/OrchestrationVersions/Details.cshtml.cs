@@ -216,6 +216,42 @@ public sealed class DetailsModel : PageModel
         return RedirectToPage("/OrchestrationVersions/Details", new { area = "OrchestratorDesign", orchestrationId, versionId });
     }
 
+    /// <summary>Updates an existing DSL input mapping without changing the gate or binding identity.</summary>
+    public async Task<IActionResult> OnPostEditNormalizationVariantAsync(string orchestrationId, string versionId, string gateId,
+        string inputKey, string inputContractKey, string inputVersion, string inputContractId, string registryProviderId,
+        string mappingDsl, CancellationToken cancellationToken = default)
+    {
+        var current = await _versionService.GetById(new GetOrchestrationVersionByIdQuery(versionId), cancellationToken);
+        if (current is null || !string.Equals(current.OrchestrationDefinitionId, orchestrationId, StringComparison.Ordinal)) return NotFound();
+        if (current.Status != OrchestrationVersionStatus.Draft) return BadRequest("Only a draft version can be edited.");
+        try
+        {
+            var id = RequiredId(gateId);
+            var gates = (current.NormalizationGates ?? []).ToArray();
+            var index = Array.FindIndex(gates, gate => gate.Id == id);
+            if (index < 0) return NotFound();
+            var inputs = gates[index].Inputs.ToArray();
+            var inputIndex = Array.FindIndex(inputs, input => string.Equals(input.Key, inputKey, StringComparison.OrdinalIgnoreCase));
+            if (inputIndex < 0) return NotFound();
+            if (string.IsNullOrWhiteSpace(inputContractKey) || string.IsNullOrWhiteSpace(mappingDsl))
+                throw new ArgumentException("Schema and mapping fields are required.");
+            var oldInput = inputs[inputIndex];
+            if (oldInput.Mapping.Configuration is not DslTransformationConfigurationArtifact dsl)
+                throw new InvalidOperationException("Only DSL mappings can be edited here.");
+            var schema = oldInput.InputSchema with { ContractKey = inputContractKey.Trim(), ContractVersion = RequiredVersion(inputVersion),
+                ContractId = RequiredId(inputContractId), RegistryProviderId = RequiredId(registryProviderId), Snapshot = null };
+            inputs[inputIndex] = oldInput with { InputSchema = schema, Mapping = oldInput.Mapping with { Configuration = dsl with
+                { Dsl = mappingDsl, SourceContextHash = "", TargetSchemaHash = "", SemanticDiagnosticsJson = "{}" } } };
+            gates[index] = gates[index] with { Inputs = inputs };
+            var saved = await _versionService.Update(new UpdateOrchestrationVersionCommand(versionId, current.VersionLabel,
+                current.Description, current.Checksum, current.Notes, "web-ui") { UpdateNormalizationGates = true, NormalizationGates = gates }, cancellationToken);
+            if (!saved) return BadRequest("The normalization variant was not saved.");
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidOperationException)
+        { return BadRequest(exception.Message); }
+        return RedirectToPage("/OrchestrationVersions/Details", new { area = "OrchestratorDesign", orchestrationId, versionId });
+    }
+
     /// <summary>Removes a gate or one of its input variants from a draft version.</summary>
     public async Task<IActionResult> OnPostRemoveNormalizationGateAsync(string orchestrationId, string versionId,
         string gateId, string inputKey, CancellationToken cancellationToken = default)
