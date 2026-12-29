@@ -1,3 +1,4 @@
+#nullable enable
 namespace Krackend.Sagas.Orchestrations.SchemaRegistry.KnOwl.Catalog;
 
 /// <summary>Reads an exact backend-map version without selecting an implicit owner or version.</summary>

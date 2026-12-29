@@ -1,11 +1,23 @@
+#nullable enable
 using System.Net;
 using System.Net.Http.Json;
 using Krackend.Sagas.Orchestrations.SchemaRegistry.KnOwl.Catalog;
+using Krackend.Sagas.Orchestrations.SchemaRegistry.KnOwl.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Krackend.Sagas.Orchestrations.Tests.SchemaRegistry;
 
 public sealed class KnOwlBackendMapHttpClientTests
 {
+    [Fact]
+    public void ConfiguredSchemaRegistryProvidesTheMapClient()
+    {
+        var services = new ServiceCollection();
+        services.AddKrackendKnOwlSchemaRegistry(options => options.BaseUri = new Uri("https://knowl.example/"));
+        using var provider = services.BuildServiceProvider();
+        Assert.IsType<KnOwlBackendMapHttpClient>(provider.GetRequiredService<IKnOwlBackendMapClient>());
+    }
+
     [Fact]
     public async Task ReadsExactEscapedVersionWithConfiguredRequest()
     {
