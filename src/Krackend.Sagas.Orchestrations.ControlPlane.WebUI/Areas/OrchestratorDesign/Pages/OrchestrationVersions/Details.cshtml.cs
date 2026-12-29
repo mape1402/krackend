@@ -114,6 +114,41 @@ public sealed class DetailsModel : PageModel
 
     public bool CanEdit => SelectedVersion?.Status == OrchestrationVersionStatus.Draft;
 
+    /// <summary>Replaces the normalization gates of a draft version.</summary>
+    public async Task<IActionResult> OnPostNormalizationGatesAsync([FromBody] SaveNormalizationGatesRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.OrchestrationId) ||
+            string.IsNullOrWhiteSpace(request.VersionId) || request.Gates is null)
+            return BadRequest("An orchestration, version and gate list are required.");
+
+        var current = await _versionService.GetById(new GetOrchestrationVersionByIdQuery(request.VersionId), cancellationToken);
+        if (current is null || !string.Equals(current.OrchestrationDefinitionId, request.OrchestrationId, StringComparison.Ordinal))
+            return NotFound();
+        if (current.Status != OrchestrationVersionStatus.Draft)
+            return BadRequest("Only a draft version can be edited.");
+        try
+        {
+            var saved = await _versionService.Update(new UpdateOrchestrationVersionCommand(
+                request.VersionId, current.VersionLabel, current.Description, current.Checksum, current.Notes, "web-ui")
+            { UpdateNormalizationGates = true, NormalizationGates = request.Gates }, cancellationToken);
+            if (!saved) return BadRequest("The normalization gates were not saved.");
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidOperationException)
+        {
+            return BadRequest(exception.Message);
+        }
+        return new JsonResult(new { saved = true });
+    }
+
+    /// <summary>Gate definitions to persist in a draft version.</summary>
+    public sealed class SaveNormalizationGatesRequest
+    {
+        public string OrchestrationId { get; set; }
+        public string VersionId { get; set; }
+        public IReadOnlyList<NormalizationGateArtifact> Gates { get; set; }
+    }
+
     /// <summary>Saves trigger entry points and directed stage/task edges for an editable version.</summary>
     public async Task<IActionResult> OnPostTriggerPathsAsync(string orchestrationId, string versionId,
         string nodes, string edges, string entries, CancellationToken cancellationToken = default)

@@ -29,6 +29,28 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
     [Fact]
+    public async Task NormalizationGateEndpointSavesDraftAndRejectsForeignOrIncompleteRequests()
+    {
+        var context = CreateContext();
+        context.VersionService.Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>()).Returns(true);
+        var gateId = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(), "payload", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+        var gate = new NormalizationGateArtifact(gateId, "normalize", schema, [new NormalizationInputArtifact("v1", schema, mapping)]);
+        var request = new VersionDetailsModel.SaveNormalizationGatesRequest { OrchestrationId = "orch-1", VersionId = "version-1", Gates = [gate] };
+
+        Assert.IsType<JsonResult>(await context.Page.OnPostNormalizationGatesAsync(request));
+        await context.VersionService.Received(1).Update(Arg.Is<UpdateOrchestrationVersionCommand>(command =>
+            command.UpdateNormalizationGates && command.NormalizationGates.Single().Id == gateId), Arg.Any<CancellationToken>());
+        request.OrchestrationId = "other";
+        Assert.IsType<NotFoundResult>(await context.Page.OnPostNormalizationGatesAsync(request));
+        request.OrchestrationId = "orch-1";
+        request.Gates = null;
+        Assert.IsType<BadRequestObjectResult>(await context.Page.OnPostNormalizationGatesAsync(request));
+        await context.VersionService.Received(1).Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public void TriggerPathSummaryShowsEachPathAndItsSharedNodes()
     {
         var first = Id.New(); var second = Id.New(); var left = Id.New(); var right = Id.New(); var shared = Id.New();
