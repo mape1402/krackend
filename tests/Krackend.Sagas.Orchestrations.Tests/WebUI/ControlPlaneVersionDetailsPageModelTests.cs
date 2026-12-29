@@ -29,6 +29,28 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
     [Fact]
+    public async Task AddNormalizationGateBuildsSchemaBindingsAndRejectsInvalidInput()
+    {
+        var context = CreateContext();
+        var orchestration = Id.New().ToString();
+        var version = CreateVersion();
+        version.OrchestrationDefinitionId = orchestration;
+        context.VersionService.GetById(Arg.Any<GetOrchestrationVersionByIdQuery>(), Arg.Any<CancellationToken>()).Returns(version);
+        context.VersionService.Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>()).Returns(true);
+        var outputId = Id.New(); var inputId = Id.New(); var providerId = Id.New();
+        var result = await context.Page.OnPostAddNormalizationGateAsync(orchestration, "version-1", "normalize", "canonical", "1.0.0", outputId.ToString(),
+            "v1", "source", "2.1.0", inputId.ToString(), providerId.ToString(), "{}");
+        Assert.IsType<RedirectToPageResult>(result);
+        await context.VersionService.Received(1).Update(Arg.Is<UpdateOrchestrationVersionCommand>(command => command.UpdateNormalizationGates &&
+            command.NormalizationGates.Single().CanonicalOutput.ContractId == outputId &&
+            command.NormalizationGates.Single().Inputs.Single().InputSchema.ContractId == inputId), Arg.Any<CancellationToken>());
+        var invalid = await context.Page.OnPostAddNormalizationGateAsync(orchestration, "version-1", "normalize", "canonical", "bad", outputId.ToString(),
+            "v1", "source", "2.1.0", inputId.ToString(), providerId.ToString(), "{}");
+        Assert.IsType<BadRequestObjectResult>(invalid);
+        await context.VersionService.Received(1).Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task NormalizationGateEndpointSavesDraftAndRejectsForeignOrIncompleteRequests()
     {
         var context = CreateContext();

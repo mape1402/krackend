@@ -112,9 +112,44 @@
             </ul>
         </section>
     }
+    @if (Model.SelectedVersion?.NormalizationGates is { Count: > 0 } configuredGates)
+    {
+        <section aria-label="Normalization gates">
+            <h2>Normalization gates</h2>
+            @foreach (var gate in configuredGates)
+            {
+                <h3>@gate.Key</h3>
+                <p>Canonical output: @gate.CanonicalOutput.ContractKey @gate.CanonicalOutput.ContractVersion</p>
+                <ul>
+                    @foreach (var input in gate.Inputs)
+                    {
+                        <li>@input.Key: @input.InputSchema.ContractKey @input.InputSchema.ContractVersion (@input.Mapping.Engine)</li>
+                    }
+                </ul>
+            }
+        </section>
+    }
     @if (Model.CanEdit)
     {
         var editableGraph = Model.SelectedVersion?.TriggerPathGraph;
+        <details>
+            <summary>Add normalization gate</summary>
+            <form method="post" asp-page-handler="AddNormalizationGate">
+                <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                <input type="hidden" name="versionId" value="@Model.VersionId" />
+                <label>Gate key <input name="gateKey" required /></label>
+                <label>Canonical schema key <input name="outputKey" required /></label>
+                <label>Canonical schema version <input name="outputVersion" value="1.0.0" required /></label>
+                <label>Canonical contract ID <input name="outputContractId" required /></label>
+                <label>Input variant key <input name="inputKey" required /></label>
+                <label>Input schema key <input name="inputContractKey" required /></label>
+                <label>Input schema version <input name="inputVersion" value="1.0.0" required /></label>
+                <label>Input contract ID <input name="inputContractId" required /></label>
+                <label>Registry provider ID <input name="registryProviderId" required /></label>
+                <label>Mapping DSL <textarea name="mappingDsl" required></textarea></label>
+                <button type="submit">Add gate</button>
+            </form>
+        </details>
         <details>
             <summary>Edit trigger paths</summary>
             <p>Use one node ID per line. Enter each connection as from ID,to ID and each entry as trigger ID,node ID. Leave all three fields empty for the linear path.</p>

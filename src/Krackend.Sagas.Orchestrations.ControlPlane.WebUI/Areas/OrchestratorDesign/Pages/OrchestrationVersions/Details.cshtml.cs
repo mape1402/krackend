@@ -149,6 +149,49 @@ public sealed class DetailsModel : PageModel
         public IReadOnlyList<NormalizationGateArtifact> Gates { get; set; }
     }
 
+    /// <summary>Adds a gate and its first input mapping to a draft version.</summary>
+    public async Task<IActionResult> OnPostAddNormalizationGateAsync(string orchestrationId, string versionId,
+        string gateKey, string outputKey, string outputVersion, string outputContractId,
+        string inputKey, string inputContractKey, string inputVersion, string inputContractId,
+        string registryProviderId, string mappingDsl, CancellationToken cancellationToken = default)
+    {
+        var current = await _versionService.GetById(new GetOrchestrationVersionByIdQuery(versionId), cancellationToken);
+        if (current is null || !string.Equals(current.OrchestrationDefinitionId, orchestrationId, StringComparison.Ordinal)) return NotFound();
+        if (current.Status != OrchestrationVersionStatus.Draft) return BadRequest("Only a draft version can be edited.");
+        try
+        {
+            static Id RequiredId(string text) => Ulid.TryParse(text, out var value) ? new Id(value) : throw new ArgumentException("Schema and registry IDs must be valid identifiers.");
+            static SemanticVersion RequiredVersion(string text)
+            {
+                var parts = (text ?? "").Split('.');
+                if (parts.Length != 3 || !int.TryParse(parts[0], out var major) || !int.TryParse(parts[1], out var minor) || !int.TryParse(parts[2], out var patch) || major < 0 || minor < 0 || patch < 0)
+                    throw new ArgumentException("Schema versions must use non-negative major.minor.patch values.");
+                return new SemanticVersion(major, minor, patch);
+            }
+            if (string.IsNullOrWhiteSpace(gateKey) || string.IsNullOrWhiteSpace(outputKey) || string.IsNullOrWhiteSpace(inputKey) ||
+                string.IsNullOrWhiteSpace(inputContractKey) || string.IsNullOrWhiteSpace(mappingDsl))
+                throw new ArgumentException("Gate, schema, input and mapping fields are required.");
+            var elementId = RequiredId(orchestrationId);
+            var providerId = RequiredId(registryProviderId);
+            SchemaBindingArtifact Schema(string key, string version, string contractId) => new(
+                Id.New(), ElementType.Orchestration, elementId, RequiredId(contractId), key.Trim(), RequiredVersion(version), providerId, false)
+                { RegistryProviderKey = _defaultSchemaRegistryProviderKey };
+            var output = Schema(outputKey, outputVersion, outputContractId);
+            var input = Schema(inputContractKey, inputVersion, inputContractId);
+            var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = mappingDsl }) { IsEnabled = true };
+            var gate = new NormalizationGateArtifact(Id.New(), gateKey.Trim(), output, [new NormalizationInputArtifact(inputKey.Trim(), input, mapping)]);
+            var gates = (current.NormalizationGates ?? []).Append(gate).ToArray();
+            var saved = await _versionService.Update(new UpdateOrchestrationVersionCommand(versionId, current.VersionLabel,
+                current.Description, current.Checksum, current.Notes, "web-ui") { UpdateNormalizationGates = true, NormalizationGates = gates }, cancellationToken);
+            if (!saved) return BadRequest("The normalization gate was not saved.");
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidOperationException)
+        {
+            return BadRequest(exception.Message);
+        }
+        return RedirectToPage("/OrchestrationVersions/Details", new { area = "OrchestratorDesign", orchestrationId, versionId });
+    }
+
     /// <summary>Saves trigger entry points and directed stage/task edges for an editable version.</summary>
     public async Task<IActionResult> OnPostTriggerPathsAsync(string orchestrationId, string versionId,
         string nodes, string edges, string entries, CancellationToken cancellationToken = default)
