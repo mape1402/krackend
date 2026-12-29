@@ -32,6 +32,13 @@ public sealed class KrackendOrchestrationOwnershipService
     {
         if (!await _authorization.CanAsync(new KrackendAuthorizationRequest(principal, _permissions.ForAction(action)), cancellationToken))
             return false;
+        return await OwnsAsync(principal, orchestrationId, cancellationToken);
+    }
+
+    /// <summary>Checks ownership after a host has already granted the requested action.</summary>
+    public async ValueTask<bool> OwnsAsync(ClaimsPrincipal principal, string orchestrationId,
+        CancellationToken cancellationToken = default)
+    {
         if (await HasBypassAsync(principal, cancellationToken)) return true;
         var externalId = await _subjects.ResolveExternalUserIdAsync(principal, cancellationToken);
         if (externalId is null || !Ulid.TryParse(orchestrationId, out var parsed)) return false;
