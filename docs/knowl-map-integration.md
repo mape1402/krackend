@@ -1,0 +1,31 @@
+# KnOwl map integration
+
+The orchestration designer can link a schema to an exact event, command or API operation in KnOwl. A selection records its inventory version ID, key, version, owner team, bounded context and optional service. An API selection also records its explicitly declared request command.
+
+## Configure the provider
+
+Register `AddKrackendKnOwlSchemaRegistry` with the KnOwl control-plane base URI. The map client uses the same HTTP request configurator as the contract catalog, including the host's authentication settings. The designer requires exactly one map lookup provider. Missing or multiple providers prevent linked schemas from passing validation.
+
+The map endpoint accepts an exact kind, key, version and owner team. A missing version returns 404. Ambiguous ownership, orphaned relationships and conflicting identities prevent a selection. Keys are escaped when constructing HTTP requests. A service that produces or consumes a contract does not become its owner through that relationship.
+
+## Select and preserve a link
+
+Use the inventory panel in an event, messaging or HTTP node editor. Enter the exact version and owner team before selecting a link. HTTP nodes require an API operation with an explicit request command matching the configured request schema.
+
+The graph contracts panel lists normalization inputs and outputs, switch options, join payloads, and callable request and result contracts. Choose the payload role and owner team for each location. Callable ports require the corresponding command request or response role. The server resolves each submitted selection against KnOwl. Editing one location leaves other ports with a reused schema ID intact.
+
+Draft storage, artifact export and package import preserve links. Removing a graph link clears the cached schema so it can be resolved again. Drafts without inventory links retain their existing behavior.
+
+## Validate before Review
+
+The snapshot builder reloads ownership for every linked schema, including cached graph schemas and both sides of a messaging command. Identity or ownership drift requires relinking. A linked schema snapshot must match its configured key, version, payload role and provider. A failed graph lookup leaves the graph's previously published collections intact.
+
+Child call validation requires matching inventory links in the parent command and the child's callable contract. The existing child version, checksum, schema and caller authorization checks also apply.
+
+The EC-207 Review handler currently rejects snapshots containing a trigger graph while runtime qualification remains incomplete. This dependency must be resolved before graph Review can be qualified end to end. The integration branch tracks that dependency so the module can be reviewed with the graph contracts it uses.
+
+## Run focused verification
+
+Run the orchestration test project with the repository's .NET 10 SDK and filter for `GraphInventoryTests`, `BackendMap`, `OrchestrationSchemaBindingSnapshotResolverTests`, `OrchestrationArtifactPayloadFactoryTests` and `OrchestrationVersionPackageServiceTests`. The JavaScript test suite includes `orchestration-backend-map.test.cjs`.
+
+Graph tests cover cached ownership changes, payload roles, stale edits, reused schema IDs and atomic graph updates. Catalog tests cover missing, orphaned and ambiguous inventory, HTTP failures and incorrect response identities. Package tests cover preserving links across export and import.

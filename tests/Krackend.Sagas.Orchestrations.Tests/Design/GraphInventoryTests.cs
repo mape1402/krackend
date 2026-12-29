@@ -10,6 +10,38 @@ using NSubstitute;
 
 public sealed class GraphInventoryTests
 {
+    [Fact]
+    public async Task EveryGraphPortRechecksCachedOwnershipBeforePublishingAnyGraphChanges()
+    {
+        var request = Binding(SchemaContractKind.CommandRequest);
+        var draft = Draft(request, Binding(SchemaContractKind.CommandResponse));
+        var mapping = new TransformationArtifact(EngineType.DSL,
+            new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+        draft.NormalizationGates = [new(Id.New(), "normalize", request, [new("source", request, mapping)])];
+        var condition = new ExecutionConditionArtifact(EngineType.DSL,
+            new DslConditionConfigurationArtifact(new Expression("true"))) { IsEnabled = true };
+        draft.SwitchGates = [new(Id.New(), "route", [new(Id.New(), "accept", condition, Id.New(), request)])];
+        draft.TriggerPathGraph = draft.TriggerPathGraph with
+        {
+            Joins = [new(new(Id.New(), TriggerEventPortKind.GateStarted), [], TriggerJoinMode.Exclusive, request)]
+        };
+        var count = 0;
+        var lookup = Substitute.For<IBackendMapLookup>();
+        lookup.FindAsync("command", "reserve", "1.0.0", "inventory", Arg.Any<CancellationToken>())
+            .Returns(_ => ++count == 12 ? Entry with { Context = Entry.Context with { Id = Guid.NewGuid() } } : Entry);
+        var resolver = new OrchestrationSchemaBindingSnapshotResolver(Substitute.For<ISchemaContractResolverCatalog>(), [lookup]);
+        await resolver.ResolveAsync(draft);
+        Assert.Equal(6, count);
+        var graph = draft.TriggerPathGraph;
+        var gates = draft.NormalizationGates;
+        var switches = draft.SwitchGates;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => resolver.ResolveAsync(draft));
+        Assert.Equal(12, count);
+        Assert.Same(graph, draft.TriggerPathGraph);
+        Assert.Same(gates, draft.NormalizationGates);
+        Assert.Same(switches, draft.SwitchGates);
+    }
+
     private static readonly BackendMapEntry Entry = new(new(Guid.NewGuid(), "reserve", "1.0.0", "inventory"),
         new(Guid.NewGuid(), "sales", "1", "domain"), null);
 
@@ -30,7 +62,7 @@ public sealed class GraphInventoryTests
         var entry = new CallableEntryArtifact(Id.New(), Id.New(), request, result, []);
         return new OrchestrationVersion
         {
-            Id = Id.New(), Status = OrchestrationVersionStatus.Draft, Checksum = new Checksum("draft"),
+            Id = Id.New(), Status = OrchestrationVersionStatus.Draft, Checksum = new Checksum("draft"), CreatedBy = "tests",
             TriggerPathGraph = new TriggerPathGraphArtifact([entry.EntryNode], [], []) { CallableEntries = [entry] }
         };
     }
