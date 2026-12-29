@@ -8,6 +8,7 @@ using Krackend.Sagas.Orchestrations.Runtime.WebUI.Navigation;
 using Krackend.Sagas.Orchestrations.Runtime.WebUI.Reactive;
 using Krackend.Sagas.Orchestrations.Runtime.WebUI.Routing;
 using Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Artifacts;
+using Krackend.Sagas.Orchestrations.Runtime.WebUI.Authorization;
 using Krackend.Sagas.Orchestrations.WebUI.Shell;
 using Krackend.Sagas.Orchestrations.WebUI.Shell.Navigation;
 using Krackend.Sagas.Orchestrations.WebUI.Roadmaps;
@@ -50,6 +51,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<SignalRRuntimeReactiveEventDispatcher>();
         services.TryAddScoped<IRuntimeDiagnosticsReader, RuntimeDiagnosticsReader>();
         services.TryAddScoped<ArtifactLifecyclePageService>();
+        services.TryAddScoped<RuntimeWebUIActionAuthorizationFilter>();
         services.TryAddScoped<Krackend.Sagas.Orchestrations.Runtime.Distribution.RuntimeArtifactApplicationContext>();
         services.Replace(ServiceDescriptor.Singleton<IRuntimeReactiveEventPublisher, SignalRRuntimeReactiveEventPublisher>());
         services.TryAddSingleton<IRuntimeStatisticsUpdatePublisher, SignalRStatisticsUpdatePublisher>();

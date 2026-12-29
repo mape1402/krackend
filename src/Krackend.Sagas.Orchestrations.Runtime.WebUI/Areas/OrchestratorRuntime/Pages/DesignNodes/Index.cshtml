@@ -15,9 +15,13 @@
     <link rel="stylesheet" href="/_content/Krackend.Sagas.Orchestrations.Runtime.WebUI/css/orchestrator-runtime.css?v=runtime-ui-20260826-design-nodes-01" />
 }
 
+@if (Model.CanCreate)
+{
 <div class="od-create-floating js-open-design-node-setup" data-mode="create">@await Component.InvokeAsync("ZoorceFloatingActionButton", new ZoorceFloatingActionButtonOptions { Id = "createDesignNodeButton", Label = "Create design node", Icon = "+" })</div>
+}
 
 <section class="od-panel" data-design-node-catalog data-source="@Url.Page(null, "Nodes")"
+         data-can-edit="@(Model.CanEdit ? "true" : "false")" data-can-disable="@(Model.CanDisable ? "true" : "false")" data-can-release="@(Model.CanRelease ? "true" : "false")"
          data-status-url="@Url.Page(null, "SetStatus")" data-check-url="@Url.Page(null, "ValidateConnection")"
          data-pending-url="@Url.Page("/DesignNodes/PendingReleases", new { area = "OrchestratorRuntime" })">
     <div class="od-runtime-view-controls" role="group" aria-label="View mode">

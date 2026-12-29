@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="~/_content/Krackend.Sagas.Orchestrations.Runtime.WebUI/css/orchestrator-runtime.css" asp-append-version="true" />
 }
 
-<section class="od-panel" data-artifact-catalog data-source="@source" data-kind="@(hasSelection ? "versions" : "groups")"
+<section class="od-panel" data-artifact-catalog data-source="@source" data-kind="@(hasSelection ? "versions" : "groups")" data-can-deploy="@(Model.CanDeploy ? "true" : "false")"
          data-history-source="@Url.Page(null, "History")" data-index-url="@Url.Page(null, new { area = "OrchestratorRuntime" })">
     <div class="od-runtime-view-controls" role="group" aria-label="View mode">
         <button type="button" class="z-button z-button-ghost od-view-toggle" data-artifact-view="grid" aria-label="Grid view" title="Grid view" aria-pressed="true"><i class="bi bi-list-ul" aria-hidden="true"></i></button>
@@ -48,9 +48,12 @@
     </div>
 </section>
 
+@if (Model.CanDeploy)
+{
 <form method="post" asp-page-handler="RequestStandup" id="artifact-standup-form" data-orchestrator-busy="true" data-busy-title="Requesting standup">
     <input type="hidden" name="artifactId" />
 </form>
+}
 <form method="post" asp-page-handler="Rollback" id="artifact-rollback-form" data-orchestrator-busy="true" data-busy-title="Requesting rollback">
     <input type="hidden" name="artifactId" />
     <input type="hidden" name="orchestrationKey" value="@Model.OrchestrationKey" />

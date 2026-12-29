@@ -1,6 +1,9 @@
 (() => {
     const root = document.querySelector('[data-design-node-catalog]');
     if (!root) return;
+    const canEdit = root.dataset.canEdit === 'true';
+    const canDisable = root.dataset.canDisable === 'true';
+    const canRelease = root.dataset.canRelease === 'true';
     const grid = root.querySelector('[data-krackend-grid]');
     const gridView = root.querySelector('[data-node-grid]');
     const cardView = root.querySelector('[data-node-cards-view]');
@@ -78,23 +81,23 @@
     };
     const actions = item => {
         const group = make('div', 'd-flex gap-2 align-items-center'); group.dataset.nodeActions = '';
-        group.append(iconButton('bi-gear', `Configure ${item.name}`, 'js-open-design-node-setup-card'),
-            iconButton('bi-eye', `View ${item.name}`, 'js-open-design-node-view'));
+        if (canEdit) group.append(iconButton('bi-gear', `Configure ${item.name}`, 'js-open-design-node-setup-card'));
+        group.append(iconButton('bi-eye', `View ${item.name}`, 'js-open-design-node-view'));
         const dropdown = make('div', 'dropdown');
         const toggle = iconButton('bi-three-dots-vertical', `Actions for ${item.name}`);
         toggle.setAttribute('data-bs-toggle', 'dropdown'); toggle.setAttribute('aria-expanded', 'false');
         const menu = make('ul', 'dropdown-menu dropdown-menu-end');
         const add = form => { const li = document.createElement('li'); li.append(form); menu.append(li); };
-        if (item.status === 'Suspend') {
+        if (canEdit && item.status === 'Suspend') {
             add(actionForm(root.dataset.statusUrl, { designNodeId: item.id, status: 'Pending' }, 'Mark pending'));
             add(actionForm(root.dataset.statusUrl, { designNodeId: item.id, status: 'Enabled' }, 'Enable node'));
-        } else if (item.status === 'Pending' || item.status === 'Enabled') {
+        } else if (canDisable && (item.status === 'Pending' || item.status === 'Enabled')) {
             add(actionForm(root.dataset.statusUrl, { designNodeId: item.id, status: 'Suspend' }, 'Suspend node'));
         }
         const pull = item.distributionMode === 'RuntimeFetchesFromDesign' || item.distributionMode === 'HybridSync';
-        if (item.status === 'Enabled' && pull) {
+        if (canEdit && item.status === 'Enabled' && pull) {
             add(actionForm(root.dataset.checkUrl, { designNodeId: item.id }, 'Check connection'));
-            if (item.outboundCredentialStatus === 'Active' && item.endpointBaseUri && item.remoteRuntimeNodeId) {
+            if (canRelease && item.outboundCredentialStatus === 'Active' && item.endpointBaseUri && item.remoteRuntimeNodeId) {
                 const li = document.createElement('li');
                 const button = make('button', 'dropdown-item js-review-pending-releases', 'Review releases');
                 button.type = 'button'; button.dataset.sourceKey = item.key; li.append(button); menu.append(li);

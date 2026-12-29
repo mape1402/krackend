@@ -1,4 +1,5 @@
 using Krackend.Sagas.Orchestrations.Abstractions.Distribution.Security;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.Runtime.Distribution;
 using Microsoft.AspNetCore.Mvc;
@@ -20,6 +21,7 @@ public sealed class IndexModel : PageModel
     private readonly IRuntimeDesignNodeConnectionService _connectionService;
     private readonly IAuthorizationService _authorization;
     private readonly IOptions<OrchestratorRuntimeWebUIOptions> _options;
+    private readonly KrackendAuthorizationService _actionAuthorization;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="IndexModel"/> class.
@@ -29,13 +31,15 @@ public sealed class IndexModel : PageModel
         IControlPlaneArtifactPullService pullService,
         IRuntimeDesignNodeConnectionService connectionService,
         IAuthorizationService authorization = null,
-        IOptions<OrchestratorRuntimeWebUIOptions> options = null)
+        IOptions<OrchestratorRuntimeWebUIOptions> options = null,
+        KrackendAuthorizationService actionAuthorization = null)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _pullService = pullService ?? throw new ArgumentNullException(nameof(pullService));
         _connectionService = connectionService ?? throw new ArgumentNullException(nameof(connectionService));
         _authorization = authorization;
         _options = options;
+        _actionAuthorization = actionAuthorization;
     }
 
     /// <summary>Separates privileged connection management from authorized release operations before service calls.</summary>
@@ -141,10 +145,26 @@ public sealed class IndexModel : PageModel
     /// </summary>
     public string ErrorMessage { get; private set; } = string.Empty;
 
+    /// <summary>Gets whether the current operator may create a design node.</summary>
+    public bool CanCreate { get; private set; } = true;
+    /// <summary>Gets whether the current operator may edit a design node.</summary>
+    public bool CanEdit { get; private set; } = true;
+    /// <summary>Gets whether the current operator may suspend a design node.</summary>
+    public bool CanDisable { get; private set; } = true;
+    /// <summary>Gets whether the current operator may review pending releases.</summary>
+    public bool CanRelease { get; private set; } = true;
+
     /// <summary>
     /// Handles the initial page request.
     /// </summary>
-    public Task OnGetAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+    public async Task OnGetAsync(CancellationToken cancellationToken = default)
+    {
+        if (_actionAuthorization is null) return;
+        CanCreate = await _actionAuthorization.CanAsync(new KrackendAuthorizationRequest(User, "krackend.create"), cancellationToken);
+        CanEdit = await _actionAuthorization.CanAsync(new KrackendAuthorizationRequest(User, "krackend.edit"), cancellationToken);
+        CanDisable = await _actionAuthorization.CanAsync(new KrackendAuthorizationRequest(User, "krackend.disable"), cancellationToken);
+        CanRelease = await _actionAuthorization.CanAsync(new KrackendAuthorizationRequest(User, "krackend.release"), cancellationToken);
+    }
 
     /// <summary>Returns a bounded catalog page without credential secrets.</summary>
     public async Task<IActionResult> OnGetNodesAsync([FromQuery(Name = "page")] int page = 1, int pageSize = 25, string search = "", CancellationToken cancellationToken = default)

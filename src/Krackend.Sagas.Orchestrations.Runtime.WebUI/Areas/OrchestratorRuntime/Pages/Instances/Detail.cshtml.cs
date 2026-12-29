@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Instances;
 
@@ -16,17 +17,21 @@ public sealed class DetailModel : PageModel
     private readonly IOrchestrationRecoveryService _recovery;
     private readonly OrchestratorRuntimeWebUIOptions _options;
     private readonly IOrchestrationReconciliationService _reconciliation;
+    private readonly KrackendAuthorizationService _actionAuthorization;
+    private bool _canEdit = true;
 
     public DetailModel(
         IRuntimeDiagnosticsReader diagnostics,
         IOrchestrationRecoveryService recovery,
         IOptions<OrchestratorRuntimeWebUIOptions> options,
-        IOrchestrationReconciliationService reconciliation = null)
+        IOrchestrationReconciliationService reconciliation = null,
+        KrackendAuthorizationService actionAuthorization = null)
     {
         _diagnostics = diagnostics;
         _recovery = recovery;
         _options = options.Value;
         _reconciliation = reconciliation;
+        _actionAuthorization = actionAuthorization;
     }
 
     public InstanceDetailModel Detail { get; private set; }
@@ -46,7 +51,7 @@ public sealed class DetailModel : PageModel
     public string LiveHubPath => $"/{(string.IsNullOrWhiteSpace(_options.RoutePrefix) ? "runtime" : _options.RoutePrefix.Trim('/'))}/live";
 
     /// <summary>Gets whether the persisted terminal instance can be recovered by an operator.</summary>
-    public bool CanRecover => CanRecoverInstance(Detail);
+    public bool CanRecover => _canEdit && CanRecoverInstance(Detail);
 
     private static bool CanRecoverInstance(InstanceDetailModel detail)
         => detail?.Instance?.Status is "DeadLettered" or "Failed" ||
@@ -55,7 +60,7 @@ public sealed class DetailModel : PageModel
                 task.Status is "Cancelled" or "WaitingResponse") == true);
 
     /// <summary>Gets whether the active saga can be inspected for missing work.</summary>
-    public bool CanReconcile => Detail?.Instance?.Status is "Running" or "Idle" or "Compensating";
+    public bool CanReconcile => _canEdit && Detail?.Instance?.Status is "Running" or "Idle" or "Compensating";
 
     /// <summary>Gets the non-sensitive result of the latest recovery request.</summary>
     [TempData]
@@ -88,6 +93,9 @@ public sealed class DetailModel : PageModel
         Section = string.IsNullOrEmpty(section) ? "execution" : section.ToLowerInvariant();
         if (Section is not ("overview" or "activity" or "execution" or "data" or "stage" or "task" or "attempt" or "compensations")) return NotFound();
         if (Section == "overview") Section = "execution";
+
+        _canEdit = _actionAuthorization is null || await _actionAuthorization.CanAsync(
+            new KrackendAuthorizationRequest(User, "krackend.edit"), cancellationToken);
 
         try
         {

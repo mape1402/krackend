@@ -2,6 +2,7 @@
     const root = document.querySelector('[data-artifact-catalog]');
     if (!root) return;
     const kind = root.dataset.kind;
+    const canDeploy = root.dataset.canDeploy === 'true';
     const grid = root.querySelector('[data-krackend-grid]');
     const gridView = root.querySelector('[data-artifact-grid]');
     const cardView = root.querySelector('[data-artifact-cards-view]');
@@ -81,7 +82,7 @@
             exportEntry.append(exportButton); menu.append(exportEntry);
         }
         menu.append(entry);
-        if (kind !== 'groups' && item.isActive && item.status === 'Ready') {
+        if (canDeploy && kind !== 'groups' && item.isActive && item.status === 'Ready') {
             const standupEntry = document.createElement('li');
             const standup = make('button', 'dropdown-item', 'Request standup'); standup.type = 'button';
             standup.addEventListener('click', () => {
@@ -89,7 +90,7 @@
             });
             standupEntry.append(standup); menu.append(standupEntry);
         }
-        if (kind !== 'groups' && item.isActive && item.status === 'Draining' && item.lifecycleStatus === 'Deprecated' && item.totalTriggerCount > 0) {
+        if (canDeploy && kind !== 'groups' && item.isActive && item.status === 'Draining' && item.lifecycleStatus === 'Deprecated' && item.totalTriggerCount > 0) {
             const rollbackEntry = document.createElement('li');
             const rollback = make('button', 'dropdown-item', 'Rollback to this version'); rollback.type = 'button';
             rollback.addEventListener('click', () => {

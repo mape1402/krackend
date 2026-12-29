@@ -45,8 +45,11 @@ does not. The API filters check action permissions before endpoint services.
 The review-details, orchestration, domain and metadata pages hide denied
 actions and reject direct posts. Version and stage editors hide edit controls
 and use a page filter for their handlers. The ButterMorph metadata host checks
-create/view/edit before loading or saving a descriptor. Remaining Runtime WebUI
-paths and the final action matrix remain EC-141 work.
+create/view/edit before loading or saving a descriptor. The Runtime WebUI
+checks Razor page handlers before runtime services run; instance recovery,
+artifact deployment/lifecycle and design-node controls reflect permissions.
+The public health page remains a summary. The final host-mode and role matrix
+remain EC-141 work.
 
 ## Explicit development mode
 

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Artifacts;
 
@@ -13,14 +14,16 @@ public sealed class LifecycleModel : PageModel
     private readonly ArtifactLifecyclePageService _lifecycle;
     private readonly IAuthorizationService _authorization;
     private readonly OrchestratorRuntimeWebUIOptions _options;
+    private readonly KrackendAuthorizationService _actionAuthorization;
 
     /// <summary>Creates a lifecycle page with its scoped application service.</summary>
     public LifecycleModel(ArtifactLifecyclePageService lifecycle, IAuthorizationService authorization,
-        IOptions<OrchestratorRuntimeWebUIOptions> options)
+        IOptions<OrchestratorRuntimeWebUIOptions> options, KrackendAuthorizationService actionAuthorization = null)
     {
         _lifecycle = lifecycle ?? throw new ArgumentNullException(nameof(lifecycle));
         _authorization = authorization ?? throw new ArgumentNullException(nameof(authorization));
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
+        _actionAuthorization = actionAuthorization;
     }
 
     private async Task<IActionResult> CheckOperatorAsync()
@@ -34,6 +37,8 @@ public sealed class LifecycleModel : PageModel
 
     /// <summary>Gets the safe installed-version and pending-release view.</summary>
     public ArtifactLifecyclePage Selection { get; private set; }
+    /// <summary>Gets whether the operator may change the installed version lifecycle.</summary>
+    public bool CanDisable { get; private set; } = true;
     /// <summary>Gets a safe operator-visible outcome.</summary>
     [TempData]
     public string Outcome { get; set; }
@@ -50,6 +55,8 @@ public sealed class LifecycleModel : PageModel
     {
         var denied = await CheckOperatorAsync();
         if (denied is not null) return denied;
+        CanDisable = _actionAuthorization is null || await _actionAuthorization.CanAsync(
+            new KrackendAuthorizationRequest(User, "krackend.disable"), cancellationToken);
         try
         {
             Selection = await _lifecycle.GetPageAsync(artifactId, sourceKey, pendingPage, cancellationToken);
