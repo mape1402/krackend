@@ -103,6 +103,8 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
         {
             var package = Parse(packageJson);
             var artifact = DeserializeArtifact(package);
+            if (artifact.SwitchGates is { Count: > 0 })
+                throw new InvalidOperationException("Packages with switch gates cannot be imported until switch identity remapping is supported.");
             var taskCount = artifact.StageDefinitions.Sum(x => x.TaskDefinitions?.Count ?? 0);
             return new(true, "Package is valid and can be imported as a Draft in the selected orchestration.", artifact.Key,
                 artifact.TriggerBindings?.Count ?? 0, artifact.StageDefinitions?.Count ?? 0, taskCount,
@@ -135,6 +137,8 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
 
         var package = Parse(packageJson);
         var artifact = DeserializeArtifact(package);
+        if (artifact.SwitchGates is { Count: > 0 })
+            throw new InvalidOperationException("Packages with switch gates cannot be imported until switch identity remapping is supported.");
         var definitionId = PrimitiveParser.ParseId(orchestrationDefinitionId);
         var definition = await _definitionRepository.GetById(definitionId, cancellationToken)
             ?? throw new InvalidOperationException("The destination orchestration was not found.");
@@ -315,6 +319,7 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
         MaxInstanceDurationSeconds = source.MaxInstanceDurationSeconds, IdleDurationSeconds = source.IdleDurationSeconds,
         TriggerPathGraph = source.TriggerPathGraph,
         NormalizationGates = source.NormalizationGates,
+        SwitchGates = source.SwitchGates,
         TriggerBindings = source.TriggerBindings, VariableDefinitions = source.VariableDefinitions, StageDefinitions = source.StageDefinitions,
         MetadataDescriptors = source.MetadataDescriptors, Notes = source.Notes, CreatedOnUtc = source.CreatedOnUtc, CreatedBy = source.CreatedBy,
     };

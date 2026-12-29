@@ -53,6 +53,7 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             CompensationPlan = CreateCompensationPlanArtifact(version.CompensationPlan),
             TriggerPathGraph = version.TriggerPathGraph,
             NormalizationGates = version.NormalizationGates,
+            SwitchGates = version.SwitchGates,
             MetadataDescriptors = (version.MetadataDescriptors ?? [])
                 .OrderBy(x => x.Key, StringComparer.Ordinal)
                 .Select(MapMetadataDescriptor)
@@ -62,6 +63,9 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
         if (artifact.NormalizationGates is not null)
             foreach (var gate in artifact.NormalizationGates)
                 (gate ?? throw new ArgumentException("Normalization gate definitions cannot be null.")).Validate();
+        if (artifact.SwitchGates is not null)
+            foreach (var gate in artifact.SwitchGates)
+                (gate ?? throw new ArgumentException("Switch gate definitions cannot be null.")).Validate();
         artifact.TriggerPathGraph?.ValidateReferences(artifact);
         return JsonSerializer.Serialize(artifact);
     }

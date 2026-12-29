@@ -13,6 +13,8 @@ public sealed class OrchestrationVersionModel
     public TriggerPathGraphArtifact TriggerPathGraph { get; set; }
     /// <summary>Gets or sets the optional normalization gates.</summary>
     public IReadOnlyList<NormalizationGateArtifact> NormalizationGates { get; set; }
+    /// <summary>Gets or sets the optional switch gates.</summary>
+    public IReadOnlyList<SwitchGateArtifact> SwitchGates { get; set; }
     /// <summary>
     /// Gets or sets the id.
     /// </summary>

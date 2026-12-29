@@ -547,6 +547,9 @@ namespace Krackend.Sagas.Orchestrations.ControlPlaneHost.Sample.Migrations.Contr
                     b.Property<string>("NormalizationGatesJson")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("SwitchGatesJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("Notes")
                         .HasMaxLength(2000)
                         .HasColumnType("nvarchar(2000)");

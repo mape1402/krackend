@@ -53,7 +53,8 @@ public sealed class UpdateOrchestrationVersionCommandHandler : IRequestHandler<U
                 var snapshot = await builder.BuildForGraphEditing(current, cancellationToken);
                 var nodes = snapshot.StageDefinitions.Select(stage => stage.Id)
                     .Concat(snapshot.StageDefinitions.SelectMany(stage => stage.TaskDefinitions).Select(task => task.Id))
-                    .Concat((gates ?? []).Select(gate => gate.Id));
+                    .Concat((gates ?? []).Select(gate => gate.Id))
+                    .Concat((snapshot.SwitchGates ?? []).Select(gate => gate.Id));
                 graph.ValidateReferences(nodes, snapshot.TriggerBindings.Select(trigger => (trigger.Id, trigger.IsEnabled)),
                     requireEnabledTriggerEntries: false);
             }

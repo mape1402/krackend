@@ -91,9 +91,16 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
         var gates = snapshot.NormalizationGates ?? [];
         foreach (var gate in gates)
             (gate ?? throw new ArgumentException("Normalization gate definitions cannot be null.")).Validate();
+        var switches = snapshot.SwitchGates ?? [];
+        foreach (var gate in switches)
+        {
+            (gate ?? throw new ArgumentException("Switch gate definitions cannot be null.")).Validate();
+            if (gate.Options.Any(option => !graph.Nodes.Contains(option.Target)))
+                throw new ArgumentException($"Switch gate '{gate.Id}' has an option targeting a node outside the graph.");
+        }
         var definitions = snapshot.StageDefinitions.Select(stage => stage.Id)
             .Concat(snapshot.StageDefinitions.SelectMany(stage => stage.TaskDefinitions).Select(task => task.Id))
-            .Concat(gates.Select(gate => gate.Id));
+            .Concat(gates.Select(gate => gate.Id)).Concat(switches.Select(gate => gate.Id));
         graph.ValidateReferences(definitions, snapshot.TriggerBindings.Select(trigger => (trigger.Id, trigger.IsEnabled)));
         var enabled = snapshot.TriggerBindings.Where(trigger => trigger.IsEnabled).Select(trigger => trigger.Id).ToHashSet();
         var paths = graph.ToGraph();

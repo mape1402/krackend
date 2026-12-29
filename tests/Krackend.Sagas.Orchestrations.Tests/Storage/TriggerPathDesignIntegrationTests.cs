@@ -18,6 +18,40 @@ using NSubstitute;
 public sealed class TriggerPathDesignIntegrationTests
 {
     [Fact]
+    public async Task SwitchGateSurvivesRelationalReloadAndArtifactProjection()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var services = new ServiceCollection();
+        services.AddOptions(); services.Configure<Sieve.Models.SieveOptions>(_ => { });
+        services.AddOrchestratorControlPlaneStorageEntityFramework(options => options.UseSqlite(connection));
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var sp = scope.ServiceProvider;
+        await sp.GetRequiredService<ControlPlaneDbContext>().Database.EnsureCreatedAsync();
+        var repository = sp.GetRequiredService<IOrchestrationVersionRepository>();
+        var gateId = Id.New(); var targetId = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(), "payload", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var condition = new ExecutionConditionArtifact(EngineType.DSL, new DslConditionConfigurationArtifact(new Expression("true"))) { IsEnabled = true };
+        var gate = new SwitchGateArtifact(gateId, "switch", [new(Id.New(), "yes", condition, targetId, schema)]);
+        var version = new OrchestrationVersion { Id = Id.New(), OrchestrationDefinitionId = Id.New(), Version = new SemanticVersion(1, 0, 0),
+            Status = OrchestrationVersionStatus.Draft, VersionLabel = "1", Description = "", Notes = "", Checksum = new Checksum("draft"),
+            CreatedBy = "test", CreatedOnUtc = DateTime.UtcNow, SwitchGates = [gate] };
+        await repository.Create(version);
+        sp.GetRequiredService<ControlPlaneDbContext>().ChangeTracker.Clear();
+        var restored = await repository.GetById(version.Id);
+        var restoredGate = Assert.Single(restored.SwitchGates);
+        Assert.Equal(gateId, restoredGate.Id);
+        Assert.Equal(targetId, Assert.Single(restoredGate.Options).Target);
+        Assert.Equal(schema.ContractId, restoredGate.Options[0].PayloadSchema.ContractId);
+        Assert.Equal("true", Assert.IsType<DslConditionConfigurationArtifact>(restoredGate.Options[0].Condition.Configuration).Expression.Value);
+        var definition = new OrchestrationDefinition { Id = version.OrchestrationDefinitionId, Key = "test", Name = "Test", Domain = "test", CreatedBy = "test" };
+        var artifact = JsonSerializer.Deserialize<OrchestrationArtifact>(new OrchestrationArtifactPayloadFactory().CreatePayloadJson(definition, restored))!;
+        Assert.Equal(gateId, Assert.Single(artifact.SwitchGates).Id);
+        Assert.Throws<NotSupportedException>(() => new DefaultOrchestrationArtifactMigrator().Migrate(artifact));
+    }
+
+    [Fact]
     public async Task GateUpdatePersistsAndRejectsRemovingAReferencedGate()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

@@ -26,6 +26,7 @@ public sealed class OrchestrationVersionApplicationMapper : IOrchestrationVersio
             IdleDurationSeconds = source.IdleDurationSeconds,
             TriggerPathGraph = source.TriggerPathGraph,
             NormalizationGates = source.NormalizationGates,
+            SwitchGates = source.SwitchGates,
             Description = source.Description ?? string.Empty,
             Checksum = source.Checksum.ToString(),
             Notes = source.Notes ?? string.Empty,

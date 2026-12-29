@@ -15,6 +15,16 @@ namespace Krackend.Sagas.Orchestrations.Tests.Design;
 public sealed class OrchestrationVersionPackageServiceTests
 {
     [Fact]
+    public async Task ImportRejectsSwitchGatesUntilTheyCanBeRemapped()
+    {
+        var service = CreateService();
+        var inspection = service.Inspect(CreatePackageJson(includeSwitch: true));
+        Assert.False(inspection.IsValid);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.ImportAsync(Id.New().ToString(), CreatePackageJson(includeSwitch: true), "operator"));
+        Assert.Contains("switch identity remapping", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void PackageWithNormalizationGateIsReportedAsImportable()
     {
         var service = CreateService();
@@ -330,7 +340,7 @@ public sealed class OrchestrationVersionPackageServiceTests
 
     private static PagedResult<OrchestrationVersion> EmptyVersions() => new(1, 1, 0, 1000, []);
 
-    private static string CreatePackageJson(bool includeGraph = false, bool includeGates = false)
+    private static string CreatePackageJson(bool includeGraph = false, bool includeGates = false, bool includeSwitch = false)
     {
         var task = new TaskArtifact(
             Id.New(), "sales.create", "Create sale", 0, string.Empty, TaskKind.Messaging,
@@ -372,6 +382,13 @@ public sealed class OrchestrationVersionPackageServiceTests
                 artifact = artifact with { TriggerPathGraph = new TriggerPathGraphArtifact(
                     [.. graph.Nodes, gate.Id], [new(oldEdge.From, gate.Id), new(gate.Id, oldEdge.To)], graph.Entries) };
             }
+        }
+        if (includeSwitch)
+        {
+            var gateId = Id.New();
+            var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(), "payload", new SemanticVersion(1, 0, 0), Id.New(), false);
+            var condition = new ExecutionConditionArtifact(EngineType.DSL, new DslConditionConfigurationArtifact(new Expression("true"))) { IsEnabled = true };
+            artifact = artifact with { SwitchGates = [new SwitchGateArtifact(gateId, "switch", [new(Id.New(), "yes", condition, task.Id, schema)])] };
         }
         var artifactJson = JsonSerializer.Serialize(artifact);
         var package = new OrchestrationVersionPackage

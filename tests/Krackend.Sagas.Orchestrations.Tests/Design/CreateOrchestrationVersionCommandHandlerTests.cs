@@ -14,6 +14,20 @@ namespace Krackend.Sagas.Orchestrations.Tests.Design;
 public sealed class CreateOrchestrationVersionCommandHandlerTests
 {
     [Fact]
+    public async Task CloneRejectsSwitchGatesUntilTheyCanBeRemapped()
+    {
+        var fixture = new Fixture(); var definitionId = Id.New();
+        var previous = Version(definitionId, "1.0.0"); var source = SourceSnapshot(definitionId);
+        source.SwitchGates = [new SwitchGateArtifact(Id.New(), "switch", [])];
+        fixture.VersionRepository.GetLatestByOrchestrationDefinitionId(definitionId, Arg.Any<Id?>(), Arg.Any<CancellationToken>()).Returns(previous);
+        fixture.SnapshotBuilder.Build(previous, Arg.Any<CancellationToken>()).Returns(source);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Handler.Handle(Command(definitionId, "1.1.0"), CancellationToken.None));
+        Assert.Contains("switch identity remapping", error.Message, StringComparison.Ordinal);
+        Assert.Empty(fixture.CreatedTriggers);
+        Assert.Empty(fixture.CreatedStages);
+    }
+
+    [Fact]
     public async Task CloneRemapsNormalizationGatesAndTheirGraphReferences()
     {
         var fixture = new Fixture();

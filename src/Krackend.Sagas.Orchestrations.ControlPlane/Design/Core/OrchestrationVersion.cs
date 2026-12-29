@@ -76,6 +76,9 @@ public sealed class OrchestrationVersion
     /// <summary>Gets or sets normalization gates for the version's graph.</summary>
     public IReadOnlyList<NormalizationGateArtifact> NormalizationGates { get; set; }
 
+    /// <summary>Gets or sets switch gates for the version's graph.</summary>
+    public IReadOnlyList<SwitchGateArtifact> SwitchGates { get; set; }
+
     /// <summary>
     /// Gets or sets variable definitions.
     /// </summary>

@@ -97,6 +97,9 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
             return;
         }
 
+        if (source.SwitchGates is { Count: > 0 })
+            throw new InvalidOperationException("Versions with switch gates cannot be cloned until switch identity remapping is supported.");
+
         targetVersion.MaxInstanceDurationSeconds = source.MaxInstanceDurationSeconds;
         targetVersion.IdleDurationSeconds = source.IdleDurationSeconds;
         await _repository.Update(targetVersion, cancellationToken);
