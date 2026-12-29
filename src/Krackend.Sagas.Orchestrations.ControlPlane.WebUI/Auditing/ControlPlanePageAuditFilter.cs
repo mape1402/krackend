@@ -77,6 +77,19 @@ public sealed class ControlPlanePageAuditFilter : IAsyncPageFilter
             ? version?.ToString() : null;
         var correlationId = new OperationAuditCorrelation().Resolve(context.HttpContext);
         var resourceType = area + page;
+        if (area == "OrchestratorSecurity" && page.Contains("/Teams/", StringComparison.OrdinalIgnoreCase) &&
+            action is "addmember" or "removemember")
+        {
+            var form = context.HttpContext.Request.HasFormContentType
+                ? await context.HttpContext.Request.ReadFormAsync() : null;
+            var teamId = context.HandlerArguments.TryGetValue("teamId", out var teamArgument)
+                ? teamArgument?.ToString() : form?["MemberInput.TeamId"].ToString();
+            var externalUserId = context.HandlerArguments.TryGetValue("externalUserId", out var userArgument)
+                ? userArgument?.ToString() : form?["MemberInput.ExternalUserId"].ToString();
+            resourceType = "members";
+            resourceId = !string.IsNullOrWhiteSpace(teamId) && !string.IsNullOrWhiteSpace(externalUserId)
+                ? $"{teamId}/{externalUserId}" : "unknown";
+        }
         var promotionPage = area == "OrchestratorDistribution" &&
             page.Contains("/Promotions/", StringComparison.OrdinalIgnoreCase);
         if (promotionPage && action == "create")
@@ -144,8 +157,9 @@ public sealed class ControlPlanePageAuditFilter : IAsyncPageFilter
 
         Task Append(string result, CancellationToken cancellationToken = default) => store.AppendAsync(new OperationAuditEvent(
             actor, action, resourceType, resourceId,
-            before?.Fingerprint ?? ((action is "create" or "release" or "submit") || resourceId == "unknown" ? null : resourceId),
-            result == "attempted" ? null : after?.Fingerprint ?? (result == "succeeded" ? resourceId : null),
+            before?.Fingerprint ?? ((action is "create" or "addmember" or "release" or "submit") || resourceId == "unknown" ? null : resourceId),
+            result == "attempted" ? null : after?.Fingerprint ??
+                (result == "succeeded" && action is not ("retire" or "removemember") ? resourceId : null),
             versionId ?? after?.VersionId ?? before?.VersionId, after?.ArtifactId ?? before?.ArtifactId, result,
             correlationId, DateTime.UtcNow), cancellationToken);
     }

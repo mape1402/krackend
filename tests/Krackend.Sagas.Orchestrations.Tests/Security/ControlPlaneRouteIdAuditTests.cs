@@ -16,6 +16,50 @@ namespace Krackend.Sagas.Orchestrations.Tests.Security;
 /// <summary>Checks that audited PUT routes mutate and fingerprint the same authoritative resource.</summary>
 public sealed class ControlPlaneRouteIdAuditTests
 {
+    [Fact]
+    public async Task OwnershipTransferAuditsTheOrchestrationBeforeAndAfter()
+    {
+        var store = Substitute.For<IOperationAuditStore>();
+        var references = Substitute.For<IOperationAuditResourceReferenceProvider>();
+        references.ReadAsync("orchestrations", "route", Arg.Any<CancellationToken>())
+            .Returns(new OperationAuditResourceReference("sha256:before", null, null),
+                new OperationAuditResourceReference("sha256:after", null, null));
+        var definitions = Substitute.For<CPDesign.IOrchestrationApplicationService>();
+        definitions.TransferOwnership(Arg.Any<CPDesign.TransferOrchestrationOwnershipCommand>(),
+            Arg.Any<CancellationToken>()).Returns(true);
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(store);
+        builder.Services.AddSingleton(references);
+        builder.Services.AddSingleton(definitions);
+        await using var app = builder.Build();
+        app.Use(async (http, next) =>
+        {
+            http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("oid", "operator")], "test"));
+            await next();
+        });
+        app.MapKrackendOrchestrationsControlPlaneApi(options => options.RoutePrefix = "/api/control");
+        await app.StartAsync();
+
+        using var client = app.GetTestClient();
+        using var response = await client.PostAsync("/api/control/design/orchestrations/route/owner-team",
+            new StringContent(JsonSerializer.Serialize(new { ownerTeamId = "01ARZ3NDEKTSV4RRFFQ69G5FAV", actor = "forged" }),
+                Encoding.UTF8, "application/json"));
+
+        Assert.True(response.IsSuccessStatusCode, $"HTTP {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+        await definitions.Received(1).TransferOwnership(
+            Arg.Is<CPDesign.TransferOrchestrationOwnershipCommand>(command =>
+                command.Id == "route" && command.Actor == "operator"), Arg.Any<CancellationToken>());
+        var call = Assert.Single(store.ReceivedCalls().Where(item =>
+            item.GetMethodInfo().Name == nameof(IOperationAuditStore.AppendAsync)));
+        var audit = Assert.IsType<OperationAuditEvent>(call.GetArguments()[0]);
+        Assert.Equal("ownership", audit.Action);
+        Assert.Equal("orchestrations", audit.ResourceType);
+        Assert.Equal("route", audit.ResourceId);
+        Assert.Equal("sha256:before", audit.BeforeReference);
+        Assert.Equal("sha256:after", audit.AfterReference);
+    }
+
     [Theory]
     [InlineData("teams", "body")]
     [InlineData("teams", null)]

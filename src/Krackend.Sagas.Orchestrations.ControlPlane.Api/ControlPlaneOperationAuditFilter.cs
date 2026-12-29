@@ -30,10 +30,12 @@ internal sealed class ControlPlaneOperationAuditFilter
         var route = (http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? http.Request.Path.Value ?? string.Empty;
         var activeStatus = context.Arguments.Select(argument => argument?.GetType().GetProperty("IsActive")?.GetValue(argument))
             .OfType<bool>().Select(value => (bool?)value).FirstOrDefault();
+        var transferOwnership = route.EndsWith("/owner-team", StringComparison.OrdinalIgnoreCase);
         var action = route.EndsWith("/status", StringComparison.OrdinalIgnoreCase) && activeStatus.HasValue
             ? activeStatus.Value ? "enable" : "disable" : Action(route, http.Request.Method);
+        if (transferOwnership) action = "ownership";
         var createsResource = action is "create" or "submit" or "release";
-        var resourceType = ResourceType(route);
+        var resourceType = transferOwnership ? "orchestrations" : ResourceType(route);
         var transactional = route.Contains("/design/", StringComparison.OrdinalIgnoreCase) ||
             route.Contains("/security/teams", StringComparison.OrdinalIgnoreCase) ||
             route.EndsWith("/distribution/releases", StringComparison.OrdinalIgnoreCase);
@@ -55,7 +57,7 @@ internal sealed class ControlPlaneOperationAuditFilter
             .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
         var correlationId = new OperationAuditCorrelation().Resolve(http);
         if (action == "push")
-            await store.AppendAsync(new OperationAuditEvent(actor, action, ResourceType(route),
+            await store.AppendAsync(new OperationAuditEvent(actor, action, resourceType,
                 resourceId ?? "unknown", resourceId, null, versionId, artifactId, "attempted", correlationId, DateTime.UtcNow),
                 http.RequestAborted);
 
@@ -71,7 +73,7 @@ internal sealed class ControlPlaneOperationAuditFilter
         }
         catch when (!nextReturned)
         {
-            await store.AppendAsync(new OperationAuditEvent(actor, action, ResourceType(route),
+            await store.AppendAsync(new OperationAuditEvent(actor, action, resourceType,
                 resourceId ?? "unknown", before?.Fingerprint ?? resourceId, null,
                 versionId ?? before?.VersionId, artifactId ?? before?.ArtifactId,
                 "failed", correlationId, DateTime.UtcNow),

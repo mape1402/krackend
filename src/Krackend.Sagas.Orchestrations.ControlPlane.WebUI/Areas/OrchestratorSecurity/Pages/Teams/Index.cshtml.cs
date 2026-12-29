@@ -3,12 +3,14 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
 using Krackend.Sagas.Orchestrations.WebUI.Shell.Authentication;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Security.Authorization;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Security.Areas.OrchestratorSecurity.Pages.Teams;
 
 /// <summary>
 /// Represents teams management page.
 /// </summary>
+[ServiceFilter(typeof(SecurityMemberAuthorizationFilter))]
 public sealed class IndexModel : PageModel
 {
     private readonly ITeamApplicationService _service;
