@@ -59,9 +59,21 @@ public sealed class MessagingDecisionE2ETests
         var field = typeof(ConsumeContext).GetField("_metadata", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var metadata = (ConcurrentDictionary<string, object>)field.GetValue(context)!;
         metadata[OrchestrationMetadataConstants.OrchestrationMessageMetadataKey] = command.MessageMetadata;
+        var originalPayload = BusinessPayload("retained-response");
+        var originalResult = Success("service-a", "operation-a");
         var decision = new PigeonConsumeDecisionResult(PigeonConsumeDecision.AckAndSkip)
         {
-            Outcome = new PigeonConsumeOutcome { Kind = PigeonConsumeOutcomeKind.AlreadyProcessed }
+            Outcome = new PigeonConsumeOutcome { Kind = PigeonConsumeOutcomeKind.AlreadyProcessed },
+            Metadata = new Dictionary<string, string>
+            {
+                ["SquirrelBox.Inbox.Completion.Metadata.v1"] = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string>
+                {
+                    ["Krackend.Orchestration.Response.v1"] = System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        schemaVersion = 1, payload = originalPayload, result = originalResult
+                    })
+                })
+            }
         };
 
         await observer.ObserveAsync(new ConsumeDecisionObservation(context, decision), CancellationToken.None);
@@ -70,6 +82,8 @@ public sealed class MessagingDecisionE2ETests
         Assert.Equal(1, publisher.PublishCount);
         Assert.Same(command.MessageMetadata, publisher.MessageMetadata);
         Assert.Same(command.MessageMetadata.ReplyAddress, publisher.Address);
+        Assert.True(JsonNode.DeepEquals(originalPayload, Assert.IsAssignableFrom<JsonNode>(publisher.Payload)));
+        Assert.Equal(originalResult.CompletedOnUtc, publisher.ResultMetadata!.CompletedOnUtc);
         await harness.ForwardAsync(command, publisher.Payload as JsonNode, publisher.ResultMetadata);
 
         Assert.Equal(TaskExecutionStatus.Completed, (await harness.GetTaskAsync(command)).Status);
