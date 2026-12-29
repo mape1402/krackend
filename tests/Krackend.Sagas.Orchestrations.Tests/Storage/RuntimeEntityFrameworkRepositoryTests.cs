@@ -22,6 +22,7 @@ using Krackend.Sagas.Orchestrations.Runtime.Engine;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Artifacts;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Dispatching;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Payloads;
+using Krackend.Sagas.Orchestrations.Runtime.Engine.Persistence;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Coordination;
 using Krackend.Sagas.Orchestrations.Runtime.Operations;
 using Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework;
@@ -43,6 +44,86 @@ namespace Krackend.Sagas.Orchestrations.Tests.Storage;
 
 public sealed class RuntimeEntityFrameworkRepositoryTests
 {
+    [Fact]
+    public async Task TriggerEventJournalSurvivesReloadAndRollsBackWithTheInstanceTransaction()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var provider = CreateProvider(configureDbContext: options => options.UseSqlite(connection));
+        var instanceId = Id.New(); var trigger = Id.New(); var stage = Id.New(); var task = Id.New();
+        var graph = new TriggerPathGraphArtifact([stage, task], [new(stage, task)], [new(trigger, stage)]);
+        var plan = TriggerEventGraph.Expand(graph, trigger, [stage], [(task, stage)]);
+        var entered = new TriggerEventPort(stage, TriggerEventPortKind.StageEntered);
+        var started = new TriggerEventPort(task, TriggerEventPortKind.TaskStarted);
+        using (var scope = provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<RuntimeDbContext>();
+            await db.Database.EnsureCreatedAsync();
+            var repository = scope.ServiceProvider.GetRequiredService<IOrchestrationInstanceRepository>();
+            var instance = Instance(instanceId, OrchestrationInstanceStatus.Running, DateTime.UtcNow);
+            instance.Id = instanceId;
+            await repository.Create(instance);
+            Assert.Null(TriggerEventJournalState.Read(instance));
+            Assert.True(TriggerEventJournalState.Initialize(instance, plan));
+            Assert.True(TriggerEventJournalState.Record(instance, "stage-entered", entered));
+            await repository.Update(instance);
+        }
+        using (var scope = provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<RuntimeDbContext>();
+            var repository = scope.ServiceProvider.GetRequiredService<IOrchestrationInstanceRepository>();
+            var instance = await repository.GetById(instanceId);
+            Assert.False(TriggerEventJournalState.Initialize(instance, plan));
+            Assert.False(TriggerEventJournalState.Record(instance, "stage-entered", entered));
+            Assert.True(TriggerEventJournalState.Read(instance).Ready().SetEquals([started]));
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            Assert.True(TriggerEventJournalState.Record(instance, "task-started", started));
+            await repository.Update(instance);
+            await transaction.RollbackAsync();
+        }
+        using (var scope = provider.CreateScope())
+        {
+            var repository = scope.ServiceProvider.GetRequiredService<IOrchestrationInstanceRepository>();
+            var reloaded = await repository.GetById(instanceId);
+            Assert.True(TriggerEventJournalState.Read(reloaded).Ready().SetEquals([started]));
+            Assert.Single(TriggerEventJournalState.Read(reloaded).Freeze().Events);
+        }
+    }
+
+    [Fact]
+    public async Task TriggerEventJournalRejectsConcurrentStaleWritesAndAllowsRetryAfterReload()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var provider = CreateProvider(configureDbContext: options => options.UseSqlite(connection));
+        var instanceId = Id.New(); var trigger = Id.New(); var stage = Id.New();
+        var plan = TriggerEventGraph.Expand(new TriggerPathGraphArtifact([stage], [], [new(trigger, stage)]), trigger, [stage], []);
+        var entered = new TriggerEventPort(stage, TriggerEventPortKind.StageEntered);
+        using (var setup = provider.CreateScope())
+        {
+            await setup.ServiceProvider.GetRequiredService<RuntimeDbContext>().Database.EnsureCreatedAsync();
+            var repository = setup.ServiceProvider.GetRequiredService<IOrchestrationInstanceRepository>();
+            var instance = Instance(instanceId, OrchestrationInstanceStatus.Running, DateTime.UtcNow);
+            instance.Id = instanceId;
+            TriggerEventJournalState.Initialize(instance, plan);
+            await repository.Create(instance);
+        }
+        using var first = provider.CreateScope();
+        using var second = provider.CreateScope();
+        var firstRepository = first.ServiceProvider.GetRequiredService<IOrchestrationInstanceRepository>();
+        var secondRepository = second.ServiceProvider.GetRequiredService<IOrchestrationInstanceRepository>();
+        var left = await firstRepository.GetById(instanceId);
+        var right = await secondRepository.GetById(instanceId);
+        TriggerEventJournalState.Record(left, "stage-entered", entered);
+        TriggerEventJournalState.Record(right, "stage-entered", entered);
+        await firstRepository.Update(left);
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => secondRepository.Update(right));
+        using var retry = provider.CreateScope();
+        var current = await retry.ServiceProvider.GetRequiredService<IOrchestrationInstanceRepository>().GetById(instanceId);
+        Assert.False(TriggerEventJournalState.Record(current, "stage-entered", entered));
+        Assert.Single(TriggerEventJournalState.Read(current).Freeze().Events);
+    }
+
     [Fact]
     public async Task InitialTriggerPayloadAndProvenanceSurviveTaskUpdatesAndCompletion()
     {
