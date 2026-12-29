@@ -42,7 +42,7 @@ public sealed class TriggerBindingSnapshotTests
                 var request = call.Arg<SchemaContractResolutionRequest>();
                 Assert.True(request.RequireRemoteResolution);
                 var reference = request.Reference;
-                return SchemaContractResolutionResult.Resolved(new SchemaRegistry.SchemaContractSnapshot
+                return SchemaContractResolutionResult.Resolved(new global::Krackend.Sagas.Orchestrations.SchemaRegistry.SchemaContractSnapshot
                 {
                     Reference = staleJoin && reference.ContractKey == "joined"
                         ? reference with { ContractVersion = "2.0.0" } : reference,
