@@ -18,6 +18,25 @@ internal partial class DecisionControl
     private async Task<IReadOnlyCollection<IDecision>> DecideGraphAsync(DecisionRequest request,
         ResolvedOrchestrationArtifact resolved, OrchestrationDecisionState state, CancellationToken cancellationToken)
     {
+        try
+        {
+            return await AdvanceGraphAsync(request, resolved, state, cancellationToken);
+        }
+        catch (InvalidJoinPayloadException error)
+        {
+            var instance = state.Instance;
+            instance.ErrorSummary = error.Message;
+            instance.FailedOnUtc = DateTime.UtcNow;
+            instance.Status = OrchestrationInstanceStatus.Compensating;
+            await _instanceRepository.Update(instance, cancellationToken);
+            return [new CompensateInstanceDecision(instance.Id, request.ArtifactId,
+                _payloadState.GetDispatchPayload(instance, request.Payload)?.ToJsonString())];
+        }
+    }
+
+    private async Task<IReadOnlyCollection<IDecision>> AdvanceGraphAsync(DecisionRequest request,
+        ResolvedOrchestrationArtifact resolved, OrchestrationDecisionState state, CancellationToken cancellationToken)
+    {
         var instance = state.Instance;
         if (instance.Status == OrchestrationInstanceStatus.Failed) return [];
         if (instance.RuntimeOrchestrationArtifactId != resolved.RuntimeArtifact.Id ||

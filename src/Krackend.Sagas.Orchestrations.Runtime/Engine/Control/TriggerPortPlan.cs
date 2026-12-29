@@ -117,9 +117,12 @@ internal sealed class TriggerPortPlan
             foreach (var id in ActiveSources(target))
             {
                 var check = await validator.ValidateAsync(join.CanonicalPayload, Read(id), "TriggerJoin", cancellationToken);
-                if (!check.Succeeded) throw new InvalidOperationException($"Invalid canonical payload from {id}.");
+                if (!check.Succeeded) throw new InvalidJoinPayloadException(target, id);
             }
         }
         return (source, payload);
     }
 }
+
+internal sealed class InvalidJoinPayloadException(Id target, Id source)
+    : InvalidOperationException($"Invalid canonical payload from {source} at join {target}.");

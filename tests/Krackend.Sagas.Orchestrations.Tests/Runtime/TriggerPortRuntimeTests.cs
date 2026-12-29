@@ -100,7 +100,10 @@ public sealed class TriggerPortRuntimeTests
     [InlineData(false, true, "right")]
     [InlineData(true, false, "left")]
     [InlineData(true, true, "left")]
-    public async Task PromotionThroughCompletionSurvivesRestartAndCallbackReplay(bool parallel, bool reverse, string expected)
+    [InlineData(true, false, "left", true)]
+    [InlineData(true, true, "left", true)]
+    public async Task PromotionThroughCompletionSurvivesRestartAndCallbackReplay(bool parallel, bool reverse, string expected,
+        bool invalidJoin = false)
     {
         var artifact = Build(parallel);
         var trigger = artifact.TriggerBindings[!parallel && reverse ? 1 : 0];
@@ -174,7 +177,9 @@ public sealed class TriggerPortRuntimeTests
             payloads, resolver, Substitute.For<IOrchestrationValidationExecutor>(), transaction);
         var check = Substitute.For<IOrchestrationSchemaSnapshotValidator>();
         check.ValidateAsync(Arg.Any<SchemaBindingArtifact>(), Arg.Any<JsonNode>(), "TriggerJoin", default)
-            .Returns(OrchestrationValidationResult.Success());
+            .Returns(call => invalidJoin && call.Arg<JsonNode>().GetValue<string>() == "right"
+                ? OrchestrationValidationResult.Failure("invalid", "invalid")
+                : OrchestrationValidationResult.Success());
 
         async Task Drain()
         {
@@ -193,6 +198,7 @@ public sealed class TriggerPortRuntimeTests
                 foreach (var decision in decisions)
                     switch (decision)
                     {
+                        case CompensateInstanceDecision when invalidJoin: return;
                         case StartStageDecision enter:
                             if (enter.Stage.Key == "end") Assert.Equal(JsonSerializer.Serialize(expected), enter.Payload);
                             await start.HandleAsync(enter);
@@ -244,6 +250,18 @@ public sealed class TriggerPortRuntimeTests
                 await callback.HandleAsync(decision);
             }
             await Drain();
+        }
+        if (invalidJoin)
+        {
+            db.ChangeTracker.Clear();
+            instance = await instances.GetById(instance.Id);
+            Assert.Equal(OrchestrationInstanceStatus.Compensating, instance.Status);
+            Assert.Contains(artifact.TriggerPathGraph.Joins.Single().Sources[1].ToString(), instance.ErrorSummary);
+            Assert.NotNull(instance.FailedOnUtc);
+            await Drain();
+            Assert.DoesNotContain(await stages.GetByInstanceId(instance.Id), stage => stage.StageKey == "end");
+            Assert.Equal(2, dispatched.Count);
+            return;
         }
         Assert.Equal(OrchestrationInstanceStatus.Completed, instance.Status);
         Assert.Single(await stages.GetByInstanceId(instance.Id), stage => stage.StageKey == "end");
@@ -313,7 +331,7 @@ public sealed class TriggerPortRuntimeTests
         validator.ValidateAsync(Schema, Arg.Any<JsonNode>(), "TriggerJoin", default).Returns(call =>
             call.Arg<JsonNode>().GetValue<string>() == "valid" ? OrchestrationValidationResult.Success()
                 : OrchestrationValidationResult.Failure("invalid", "bad payload"));
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var error = await Assert.ThrowsAsync<InvalidJoinPayloadException>(() =>
             plan.InputAsync(instance, join.Target.Element, validator, default));
         Assert.Contains(join.Sources[1].ToString(), error.Message, StringComparison.Ordinal);
         Assert.False(instance.SnapshotPayload.AsObject().ContainsKey("triggerGraphInputs"));
@@ -465,6 +483,15 @@ public sealed class TriggerPortRuntimeTests
             TriggerEventPlans = [TriggerEventGraph.Expand(graph, trigger, stages.Select(s => s.Id),
                 stages.SelectMany(s => s.TaskDefinitions.Select(t => (t.Id, s.Id))), [gate]).Freeze()]
         };
+        var unsafeJoin = graph.Joins.Single() with
+        {
+            Mode = TriggerJoinMode.AllActive, PayloadSource = graph.Joins.Single().Sources[0]
+        };
+        var error = Assert.Throws<ArgumentException>(() => new CandidateMigrator().Migrate(artifact with
+        {
+            TriggerPathGraph = graph with { Joins = [unsafeJoin] }
+        }));
+        Assert.Contains("can exclude its payload source", error.Message);
         using var harness = await MessagingEngineHarness.CreateAsync(artifact, services =>
             services.AddKrackendOrchestrationsRuntimeButterMorph().AddSingleton<IOrchestrationArtifactMigrator>(new CandidateMigrator()));
         await harness.Engine.StartOrchestrationAsync(new StartIntent
@@ -534,5 +561,75 @@ public sealed class TriggerPortRuntimeTests
             StageDefinitions = artifact.StageDefinitions.Select(s => s == stage ? updated : s).ToArray()
         }));
         Assert.Contains(task.Id.ToString(), error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RealMappingFeedsCommandAndPreservesOriginalEventThroughCompletion()
+    {
+        var source = Schema with
+        {
+            ContractKey = "source",
+            Snapshot = Schema.Snapshot with
+            {
+                ContractKey = "source", ContentHash = "v0",
+                SchemaJson = """{"type":"object","properties":{"Name":{"type":"string"}},"required":["Name"]}"""
+            }
+        };
+        var trigger = Id.New();
+        var gate = new NormalizationGateArtifact(Id.New(), "normalize", Schema,
+            [new("source", source, new TransformationArtifact(EngineType.DSL,
+                new DslTransformationConfigurationArtifact { Dsl = "target { value: $input.Name }" }) { IsEnabled = true })]);
+        var publish = Work("publish");
+        var stage = Scope("publish-stage", publish);
+        var graph = new TriggerPathGraphArtifact([gate.Id, stage.Id, publish.Id],
+            [new(gate.Id, stage.Id), new(stage.Id, publish.Id)], [new(trigger, gate.Id)])
+        {
+            Terminals = [new(publish.Id, TriggerPathTerminalOutcome.Success)]
+        };
+        var artifact = Build(false) with
+        {
+            TriggerPathGraph = graph, StageDefinitions = [stage], NormalizationGates = [gate],
+            TriggerEventPlans = [TriggerEventGraph.Expand(graph, trigger, [stage.Id], [(publish.Id, stage.Id)], [gate.Id]).Freeze()],
+            TriggerBindings = [new TriggerBindingArtifact(trigger, TriggerType.Event,
+                new EventTriggerChannelArtifact(source, "orders", Version), true)]
+        };
+        using var harness = await MessagingEngineHarness.CreateAsync(artifact, services =>
+            services.AddKrackendOrchestrationsRuntimeButterMorph().AddSingleton<IOrchestrationArtifactMigrator>(new CandidateMigrator()));
+        await harness.Engine.StartOrchestrationAsync(new StartIntent
+        {
+            ArtifactId = harness.ArtifactId.ToString(), IngressConfigurationKey = $"trigger:{trigger}",
+            IngressTransport = IngressTransport.Messaging, MessageMetadata = new OrchestrationMessageMetadata(),
+            Payload = new JsonObject { ["Name"] = "Ada" }
+        });
+        var command = Assert.Single(harness.Dispatcher.Commands);
+        Assert.True(JsonNode.DeepEquals(new JsonObject { ["value"] = "Ada" }, JsonNode.Parse(command.Payload)));
+        await harness.ForwardAsync(command, new JsonObject { ["value"] = "ack" }, new() { Succeeded = true });
+        var completed = await harness.GetInstanceAsync(command);
+        Assert.Equal(OrchestrationInstanceStatus.Completed, completed.Status);
+        Assert.True(JsonNode.DeepEquals(new JsonObject { ["Name"] = "Ada" }, completed.SnapshotPayload["trigger"]!["payload"]));
+        Assert.Single(TriggerEventJournalState.Read(completed).Freeze().Events, e => e.Port.Kind == TriggerEventPortKind.GateCompleted);
+    }
+
+    [Fact]
+    public void ParallelSourceIsGuaranteedEvenWhenAnotherBranchSwitches()
+    {
+        var artifact = Build(true);
+        var graph = artifact.TriggerPathGraph;
+        var entry = graph.Entries.Single();
+        var gate = Id.New();
+        var alternate = Id.New();
+        var right = artifact.StageDefinitions.Single(s => s.Key == "b").Id;
+        var join = graph.Joins.Single();
+        graph = graph with
+        {
+            Nodes = [.. graph.Nodes, gate, alternate],
+            Edges = [.. graph.Edges.Where(e => e.To != right), new(entry.Entry, gate),
+                new(gate, right), new(gate, alternate), new(alternate, join.Target.Element)],
+            Joins = [join with { Sources = [.. join.Sources, alternate] }]
+        };
+        var stages = artifact.StageDefinitions;
+        var plan = TriggerEventGraph.Expand(graph, entry.Trigger, stages.Select(s => s.Id).Append(alternate),
+            stages.SelectMany(s => s.TaskDefinitions.Select(t => (t.Id, s.Id))), [gate]).Freeze();
+        TriggerJoinArtifact.Validate(graph, plan, _ => Schema.Snapshot, graph, new HashSet<Id> { gate });
     }
 }

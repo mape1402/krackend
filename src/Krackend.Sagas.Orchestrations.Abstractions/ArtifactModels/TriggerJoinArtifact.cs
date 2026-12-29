@@ -52,6 +52,10 @@ public sealed record TriggerJoinArtifact(TriggerEventPort Target, IReadOnlyList<
             else if (join.PayloadSource.HasValue || active.Count == 0 ||
                 CanCoexist(activeGraph, plan.Trigger, target.Element, active, unresolved))
                 throw new ArgumentException($"Exclusive join {target.Element} requires exactly one active input.");
+            if (join.Mode == TriggerJoinMode.AllActive && unresolved is { Count: > 0 } &&
+                join.PayloadSource is Id sourceId &&
+                CanBypassSource(activeGraph, plan.Trigger, target.Element, sourceId, unresolved))
+                throw new ArgumentException($"Join {target.Element} can exclude its payload source {sourceId}.");
             var canonical = join.CanonicalPayload?.Snapshot;
             if (!NormalizationGateArtifact.HasIdentity(canonical) ||
                 join.CanonicalPayload.ContractVersion.ToString() != canonical.ContractVersion ||
@@ -66,6 +70,31 @@ public sealed record TriggerJoinArtifact(TriggerEventPort Target, IReadOnlyList<
                     throw new ArgumentException($"Join input {source} must be normalized to the canonical contract.");
             }
         }
+    }
+
+    // A switch selects one edge. A fan-out activates every edge, so even an
+    // independent sibling can guarantee delivery of the designated input.
+    private static bool CanBypassSource(TriggerPathGraphArtifact graph, Id trigger, Id target, Id source,
+        IReadOnlySet<Id> switches)
+    {
+        var outgoing = graph.Edges.ToLookup(e => e.From);
+        var memo = new Dictionary<Id, (bool CanAvoid, bool ReachesJoin)>();
+        (bool CanAvoid, bool ReachesJoin) Visit(Id node)
+        {
+            if (node == target) return (true, true);
+            if (memo.TryGetValue(node, out var cached)) return cached;
+            var exclusive = switches.Contains(node);
+            var avoid = !exclusive;
+            var reaches = false;
+            foreach (var edge in outgoing[node])
+            {
+                (bool CanAvoid, bool ReachesJoin) child = node == source && edge.To == target ? (false, false) : Visit(edge.To);
+                avoid = exclusive ? avoid || child.CanAvoid : avoid && child.CanAvoid;
+                reaches |= child.ReachesJoin;
+            }
+            return memo[node] = (avoid, avoid && reaches);
+        }
+        return Visit(graph.Entries.Single(e => e.Trigger == trigger).Entry).ReachesJoin;
     }
 
     // Walk a pair of paths backwards in topological order. Only distinct outgoing
