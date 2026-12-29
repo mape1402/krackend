@@ -33,6 +33,10 @@ public sealed class ButterMorphSchemaSnapshotValidator(
         var snapshot = binding?.Snapshot;
         if (snapshot is null || string.IsNullOrWhiteSpace(snapshot.SchemaJson) || string.IsNullOrWhiteSpace(snapshot.ContentHash))
             return Task.FromResult(OrchestrationValidationResult.Failure($"{label}SchemaNotConfigured", "The frozen schema snapshot is missing."));
+        if ((!string.IsNullOrWhiteSpace(snapshot.ContractKey) && !string.Equals(snapshot.ContractKey, binding.ContractKey, StringComparison.OrdinalIgnoreCase)) ||
+            (!string.IsNullOrWhiteSpace(snapshot.RegistryProviderKey) && !string.Equals(snapshot.RegistryProviderKey, binding.RegistryProviderKey, StringComparison.OrdinalIgnoreCase)) ||
+            (!string.IsNullOrWhiteSpace(snapshot.ContractVersion) && !string.Equals(snapshot.ContractVersion, binding.ContractVersion.ToString(), StringComparison.Ordinal)))
+            return Task.FromResult(OrchestrationValidationResult.Failure($"{label}SchemaNotConfigured", "The frozen schema snapshot does not match its binding."));
 
         try
         {

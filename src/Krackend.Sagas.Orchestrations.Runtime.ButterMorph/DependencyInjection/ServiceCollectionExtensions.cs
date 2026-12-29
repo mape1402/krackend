@@ -32,6 +32,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IOrchestrationTransformationExecutor, ButterMorphOrchestrationTransformationExecutor>();
         services.AddScoped<IOrchestrationValidationExecutor, ButterMorphOrchestrationValidationExecutor>();
         services.AddScoped<IOrchestrationSchemaSnapshotValidator, ButterMorphSchemaSnapshotValidator>();
+        services.AddScoped<IOrchestrationNormalizationGateExecutor, ButterMorphNormalizationGateExecutor>();
 
         return services;
     }
