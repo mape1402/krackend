@@ -93,6 +93,24 @@ public sealed class OrchestrationVersionReviewCommandHandlerTests
     }
 
     [Fact]
+    public async Task RequestDeploymentRejectsAnExpandedStageEntryCycle()
+    {
+        var fixture = new Fixture(OrchestrationVersionStatus.Draft);
+        var stage = new StageDefinition { Id = Id.New(), Key = "stage", Name = "Stage" };
+        var task = new TaskDefinition { Id = Id.New(), Key = "task", Name = "Task", StageDefinitionId = stage.Id };
+        stage.TaskDefinitions = [task];
+        var trigger = new TriggerBinding { Id = Id.New(), IsEnabled = true, TriggerChannel = null! };
+        fixture.Version.StageDefinitions = [stage]; fixture.Version.TriggerBindings = [trigger];
+        fixture.Version.TriggerPathGraph = new TriggerPathGraphArtifact([stage.Id, task.Id], [new(task.Id, stage.Id)], [new(trigger.Id, task.Id)]);
+
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => fixture.Request.Handle(
+            new RequestOrchestrationVersionReviewCommand(fixture.Version.Id.ToString(), OrchestrationVersionReviewOperation.Deploy, "designer"), CancellationToken.None));
+        Assert.Contains("prerequisites", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(OrchestrationVersionStatus.Draft, fixture.Version.Status);
+        Assert.Empty(fixture.CreatedReviews);
+    }
+
+    [Fact]
     public async Task RequestFreezesDraftAndCreatesPendingDeploymentReview()
     {
         var fixture = new Fixture(OrchestrationVersionStatus.Draft);

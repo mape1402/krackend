@@ -1,5 +1,6 @@
 namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
@@ -108,6 +109,13 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
         if (unreachable.Length != 0)
             throw new ArgumentException($"Trigger path nodes are unreachable from enabled triggers: {string.Join(", ", unreachable.Select(id => id.ToString()))}.");
         if (graph.Terminals is not null) graph.ValidateTerminalDeclarations();
+        if (gates.Count == 0 && switches.Count == 0)
+        {
+            var stages = snapshot.StageDefinitions.Select(stage => stage.Id).ToArray();
+            var owners = snapshot.StageDefinitions.SelectMany(stage => stage.TaskDefinitions.Select(task => (task.Id, stage.Id))).ToArray();
+            foreach (var entry in graph.Entries.Where(entry => enabled.Contains(entry.Trigger)))
+                _ = TriggerEventGraph.Expand(graph, entry.Trigger, stages, owners);
+        }
         throw new InvalidOperationException("Trigger path Review is unavailable until payload compatibility validation is implemented.");
     }
 
