@@ -58,7 +58,7 @@ public sealed class TriggerPortRuntimeTests
     };
 
     private static TaskArtifact Work(string key) => new(Id.New(), key, key, 0, "", TaskKind.Messaging,
-        default, null, null!, null!, new MessagingTaskConfigurationArtifact(key, Version, Schema),
+        default, null, null!, null!, new MessagingTaskConfigurationArtifact(key, Version, Schema) { ResponseSchemaBinding = Schema },
         null!, null!, OnErrorPolicy.Stop, null!, TaskDispatchType.FireAndWaitCallback, true);
 
     private static StageArtifact Scope(string key, params TaskArtifact[] tasks) =>
@@ -512,5 +512,27 @@ public sealed class TriggerPortRuntimeTests
             artifact.StageDefinitions.SelectMany(s => s.TaskDefinitions.Select(t => (t.Id, s.Id))), [branch]).Freeze();
         Assert.Throws<ArgumentException>(() => TriggerJoinArtifact.Validate(graph, plan, _ => Schema.Snapshot,
             graph, new HashSet<Id> { branch }));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MigrationRejectsMissingResponseAndIncompatibleRequest(bool missingResponse)
+    {
+        var artifact = Build(true);
+        var stage = artifact.StageDefinitions.Single(s => s.Key == "a");
+        var task = stage.TaskDefinitions.Single(t => t.Key == "left");
+        var configuration = (MessagingTaskConfigurationArtifact)task.Configuration;
+        var invalid = missingResponse ? configuration with { ResponseSchemaBinding = null! } :
+            configuration with { RequestSchemaBinding = Schema with { Snapshot = Schema.Snapshot with { ContentHash = "different" } } };
+        var updated = stage with
+        {
+            TaskDefinitions = stage.TaskDefinitions.Select(t => t == task ? t with { Configuration = invalid } : t).ToArray()
+        };
+        var error = Assert.Throws<ArgumentException>(() => new CandidateMigrator().Migrate(artifact with
+        {
+            StageDefinitions = artifact.StageDefinitions.Select(s => s == stage ? updated : s).ToArray()
+        }));
+        Assert.Contains(task.Id.ToString(), error.Message, StringComparison.Ordinal);
     }
 }

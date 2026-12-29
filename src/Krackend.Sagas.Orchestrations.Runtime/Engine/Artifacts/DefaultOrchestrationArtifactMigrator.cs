@@ -34,7 +34,17 @@ public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifac
             var paths = graph.ToGraph();
             if (!enabled.SelectMany(paths.ReachableFrom).ToHashSet().SetEquals(graph.Nodes))
                 throw new ArgumentException("Graph nodes must be reachable from enabled triggers.");
-            foreach (var plan in plans) _ = new Control.TriggerPortPlan(artifact, plan);
+            foreach (var plan in plans)
+            {
+                var path = new Control.TriggerPortPlan(artifact, plan);
+                var trigger = artifact.TriggerBindings.Single(t => t.Id == plan.Trigger);
+                var tasks = plan.Ports.Where(p => p.Kind == TriggerEventPortKind.TaskStarted)
+                    .ToDictionary(p => p.Element, p => path.Tasks[p.Element].Task.Configuration as MessagingTaskConfigurationArtifact
+                        ?? throw new NotSupportedException($"No graph payload contract for task {p.Element}."));
+                TriggerPayloadContracts.Validate(graph, plan,
+                    (trigger.TriggerChannel as EventTriggerChannelArtifact)?.SchemaBinding,
+                    tasks, artifact.NormalizationGates ?? [], artifact.SwitchGates ?? []);
+            }
         }
         else if (artifact.NormalizationGates is { Count: > 0 } || artifact.TriggerEventPlans is { Count: > 0 })
             throw new NotSupportedException("Normalization gates and frozen plans require a trigger graph.");

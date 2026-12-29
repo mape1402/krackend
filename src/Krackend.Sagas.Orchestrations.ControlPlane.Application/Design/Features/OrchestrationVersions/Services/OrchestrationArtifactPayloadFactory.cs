@@ -155,7 +155,7 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             trigger.Description,
             MapCompensation(trigger.CompensationDefinition)) { Key = trigger.Key };
 
-    private static ITriggerChannelArtifact MapTriggerChannel(ITriggerChannel channel)
+    internal static ITriggerChannelArtifact MapTriggerChannel(ITriggerChannel channel)
     {
         if (channel is EventTriggerChannel eventChannel)
         {
@@ -351,7 +351,7 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             _ => throw new InvalidOperationException($"Validation configuration '{configuration.GetType().Name}' is not supported.")
         };
 
-    private static ITaskConfigurationArtifact MapTaskConfiguration(ITaskConfiguration configuration)
+    internal static ITaskConfigurationArtifact MapTaskConfiguration(ITaskConfiguration configuration)
         => configuration switch
         {
             MessagingTaskConfiguration messaging => new MessagingTaskConfigurationArtifact(

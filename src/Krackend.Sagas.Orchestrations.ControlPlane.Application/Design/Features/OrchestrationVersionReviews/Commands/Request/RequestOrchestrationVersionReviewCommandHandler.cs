@@ -108,15 +108,33 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
         var unreachable = graph.Nodes.Where(node => !reachable.Contains(node)).ToArray();
         if (unreachable.Length != 0)
             throw new ArgumentException($"Trigger path nodes are unreachable from enabled triggers: {string.Join(", ", unreachable.Select(id => id.ToString()))}.");
-        if (switches.Count == 0)
-        {
-            var stages = snapshot.StageDefinitions.Select(stage => stage.Id).ToArray();
-            var owners = snapshot.StageDefinitions.SelectMany(stage => stage.TaskDefinitions.Select(task => (task.Id, stage.Id))).ToArray();
-            foreach (var entry in graph.Entries.Where(entry => enabled.Contains(entry.Trigger)))
-                _ = TriggerEventGraph.Expand(graph, entry.Trigger, stages, owners, gates.Select(gate => gate.Id));
-        }
-        // The authored graph is acyclic, so every alternative must eventually reach a declared leaf.
+        var stages = snapshot.StageDefinitions.Select(stage => stage.Id).ToArray();
+        var owners = snapshot.StageDefinitions.SelectMany(stage => stage.TaskDefinitions.Select(task => (task.Id, stage.Id))).ToArray();
+        var gateIds = gates.Select(gate => gate.Id).Concat(switches.Select(gate => gate.Id)).ToArray();
+        var plans = graph.Entries.Where(entry => enabled.Contains(entry.Trigger))
+            .Select(entry => TriggerEventGraph.Expand(graph, entry.Trigger, stages, owners, gateIds).Freeze()).ToArray();
         graph.ValidateAuthoredLeaves();
+        var selectedTasks = new Dictionary<Id, MessagingTaskConfigurationArtifact>();
+        foreach (var stage in snapshot.StageDefinitions)
+        {
+            if (!stage.IsEnabled && plans.Any(plan => plan.Ports.Any(port => port.Element == stage.Id)))
+                throw new ArgumentException($"Graph stage {stage.Id} is disabled.");
+            foreach (var task in stage.TaskDefinitions.Where(task => reachable.Contains(task.Id)))
+            {
+                if (!task.IsEnabled || task.Configuration is null ||
+                    OrchestrationArtifactPayloadFactory.MapTaskConfiguration(task.Configuration) is not MessagingTaskConfigurationArtifact messaging)
+                    throw new ArgumentException($"Task {task.Id} requires an enabled task and explicit request/response bindings.");
+                selectedTasks.Add(task.Id, messaging);
+            }
+        }
+        foreach (var plan in plans)
+        {
+            var trigger = snapshot.TriggerBindings.Single(t => t.Id == plan.Trigger);
+            if (trigger.TriggerChannel is null ||
+                OrchestrationArtifactPayloadFactory.MapTriggerChannel(trigger.TriggerChannel) is not EventTriggerChannelArtifact channel)
+                throw new InvalidOperationException($"Trigger {trigger.Id} requires a channel for payload compatibility validation.");
+            TriggerPayloadContracts.Validate(graph, plan, channel.SchemaBinding, selectedTasks, gates, switches);
+        }
         throw new InvalidOperationException("Trigger path Review is unavailable until payload compatibility validation is implemented.");
     }
 
