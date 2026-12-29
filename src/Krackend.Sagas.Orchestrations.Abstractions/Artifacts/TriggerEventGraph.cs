@@ -22,6 +22,7 @@ public sealed record TriggerEventPlanArtifact(Id Trigger, TriggerEventPort Entry
 public sealed class TriggerEventGraph
 {
     private readonly HashSet<TriggerEventPort> _ports;
+    private readonly ILookup<TriggerEventPort, TriggerEventPort> _parents;
     private readonly HashSet<(TriggerEventPort From, TriggerEventPort To)> _edges;
 
     private TriggerEventGraph(Id trigger, TriggerEventPort entry, HashSet<TriggerEventPort> ports,
@@ -31,15 +32,24 @@ public sealed class TriggerEventGraph
         Entry = entry;
         _ports = ports;
         _edges = edges;
-        ValidateAcyclic();
-        var reachable = new HashSet<TriggerEventPort>();
-        var pending = new Stack<TriggerEventPort>();
-        pending.Push(entry);
-        while (pending.TryPop(out var port))
-            if (reachable.Add(port))
-                foreach (var edge in _edges.Where(edge => edge.From == port)) pending.Push(edge.To);
-        if (!_ports.SetEquals(reachable))
-            throw new ArgumentException("The selected path contains unreachable lifecycle events.");
+        _parents = edges.ToLookup(edge => edge.To, edge => edge.From);
+        var children = edges.ToLookup(edge => edge.From, edge => edge.To);
+        // A DAG with one root has no disconnected component. Walk iteratively
+        // so a long frozen path never consumes one stack frame per event.
+        var remaining = ports.ToDictionary(port => port, port => _parents[port].Count());
+        if (remaining[entry] != 0 || remaining.Any(pair => pair.Key != entry && pair.Value == 0))
+            throw new ArgumentException("The selected path must have exactly one root at entry.");
+        var ready = new Queue<TriggerEventPort>();
+        ready.Enqueue(entry);
+        var visited = 0;
+        while (ready.TryDequeue(out var port))
+        {
+            visited++;
+            foreach (var child in children[port])
+                if (--remaining[child] == 0) ready.Enqueue(child);
+        }
+        if (visited != ports.Count)
+            throw new ArgumentException("The expanded stage/task event graph contains a cycle.");
     }
 
     /// <summary>The trigger binding whose path was selected.</summary>
@@ -164,14 +174,6 @@ public sealed class TriggerEventGraph
             if (!isStage && !isTask && !isGate)
                 throw new ArgumentException("Every frozen element needs one complete lifecycle pair.", nameof(artifact));
         }
-        var reachable = new HashSet<TriggerEventPort>();
-        var pending = new Stack<TriggerEventPort>();
-        pending.Push(artifact.Entry);
-        while (pending.TryPop(out var port))
-            if (reachable.Add(port))
-                foreach (var edge in edges.Where(edge => edge.From == port)) pending.Push(edge.To);
-        if (!ports.SetEquals(reachable))
-            throw new ArgumentException("The frozen event plan contains unreachable events.", nameof(artifact));
         return new TriggerEventGraph(artifact.Trigger, artifact.Entry, ports, edges);
     }
 
@@ -182,22 +184,9 @@ public sealed class TriggerEventGraph
         var done = completed.ToHashSet();
         if (!done.IsSubsetOf(_ports) || _edges.Any(edge => done.Contains(edge.To) && !done.Contains(edge.From)))
             throw new ArgumentException("Recorded events must belong to this path and satisfy their prerequisites.", nameof(completed));
-        return _ports.Where(port => !done.Contains(port) &&
-            _edges.Where(edge => edge.To == port).All(edge => done.Contains(edge.From))).ToHashSet();
+        return _ports.Where(port => IsReady(port, done)).ToHashSet();
     }
 
-    private void ValidateAcyclic()
-    {
-        var visiting = new HashSet<TriggerEventPort>();
-        var visited = new HashSet<TriggerEventPort>();
-        void Visit(TriggerEventPort port)
-        {
-            if (visited.Contains(port)) return;
-            if (!visiting.Add(port)) throw new ArgumentException("The expanded stage/task event graph contains a cycle.");
-            foreach (var edge in _edges.Where(edge => edge.From == port)) Visit(edge.To);
-            visiting.Remove(port);
-            visited.Add(port);
-        }
-        foreach (var port in _ports) Visit(port);
-    }
+    internal bool IsReady(TriggerEventPort port, IReadOnlySet<TriggerEventPort> done) =>
+        _ports.Contains(port) && !done.Contains(port) && _parents[port].All(done.Contains);
 }

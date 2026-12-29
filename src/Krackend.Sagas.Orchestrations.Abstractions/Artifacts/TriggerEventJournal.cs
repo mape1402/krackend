@@ -34,18 +34,28 @@ public sealed class TriggerEventJournal
         ArgumentNullException.ThrowIfNull(artifact);
         if (artifact.Plan is null || artifact.Events is null)
             throw new ArgumentException("A journal requires a frozen plan and event list.", nameof(artifact));
-        var journal = Start(TriggerEventGraph.Restore(artifact.Plan));
-        for (var index = 0; index < artifact.Events.Count; index++)
+        var plan = TriggerEventGraph.Restore(artifact.Plan);
+        var events = artifact.Events.ToArray();
+        var done = new HashSet<TriggerEventPort>();
+        var deliveries = new Dictionary<string, TriggerEventPort>(StringComparer.Ordinal);
+        for (var index = 0; index < events.Length; index++)
         {
-            var receipt = artifact.Events[index];
+            var receipt = events[index];
             if (receipt is null || receipt.Sequence != index + 1)
                 throw new ArgumentException("Journal event sequences must be contiguous and ordered.", nameof(artifact));
-            var next = journal.Append(receipt.EventId, receipt.Port);
-            if (ReferenceEquals(next, journal))
+            if (string.IsNullOrWhiteSpace(receipt.EventId))
+                throw new ArgumentException("An event identity is required.", nameof(artifact));
+            if (!deliveries.TryAdd(receipt.EventId, receipt.Port))
+            {
+                if (deliveries[receipt.EventId] != receipt.Port)
+                    throw new InvalidOperationException("An event identity cannot be reused for another port.");
                 throw new ArgumentException("A stored journal cannot contain duplicate deliveries.", nameof(artifact));
-            journal = next;
+            }
+            if (!plan.IsReady(receipt.Port, done))
+                throw new InvalidOperationException("Recorded port is duplicated, out of order or outside the plan.");
+            done.Add(receipt.Port);
         }
-        return journal;
+        return new TriggerEventJournal(plan, events);
     }
 
     /// <summary>Returns the next events whose dependencies have been satisfied.</summary>
