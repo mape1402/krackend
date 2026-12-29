@@ -21,6 +21,9 @@ public interface IOrchestrationApplicationService
     /// <returns>True when the operation completes successfully.</returns>
     Task<bool> Update(UpdateOrchestrationDefinitionCommand command, CancellationToken cancellationToken = default);
 
+    /// <summary>Transfers an orchestration to another active owner team.</summary>
+    Task<bool> TransferOwnership(TransferOrchestrationOwnershipCommand command, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Activates the resource.
     /// </summary>

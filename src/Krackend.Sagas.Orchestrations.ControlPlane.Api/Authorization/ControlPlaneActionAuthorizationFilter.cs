@@ -30,6 +30,7 @@ public sealed class ControlPlaneActionAuthorizationFilter
     {
         var path = route.TrimEnd('/');
         if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method)) return "view";
+        if (path.EndsWith("/owner-team", StringComparison.OrdinalIgnoreCase)) return "edit";
         if (path.EndsWith("/approve", StringComparison.OrdinalIgnoreCase)) return "approve";
         if (path.EndsWith("/reject", StringComparison.OrdinalIgnoreCase)) return "reject";
         if (path.EndsWith("/reviews", StringComparison.OrdinalIgnoreCase)) return "review";

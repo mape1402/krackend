@@ -40,6 +40,10 @@ public sealed class OrchestrationApplicationService : IOrchestrationApplicationS
         return _mediator.Send(command, cancellationToken);
     }
 
+    /// <summary>Transfers an orchestration to another active owner team.</summary>
+    public Task<bool> TransferOwnership(TransferOrchestrationOwnershipCommand command, CancellationToken cancellationToken = default)
+        => _mediator.Send(command, cancellationToken);
+
     /// <summary>
     /// Activates the resource.
     /// </summary>
