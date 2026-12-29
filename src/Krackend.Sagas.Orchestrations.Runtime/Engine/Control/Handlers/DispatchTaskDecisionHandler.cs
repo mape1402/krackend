@@ -77,6 +77,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                 return;
             }
 
+            TriggerPortState.Start(instance, new(decision.Task.Id,
+                Abstractions.Artifacts.TriggerEventPortKind.TaskStarted), decision.Payload, decision.GraphSource);
             var dispatchRequest = new TaskAttemptDispatchRequest
             {
                 Kind = TaskAttemptDispatchKind.Initial,

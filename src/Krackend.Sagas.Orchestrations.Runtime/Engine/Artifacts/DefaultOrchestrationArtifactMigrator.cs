@@ -15,11 +15,21 @@ public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifac
     {
         ArgumentNullException.ThrowIfNull(artifact);
 
-        // Never silently execute an explicit graph using the legacy linear scheduler.
-        if (artifact.TriggerPathGraph is not null)
-            throw new NotSupportedException("Trigger-specific graph execution is not yet supported by the runtime.");
-        if (artifact.NormalizationGates is { Count: > 0 })
-            throw new NotSupportedException("Normalization gate execution is not yet supported by the runtime.");
+        if (artifact.TriggerPathGraph is { } graph)
+        {
+            if (artifact.TriggerEventPlans is not { Count: > 0 } plans || artifact.SwitchGates is { Count: > 0 })
+                throw new NotSupportedException("Graph execution requires complete, non-switch event plans.");
+            graph.ValidateReferences(artifact);
+            var enabled = artifact.TriggerBindings.Where(t => t.IsEnabled).Select(t => t.Id).ToHashSet();
+            if (plans.Count != enabled.Count || !enabled.SetEquals(plans.Select(plan => plan.Trigger)))
+                throw new ArgumentException("Each enabled trigger requires exactly one frozen plan.");
+            var paths = graph.ToGraph();
+            if (!enabled.SelectMany(paths.ReachableFrom).ToHashSet().SetEquals(graph.Nodes))
+                throw new ArgumentException("Graph nodes must be reachable from enabled triggers.");
+            foreach (var plan in plans) _ = new Control.TriggerPortPlan(artifact, plan);
+        }
+        else if (artifact.NormalizationGates is { Count: > 0 } || artifact.TriggerEventPlans is { Count: > 0 })
+            throw new NotSupportedException("Normalization gates and frozen plans require a trigger graph.");
         if (artifact.SwitchGates is { Count: > 0 })
             throw new NotSupportedException("Switch gate execution is not yet supported by the runtime.");
 

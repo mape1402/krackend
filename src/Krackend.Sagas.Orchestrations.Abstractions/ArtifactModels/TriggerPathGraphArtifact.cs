@@ -13,6 +13,10 @@ public sealed record TriggerPathGraphArtifact(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<TriggerPathTerminalArtifact> Terminals { get; init; }
 
+    /// <summary>Explicit payload selection for authored convergence points.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TriggerJoinArtifact> Joins { get; init; }
+
     /// <summary>Checks declared terminal references and prevents outgoing control-flow edges.</summary>
     public void ValidateTerminalDeclarations()
     {

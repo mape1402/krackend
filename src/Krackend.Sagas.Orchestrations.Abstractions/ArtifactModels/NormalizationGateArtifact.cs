@@ -48,13 +48,13 @@ public sealed record NormalizationGateArtifact(
         };
     }
 
-    private static bool HasIdentity(SchemaContractSnapshotArtifact snapshot) => snapshot is not null &&
+    internal static bool HasIdentity(SchemaContractSnapshotArtifact snapshot) => snapshot is not null &&
         (!string.IsNullOrWhiteSpace(snapshot.RegistryProviderId) || !string.IsNullOrWhiteSpace(snapshot.RegistryProviderKey)) &&
         (!string.IsNullOrWhiteSpace(snapshot.ContractId) || !string.IsNullOrWhiteSpace(snapshot.ContractKey)) &&
         !string.IsNullOrWhiteSpace(snapshot.ContractVersion) && !string.IsNullOrWhiteSpace(snapshot.ContentHash) &&
         !string.IsNullOrWhiteSpace(snapshot.SchemaFormat) && !string.IsNullOrWhiteSpace(snapshot.SchemaJson);
 
-    private static bool SameIdentity(SchemaContractSnapshotArtifact left, SchemaContractSnapshotArtifact right) =>
+    internal static bool SameIdentity(SchemaContractSnapshotArtifact left, SchemaContractSnapshotArtifact right) =>
         string.Equals(left.RegistryProviderId, right.RegistryProviderId, StringComparison.Ordinal) &&
         string.Equals(left.RegistryProviderKey, right.RegistryProviderKey, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(left.ContractId, right.ContractId, StringComparison.Ordinal) &&

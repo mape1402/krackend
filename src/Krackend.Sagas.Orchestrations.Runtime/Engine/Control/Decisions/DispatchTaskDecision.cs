@@ -12,6 +12,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Decisions
         TaskArtifact Task,
         string Payload) : IDecision
     {
+        public Id? GraphSource { get; init; }
+
         public string Kind => "dispatch-task";
 
         public OrchestrationInstance Instance { get; init; }

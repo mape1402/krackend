@@ -75,6 +75,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                 return;
             }
 
+            TriggerPortState.Start(instance, new(decision.Stage.Id,
+                Abstractions.Artifacts.TriggerEventPortKind.StageEntered), decision.Payload, decision.GraphSource);
             var stageExecution = new StageExecution
             {
                 Id = Id.NewDistributed(),

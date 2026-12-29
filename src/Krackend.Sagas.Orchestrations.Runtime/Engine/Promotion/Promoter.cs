@@ -153,6 +153,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion
                         (artifact.NormalizationGates ?? []).Select(gate => gate.Id)).Freeze();
                     if (!JsonNode.DeepEquals(JsonSerializer.SerializeToNode(expected), JsonSerializer.SerializeToNode(frozen[0])))
                         throw new ArgumentException("The frozen trigger event plan does not match the artifact graph.");
+                    instance.TotalTaskCount = expected.Ports.Count(port => port.Kind == TriggerEventPortKind.TaskStarted);
                     TriggerEventJournalState.Initialize(instance, TriggerEventGraph.Restore(frozen[0]));
                 }
                 catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException)

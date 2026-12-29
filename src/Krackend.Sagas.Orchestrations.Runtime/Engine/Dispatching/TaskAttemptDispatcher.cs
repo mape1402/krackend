@@ -165,6 +165,7 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
         attempt.DispatchId = dispatch.Id;
         ApplyExecutionPolicySnapshot(taskExecution, attempt, dispatch, executionPolicy.ResolvedPolicy);
 
+        Persistence.TriggerPortState.Track(request.Instance, taskExecution, request.Task.Id);
         PrepareRunningState(request, taskExecution, attemptNumber, now, requestPayload);
 
         PreparedDispatch preparedDispatch;
