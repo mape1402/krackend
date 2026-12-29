@@ -8,7 +8,10 @@
     ViewData["Title"] = "Orchestrations";
 }
 
-<div class="od-create-floating">@await Component.InvokeAsync("ZoorceFloatingActionButton", new ZoorceFloatingActionButtonOptions { Id = "createOrchestrationButton", Label = "Create orchestration", Icon = "+" })</div>
+@if (Model.CanCreate)
+{
+    <div class="od-create-floating">@await Component.InvokeAsync("ZoorceFloatingActionButton", new ZoorceFloatingActionButtonOptions { Id = "createOrchestrationButton", Label = "Create orchestration", Icon = "+" })</div>
+}
 
 <section class="od-catalog" data-catalog="orchestrations" data-label="orchestrations" data-source="@Url.Page(null, "List")">
     <div class="od-catalog-controls" role="group" aria-label="View mode">
@@ -42,13 +45,16 @@
     </form>
 </section>
 
-@await Component.InvokeAsync("ZoorceDialog", new ZoorceDialogOptions
+@if (Model.CanCreate || Model.CanEdit)
 {
-    CloseOnBackdrop = false,
-    Id = "createOrchestrationModal", Title = "Create orchestration", Eyebrow = null, Size = "wide",
-    Body = await Html.PartialAsync("_OrchestrationForm", Model),
-    Footer = new HtmlString("<button type=\"button\" class=\"z-button z-button-ghost\" data-z-dialog-close>Cancel</button><button type=\"submit\" form=\"orchestrationForm\" class=\"z-button z-button-primary\" id=\"orchestrationModalSubmitButton\">Create</button>")
-})
+    @await Component.InvokeAsync("ZoorceDialog", new ZoorceDialogOptions
+    {
+        CloseOnBackdrop = false,
+        Id = "createOrchestrationModal", Title = "Create orchestration", Eyebrow = null, Size = "wide",
+        Body = await Html.PartialAsync("_OrchestrationForm", Model),
+        Footer = new HtmlString("<button type=\"button\" class=\"z-button z-button-ghost\" data-z-dialog-close>Cancel</button><button type=\"submit\" form=\"orchestrationForm\" class=\"z-button z-button-primary\" id=\"orchestrationModalSubmitButton\">Create</button>")
+    })
+}
 
 @section Scripts {
 <script type="module">

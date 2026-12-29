@@ -196,22 +196,26 @@
             open.href = item.openUrl;
             open.textContent = 'Open';
             entry(open);
-            const edit = document.createElement('button');
-            edit.type = 'button';
-            edit.className = 'dropdown-item js-open-orchestration-modal';
-            edit.dataset.mode = 'edit';
-            edit.textContent = 'Edit';
-            entry(edit);
-            const change = document.createElement('button');
-            change.type = 'button';
-            change.className = 'dropdown-item';
-            change.textContent = item.isActive ? 'Set inactive' : 'Set active';
-            change.addEventListener('click', () => {
-                form.elements.orchestrationId.value = item.id;
-                form.action = item.isActive ? form.dataset.inactiveUrl : form.dataset.activeUrl;
-                form.requestSubmit();
-            });
-            entry(change);
+            if (item.canEdit) {
+                const edit = document.createElement('button');
+                edit.type = 'button';
+                edit.className = 'dropdown-item js-open-orchestration-modal';
+                edit.dataset.mode = 'edit';
+                edit.textContent = 'Edit';
+                entry(edit);
+            }
+            if (item.canChangeStatus) {
+                const change = document.createElement('button');
+                change.type = 'button';
+                change.className = 'dropdown-item';
+                change.textContent = item.isActive ? 'Set inactive' : 'Set active';
+                change.addEventListener('click', () => {
+                    form.elements.orchestrationId.value = item.id;
+                    form.action = item.isActive ? form.dataset.inactiveUrl : form.dataset.activeUrl;
+                    form.requestSubmit();
+                });
+                entry(change);
+            }
             group.append(toggle, menu);
             return group;
         }
