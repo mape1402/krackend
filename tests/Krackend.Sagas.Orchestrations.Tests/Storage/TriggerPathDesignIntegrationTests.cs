@@ -1,0 +1,81 @@
+namespace Krackend.Sagas.Orchestrations.Tests.Storage;
+
+using System.Text.Json;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
+using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TriggerChannels;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
+using Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework;
+using Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework.Infrastructure;
+using Krackend.Sagas.Orchestrations.Runtime.Engine.Artifacts;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+
+public sealed class TriggerPathDesignIntegrationTests
+{
+    [Fact]
+    public async Task SavedPathsSurviveRelationalReloadAndArtifactProjection()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var services = new ServiceCollection();
+        services.AddOptions();
+        services.Configure<Sieve.Models.SieveOptions>(_ => { });
+        services.AddOrchestratorControlPlaneStorageEntityFramework(options => options.UseSqlite(connection));
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var sp = scope.ServiceProvider;
+        await sp.GetRequiredService<ControlPlaneDbContext>().Database.EnsureCreatedAsync();
+        var versions = sp.GetRequiredService<IOrchestrationVersionRepository>();
+        var stages = sp.GetRequiredService<IStageRepository>();
+        var tasks = sp.GetRequiredService<ITaskRepository>();
+        var triggers = sp.GetRequiredService<ITriggerBindingRepository>();
+        var version = new OrchestrationVersion
+        {
+            Id = Id.New(), OrchestrationDefinitionId = Id.New(), Version = new SemanticVersion(1, 0, 0),
+            Status = OrchestrationVersionStatus.Draft, VersionLabel = "1", Description = "", Notes = "",
+            Checksum = new Checksum("draft"), CreatedBy = "test", CreatedOnUtc = DateTime.UtcNow
+        };
+        await versions.Create(version);
+        var firstTrigger = new TriggerBinding { Id = Id.New(), OrchestrationVersionId = version.Id, Key = "one", IsEnabled = true,
+            TriggerType = TriggerType.Event, TriggerChannel = new EventTriggerChannel { Topic = "one", Version = new SemanticVersion(1, 0, 0) } };
+        var secondTrigger = new TriggerBinding { Id = Id.New(), OrchestrationVersionId = version.Id, Key = "two", IsEnabled = true,
+            TriggerType = TriggerType.Event, TriggerChannel = new EventTriggerChannel { Topic = "two", Version = new SemanticVersion(1, 0, 0) } };
+        await triggers.Create(firstTrigger);
+        await triggers.Create(secondTrigger);
+        var stage = new StageDefinition { Id = Id.New(), OrchestrationVersionId = version.Id, Key = "common", Name = "Common", IsEnabled = true };
+        await stages.Create(stage);
+        var first = new TaskDefinition { Id = Id.New(), StageDefinitionId = stage.Id, Key = "first", Name = "First", Notes = "", IsEnabled = true,
+            Kind = TaskKind.Messaging, Configuration = new MessagingTaskConfiguration { Topic = "first", Version = new SemanticVersion(1, 0, 0) } };
+        var second = new TaskDefinition { Id = Id.New(), StageDefinitionId = stage.Id, Key = "second", Name = "Second", Notes = "", IsEnabled = true,
+            Kind = TaskKind.Messaging, Configuration = new MessagingTaskConfiguration { Topic = "second", Version = new SemanticVersion(1, 0, 0) } };
+        var common = new TaskDefinition { Id = Id.New(), StageDefinitionId = stage.Id, Key = "common", Name = "Common", Notes = "", IsEnabled = true,
+            Kind = TaskKind.Messaging, Configuration = new MessagingTaskConfiguration { Topic = "common", Version = new SemanticVersion(1, 0, 0) } };
+        await tasks.Create(first);
+        await tasks.Create(second);
+        await tasks.Create(common);
+        var builder = new OrchestrationVersionArtifactSnapshotBuilder(triggers,
+            sp.GetRequiredService<IVariableDefinitionRepository>(), stages, tasks,
+            sp.GetRequiredService<IParallelGroupRepository>(), sp.GetRequiredService<IBranchRuleRepository>(),
+            Substitute.For<IOrchestrationSchemaBindingSnapshotResolver>());
+        var graph = new TriggerPathGraphArtifact([first.Id, second.Id, common.Id],
+            [new(first.Id, common.Id), new(second.Id, common.Id)],
+            [new(firstTrigger.Id, first.Id), new(secondTrigger.Id, second.Id)]);
+        var command = new UpdateOrchestrationVersionCommand(version.Id.ToString(), "1", "", "draft", "", "test")
+        { UpdateTriggerPathGraph = true, TriggerPathGraph = graph };
+        await new UpdateOrchestrationVersionCommandHandler(versions, builder).Handle(command, CancellationToken.None);
+        var reloaded = await versions.GetById(version.Id);
+        var complete = await builder.Build(reloaded);
+        var definition = new OrchestrationDefinition { Id = version.OrchestrationDefinitionId, Key = "test", Name = "Test", Domain = "test", CreatedBy = "test" };
+        var json = new OrchestrationArtifactPayloadFactory().CreatePayloadJson(definition, complete);
+        var projected = JsonSerializer.Deserialize<OrchestrationArtifact>(json)!;
+
+        Assert.True(projected.TriggerPathGraph.ToGraph().ReachableFrom(firstTrigger.Id).SetEquals([first.Id, common.Id]));
+        Assert.True(projected.TriggerPathGraph.ToGraph().ReachableFrom(secondTrigger.Id).SetEquals([second.Id, common.Id]));
+        Assert.Throws<NotSupportedException>(() => new DefaultOrchestrationArtifactMigrator().Migrate(projected));
+    }
+}
