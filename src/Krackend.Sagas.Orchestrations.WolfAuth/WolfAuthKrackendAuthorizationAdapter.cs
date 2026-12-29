@@ -1,4 +1,4 @@
-using Krackend.Sagas.Orchestrations.ControlPlane.Api.Authorization;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 
 namespace Krackend.Sagas.Orchestrations.WolfAuth;
 

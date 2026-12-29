@@ -1,4 +1,4 @@
-namespace Krackend.Sagas.Orchestrations.ControlPlane.Api.Authorization;
+namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 
 /// <summary>Fails closed when no host or optional WolfAuth authorization adapter is configured.</summary>
 public sealed class KrackendAuthorizationService

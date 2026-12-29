@@ -1,4 +1,4 @@
-namespace Krackend.Sagas.Orchestrations.ControlPlane.Api.Authorization;
+namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 
 /// <summary>Allows authenticated authorization requests only in an explicitly configured development host.</summary>
 public sealed class DevelopmentPermissiveKrackendAuthorizationAdapter : IKrackendAuthorizationAdapter

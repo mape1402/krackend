@@ -1,5 +1,5 @@
 using System.Security.Claims;
-using Krackend.Sagas.Orchestrations.ControlPlane.Api.Authorization;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 using Krackend.Sagas.Orchestrations.WolfAuth;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -13,6 +13,30 @@ public sealed class KrackendAuthorizationAdapterTests
 {
     private static readonly ClaimsPrincipal Principal = new(new ClaimsIdentity(
         [new Claim(ClaimTypes.NameIdentifier, "subject-1")], "test"));
+
+    [Fact]
+    public void ReviewerRoleAloneHasApprovePermission()
+    {
+        var catalog = new KrackendPermissionCatalog();
+        var approve = catalog.ForAction("approve");
+        var reviewer = Assert.Single(catalog.Roles, role => role.Key == "reviewer");
+        var contributor = Assert.Single(catalog.Roles, role => role.Key == "contributor");
+
+        Assert.Contains(approve, reviewer.PermissionKeys);
+        Assert.DoesNotContain(approve, contributor.PermissionKeys);
+        Assert.Equal(11, catalog.Permissions.Count);
+    }
+
+    [Fact]
+    public void WolfAuthRegistryReceivesReviewerButNotContributorApproval()
+    {
+        var registry = new WolfAuthPermissionRegistryBuilder().AddKrackendPermissions().Build();
+
+        Assert.True(registry.TryGetRole(new WolfAuthRoleKey("krackend-reviewer"), out var reviewer));
+        Assert.True(registry.TryGetRole(new WolfAuthRoleKey("krackend-contributor"), out var contributor));
+        Assert.Contains(reviewer!.Permissions, grant => grant.PermissionKey == new WolfAuthPermissionKey("krackend.approve"));
+        Assert.DoesNotContain(contributor!.Permissions, grant => grant.PermissionKey == new WolfAuthPermissionKey("krackend.approve"));
+    }
 
     [Fact]
     public async Task MissingAdapterAndAnonymousPrincipalFailClosed()

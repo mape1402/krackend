@@ -111,7 +111,7 @@
                 }
             </dl>
 
-            @if (Model.CanApprove || Model.CanAbort || Model.CanApply)
+            @if (Model.CanApprove || Model.CanReject || Model.CanAbort || Model.CanApply)
             {
                 <div class="od-review-actions">
                     <span class="od-review-section-label">Available actions</span>
@@ -122,17 +122,19 @@
                             <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
                             <button type="submit" class="z-button z-button-primary od-review-primary-action"><i class="bi bi-check2" aria-hidden="true"></i>Approve review</button>
                         </form>
+                    }
+                    @if (Model.CanReject || Model.CanAbort)
+                    {
                         <div class="od-review-secondary-actions">
-                            <button type="button" class="z-button z-button-danger" data-review-dialog="rejectModal">Reject</button>
+                            @if (Model.CanReject)
+                            {
+                                <button type="button" class="z-button z-button-danger" data-review-dialog="rejectModal">Reject</button>
+                            }
                             @if (Model.CanAbort)
                             {
-                                <button type="button" class="z-button z-button-secondary" data-review-dialog="abortModal">Abort</button>
+                                <button type="button" class="z-button z-button-secondary" data-review-dialog="abortModal">@(Model.CanApprove || Model.CanReject ? "Abort" : "Abort review")</button>
                             }
                         </div>
-                    }
-                    else if (Model.CanAbort)
-                    {
-                        <button type="button" class="z-button z-button-secondary od-review-primary-action" data-review-dialog="abortModal">Abort review</button>
                     }
 
                     @if (Model.CanApply)
@@ -162,7 +164,7 @@
 
 </section>
 
-@if (Model.CanApprove)
+@if (Model.CanReject)
 {
     @await Component.InvokeAsync("ZoorceDialog", new ZoorceDialogOptions
     {

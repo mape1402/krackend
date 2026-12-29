@@ -1,6 +1,8 @@
 using System.Security.Claims;
 using Krackend.Sagas.Orchestrations.ControlPlane.Auditing;
 using Krackend.Sagas.Orchestrations.ControlPlane.Api.Auditing;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
+using Krackend.Sagas.Orchestrations.ControlPlane.Api.Authorization;
 using CPDesign = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using DesignPagedSettings = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design.ApplicationPagedSettings;
 using CPDistribution = Krackend.Sagas.Orchestrations.ControlPlane.Application.Distribution;
@@ -50,6 +52,12 @@ public static class EndpointRouteBuilderExtensions
         });
         var auditFilter = new ControlPlaneOperationAuditFilter();
         group.AddEndpointFilter(auditFilter.InvokeAsync);
+        if (endpoints.ServiceProvider.GetService<IServiceProviderIsService>()
+            ?.IsService(typeof(KrackendAuthorizationService)) == true)
+        {
+            var authorizationFilter = new ControlPlaneActionAuthorizationFilter();
+            group.AddEndpointFilter(authorizationFilter.InvokeAsync);
+        }
 
         if (!string.IsNullOrWhiteSpace(options.AuthorizationPolicy))
         {
