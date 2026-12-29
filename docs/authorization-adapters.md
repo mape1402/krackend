@@ -51,6 +51,25 @@ artifact deployment/lifecycle and design-node controls reflect permissions.
 The public health page remains a summary. The final host-mode and role matrix
 remain EC-141 work.
 
+## Owner teams
+
+An orchestration belongs to its `OwnerTeamId`. A subject owns it when its
+authenticated external user ID is a member of that team. Without WolfAuth,
+the default resolver uses `oid`, NameIdentifier or `sub` from the authenticated
+identity; hosts must provision team members with that same external ID. With
+WolfAuth, the resolver uses the resolved subject's external user ID. An action
+grant alone does not grant ownership. The separate
+`krackend.ownership.bypass` permission permits an explicitly granted operator
+to cross owner teams after the action check; only the default administrator
+role template includes it. Registration does not assign the role.
+
+The owner-scoped repository query filters teams before counts and paging.
+Unresolved subjects and unsupported owner-scoped stores return no visible
+rows. The current EC-142 draft covers the orchestration catalog, top-level
+detail and mutations, and the orchestration Details page. Version/stage/task
+routes, the remaining designer paths and audited ownership transfer are still
+pending; this is not a complete resource-authorization claim.
+
 ## Explicit development mode
 
 For a local fixture only, `UseDevelopmentPermissiveKrackendAuthorization`

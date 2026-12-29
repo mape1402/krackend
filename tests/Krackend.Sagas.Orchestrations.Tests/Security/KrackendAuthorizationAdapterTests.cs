@@ -22,9 +22,12 @@ public sealed class KrackendAuthorizationAdapterTests
         var approve = catalog.ForAction("approve");
         var reviewer = Assert.Single(catalog.Roles, role => role.Key == "reviewer");
         var contributor = Assert.Single(catalog.Roles, role => role.Key == "contributor");
+        var administrator = Assert.Single(catalog.Roles, role => role.Key == "administrator");
 
         Assert.Contains(approve, reviewer.PermissionKeys);
         Assert.DoesNotContain(approve, contributor.PermissionKeys);
+        Assert.Contains(KrackendPermissionCatalog.OwnershipBypassKey, administrator.PermissionKeys);
+        Assert.DoesNotContain(KrackendPermissionCatalog.OwnershipBypassKey, reviewer.PermissionKeys);
         Assert.Equal(11, catalog.Permissions.Count);
     }
 
@@ -35,8 +38,10 @@ public sealed class KrackendAuthorizationAdapterTests
 
         Assert.True(registry.TryGetRole(new WolfAuthRoleKey("krackend-reviewer"), out var reviewer));
         Assert.True(registry.TryGetRole(new WolfAuthRoleKey("krackend-contributor"), out var contributor));
+        Assert.True(registry.TryGetRole(new WolfAuthRoleKey("krackend-administrator"), out var administrator));
         Assert.Contains(reviewer!.Permissions, grant => grant.PermissionKey == new WolfAuthPermissionKey("krackend.approve"));
         Assert.DoesNotContain(contributor!.Permissions, grant => grant.PermissionKey == new WolfAuthPermissionKey("krackend.approve"));
+        Assert.Contains(administrator!.Permissions, grant => grant.PermissionKey == new WolfAuthPermissionKey(KrackendPermissionCatalog.OwnershipBypassKey));
     }
 
     [Fact]
@@ -93,6 +98,23 @@ public sealed class KrackendAuthorizationAdapterTests
             .Returns(ValueTask.FromResult(WolfAuthSubjectResolutionResult.Failure(
                 WolfAuthSubjectResolutionFailureReason.MissingSubjectIdClaim)));
         Assert.False(await adapter.CanAsync(new KrackendAuthorizationRequest(Principal, "krackend.review.approve")));
+    }
+
+    [Fact]
+    public async Task WolfAuthIdentityUsesResolvedExternalUserIdForOwnerTeams()
+    {
+        var subjects = Substitute.For<IWolfAuthSubjectResolver>();
+        subjects.ResolveAsync(Principal, Arg.Any<CancellationToken>()).Returns(ValueTask.FromResult(
+            WolfAuthSubjectResolutionResult.Success(new WolfAuthSubject
+            {
+                SubjectId = new WolfAuthSubjectId("internal-1"), Provider = new WolfAuthProviderKey("test"),
+                ExternalUserId = new WolfAuthExternalUserId("external-owner")
+            })));
+        var resolver = new WolfAuthKrackendSubjectIdentityResolver(subjects);
+
+        Assert.Equal("external-owner", await resolver.ResolveExternalUserIdAsync(Principal));
+        Assert.Null(await resolver.ResolveExternalUserIdAsync(new ClaimsPrincipal()));
+        await subjects.Received(1).ResolveAsync(Principal, Arg.Any<CancellationToken>());
     }
 
     [Fact]

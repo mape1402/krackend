@@ -14,6 +14,8 @@ public static class KrackendPermissionRegistryExtensions
         foreach (var permission in catalog.Permissions)
             registry.AddPermission(new global::WolfAuth.WolfAuthPermissionKey(permission.Key),
                 $"Krackend {permission.Action}", $"Allows the Krackend {permission.Action} action.", "Krackend");
+        registry.AddPermission(new global::WolfAuth.WolfAuthPermissionKey(KrackendPermissionCatalog.OwnershipBypassKey),
+            "Krackend ownership bypass", "Allows an explicitly granted operator to access resources outside owner teams.", "Krackend");
         foreach (var role in catalog.Roles)
             registry.AddRole(new global::WolfAuth.WolfAuthRoleKey($"krackend-{role.Key}"),
                 builder =>

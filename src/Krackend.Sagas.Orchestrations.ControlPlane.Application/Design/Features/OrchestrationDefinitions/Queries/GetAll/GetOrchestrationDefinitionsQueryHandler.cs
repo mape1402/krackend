@@ -31,9 +31,27 @@ public sealed class GetOrchestrationDefinitionsQueryHandler : IRequestHandler<Ge
     public async Task<ApplicationPagedResult<OrchestrationDefinitionModel>> Handle(GetOrchestrationDefinitionsQuery request, CancellationToken cancellationToken)
     {
         var settings = PrimitiveParser.ToStoragePagedSettings(request.Settings);
-        PagedResult<global::Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.OrchestrationDefinition> rows = string.IsNullOrWhiteSpace(request.SearchText)
-            ? await _repository.GetAll(settings, cancellationToken)
-            : await _repository.Search(settings, request.SearchText.Trim(), cancellationToken);
+        PagedResult<global::Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.OrchestrationDefinition> rows;
+        if (request.OwnerTeamIds is not null)
+        {
+            if (request.OwnerTeamIds.Count == 0)
+                rows = new PagedResult<global::Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.OrchestrationDefinition>(
+                    settings.PageNumber, 1, 0, settings.PageSize, []);
+            else
+            {
+                try { rows = await _repository.SearchVisible(settings, request.SearchText?.Trim() ?? string.Empty,
+                    request.OwnerTeamIds, cancellationToken); }
+                catch (NotSupportedException)
+                {
+                    rows = new PagedResult<global::Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.OrchestrationDefinition>(
+                        settings.PageNumber, 1, 0, settings.PageSize, []);
+                }
+            }
+        }
+        else
+            rows = string.IsNullOrWhiteSpace(request.SearchText)
+                ? await _repository.GetAll(settings, cancellationToken)
+                : await _repository.Search(settings, request.SearchText.Trim(), cancellationToken);
 
         return _mapper.ToPagedModel(rows);
     }

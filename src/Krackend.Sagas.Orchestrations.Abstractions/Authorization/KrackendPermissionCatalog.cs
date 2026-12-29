@@ -3,6 +3,8 @@ namespace Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 /// <summary>Declares Krackend action permissions and default host role templates.</summary>
 public sealed class KrackendPermissionCatalog
 {
+    /// <summary>Explicit support/administration grant that bypasses owner-team checks after an action grant.</summary>
+    public const string OwnershipBypassKey = "krackend.ownership.bypass";
     private readonly IReadOnlyDictionary<string, string> _keys;
 
     /// <summary>Initializes the fixed action catalog without granting any role to a subject.</summary>
@@ -20,7 +22,8 @@ public sealed class KrackendPermissionCatalog
             Role("contributor", "view", "create", "edit", "review"),
             Role("reviewer", "view", "review", "approve", "reject"),
             Role("operator", "view", "deploy", "release", "push", "disable", "retire"),
-            Role("administrator", Permissions.Select(item => item.Action).ToArray())
+            new KrackendRoleDefinition("administrator",
+                Permissions.Select(item => item.Key).Append(OwnershipBypassKey).ToArray())
         };
     }
 

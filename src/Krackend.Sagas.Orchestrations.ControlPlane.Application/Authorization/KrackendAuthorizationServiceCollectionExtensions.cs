@@ -13,6 +13,8 @@ public static class KrackendAuthorizationServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddScoped<KrackendAuthorizationService>();
+        services.TryAddScoped<IKrackendSubjectIdentityResolver, ClaimsKrackendSubjectIdentityResolver>();
+        services.TryAddScoped<KrackendOrchestrationOwnershipService>();
         return services;
     }
 
