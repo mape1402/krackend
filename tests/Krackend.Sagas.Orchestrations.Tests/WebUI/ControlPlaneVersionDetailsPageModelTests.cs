@@ -29,6 +29,25 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
     [Fact]
+    public async Task RemoveNormalizationVariantPreservesOtherInputsAndRejectsLastOne()
+    {
+        var context = CreateContext();
+        var version = CreateVersion(); var gateId = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(), "canonical", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+        var first = new NormalizationInputArtifact("v1", schema, mapping); var second = new NormalizationInputArtifact("v2", schema, mapping);
+        version.NormalizationGates = [new NormalizationGateArtifact(gateId, "normalize", schema, [first, second])];
+        context.VersionService.GetById(Arg.Any<GetOrchestrationVersionByIdQuery>(), Arg.Any<CancellationToken>()).Returns(version);
+        context.VersionService.Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>()).Returns(true);
+        Assert.IsType<RedirectToPageResult>(await context.Page.OnPostRemoveNormalizationGateAsync("orch-1", "version-1", gateId.ToString(), "V2"));
+        await context.VersionService.Received(1).Update(Arg.Is<UpdateOrchestrationVersionCommand>(command => command.UpdateNormalizationGates &&
+            command.NormalizationGates.Single().Inputs.Count == 1 && command.NormalizationGates.Single().Inputs[0].Key == "v1"), Arg.Any<CancellationToken>());
+        version.NormalizationGates = [version.NormalizationGates[0] with { Inputs = [first] }];
+        Assert.IsType<BadRequestObjectResult>(await context.Page.OnPostRemoveNormalizationGateAsync("orch-1", "version-1", gateId.ToString(), "v1"));
+        await context.VersionService.Received(1).Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task AddNormalizationVariantPreservesGateAndRejectsDuplicateKeys()
     {
         var context = CreateContext();

@@ -123,11 +123,29 @@
                 <ul>
                     @foreach (var input in gate.Inputs)
                     {
-                        <li>@input.Key: @input.InputSchema.ContractKey @input.InputSchema.ContractVersion (@input.Mapping.Engine)</li>
+                        <li>
+                            @input.Key: @input.InputSchema.ContractKey @input.InputSchema.ContractVersion (@input.Mapping.Engine)
+                            @if (Model.CanEdit && gate.Inputs.Count > 1)
+                            {
+                                <form method="post" asp-page-handler="RemoveNormalizationGate">
+                                    <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                                    <input type="hidden" name="versionId" value="@Model.VersionId" />
+                                    <input type="hidden" name="gateId" value="@gate.Id" />
+                                    <input type="hidden" name="inputKey" value="@input.Key" />
+                                    <button type="submit">Remove @input.Key</button>
+                                </form>
+                            }
+                        </li>
                     }
                 </ul>
                 @if (Model.CanEdit)
                 {
+                    <form method="post" asp-page-handler="RemoveNormalizationGate">
+                        <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                        <input type="hidden" name="versionId" value="@Model.VersionId" />
+                        <input type="hidden" name="gateId" value="@gate.Id" />
+                        <button type="submit">Remove @gate.Key</button>
+                    </form>
                     <details>
                         <summary>Add input variant to @gate.Key</summary>
                         <form method="post" asp-page-handler="AddNormalizationVariant">

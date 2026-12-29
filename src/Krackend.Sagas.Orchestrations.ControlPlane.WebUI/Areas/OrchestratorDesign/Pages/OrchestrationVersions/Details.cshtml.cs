@@ -216,6 +216,36 @@ public sealed class DetailsModel : PageModel
         return RedirectToPage("/OrchestrationVersions/Details", new { area = "OrchestratorDesign", orchestrationId, versionId });
     }
 
+    /// <summary>Removes a gate or one of its input variants from a draft version.</summary>
+    public async Task<IActionResult> OnPostRemoveNormalizationGateAsync(string orchestrationId, string versionId,
+        string gateId, string inputKey, CancellationToken cancellationToken = default)
+    {
+        var current = await _versionService.GetById(new GetOrchestrationVersionByIdQuery(versionId), cancellationToken);
+        if (current is null || !string.Equals(current.OrchestrationDefinitionId, orchestrationId, StringComparison.Ordinal)) return NotFound();
+        if (current.Status != OrchestrationVersionStatus.Draft) return BadRequest("Only a draft version can be edited.");
+        try
+        {
+            var id = RequiredId(gateId);
+            var gates = (current.NormalizationGates ?? []).ToList();
+            var index = gates.FindIndex(gate => gate.Id == id);
+            if (index < 0) return NotFound();
+            if (string.IsNullOrWhiteSpace(inputKey)) gates.RemoveAt(index);
+            else
+            {
+                var inputs = gates[index].Inputs.Where(input => !string.Equals(input.Key, inputKey, StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (inputs.Length == gates[index].Inputs.Count) return NotFound();
+                if (inputs.Length == 0) return BadRequest("A gate must retain at least one input variant.");
+                gates[index] = gates[index] with { Inputs = inputs };
+            }
+            var saved = await _versionService.Update(new UpdateOrchestrationVersionCommand(versionId, current.VersionLabel,
+                current.Description, current.Checksum, current.Notes, "web-ui") { UpdateNormalizationGates = true, NormalizationGates = gates }, cancellationToken);
+            if (!saved) return BadRequest("The normalization change was not saved.");
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidOperationException)
+        { return BadRequest(exception.Message); }
+        return RedirectToPage("/OrchestrationVersions/Details", new { area = "OrchestratorDesign", orchestrationId, versionId });
+    }
+
     private static Id RequiredId(string text) => Ulid.TryParse(text, out var value) ? new Id(value) : throw new ArgumentException("Schema and registry IDs must be valid identifiers.");
 
     private static SemanticVersion RequiredVersion(string text)
