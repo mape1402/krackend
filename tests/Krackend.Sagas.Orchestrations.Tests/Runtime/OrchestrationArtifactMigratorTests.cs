@@ -15,6 +15,25 @@ public sealed class OrchestrationArtifactMigratorTests
     private static readonly SemanticVersion Version = new(1, 0, 0);
 
     [Fact]
+    public void TriggerGraphValidatesStageTaskAndTriggerReferences()
+    {
+        var orchestration = CreateArtifact();
+        var trigger = orchestration.TriggerBindings.Single().Id;
+        var stage = orchestration.StageDefinitions.Single();
+        var task = stage.TaskDefinitions.Single();
+        var valid = new TriggerPathGraphArtifact([stage.Id, task.Id],
+            [new(stage.Id, task.Id)], [new(trigger, stage.Id)]);
+        valid.ValidateReferences(orchestration);
+
+        var unknownNode = valid with { Nodes = [stage.Id, task.Id, Id.New()] };
+        Assert.Throws<ArgumentException>(() => unknownNode.ValidateReferences(orchestration));
+        var unknownTrigger = valid with { Entries = [new(Id.New(), stage.Id)] };
+        Assert.Throws<ArgumentException>(() => unknownTrigger.ValidateReferences(orchestration));
+        var missingTrigger = valid with { Entries = [] };
+        Assert.Throws<ArgumentException>(() => missingTrigger.ValidateReferences(orchestration));
+    }
+
+    [Fact]
     public void LegacyArtifactOmitsGraphAndRuntimeRejectsUnimplementedGraph()
     {
         var legacy = CreateArtifact();
