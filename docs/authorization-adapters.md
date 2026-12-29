@@ -1,0 +1,56 @@
+# Optional authorization adapters (EC-143)
+
+Krackend exposes `KrackendAuthorizationService` and the
+`IKrackendAuthorizationAdapter` port in the Control Plane API package. The
+service denies unauthenticated requests and denies every request when no
+adapter is registered. It returns only allow/deny, so a denied resource need
+not be revealed. Krackend core has no WolfAuth package dependency.
+
+## Host adapter
+
+Register a host implementation before mapping the Control Plane API:
+
+```csharp
+builder.Services.AddKrackendAuthorization();
+builder.Services.AddScoped<IKrackendAuthorizationAdapter, HostAuthorizationAdapter>();
+```
+
+The host adapter owns identity mapping, permission grants, resource ownership,
+denial and production configuration. It should deny unknown permissions and
+unknown resources without exposing resource details. Authentication alone is
+not an authorization decision.
+
+## WolfAuth adapter
+
+Configure WolfAuth's subject resolver and evaluator in the host, then call
+`builder.Services.UseWolfAuth(...)`. That optional package registers
+`WolfAuthKrackendAuthorizationAdapter` unless a host adapter was registered
+first. It resolves the authenticated principal through
+`IWolfAuthSubjectResolver` and calls `IWolfAuthEvaluator.CanAsync` for the
+requested permission. Unresolved subjects and denied WolfAuth evaluations are
+denied. With the currently published WolfAuth 1.0.0 contract, resource-scoped
+requests fail closed; EC-142 will wire typed ownership decisions when its
+WolfAuth resource contract is released. The host registers Krackend permission
+keys with WolfAuth; EC-141 owns the catalog and endpoint/UI action enforcement.
+
+## Explicit development mode
+
+For a local fixture only, `UseDevelopmentPermissiveKrackendAuthorization`
+registers an adapter that permits authenticated requests. The registration
+throws outside `Development`; no production host should call it. Move from
+this fixture mode to a host adapter or configured WolfAuth evaluator before
+testing role and ownership enforcement. A missing adapter always denies.
+
+## Qualification matrix
+
+| Mode | Permission decision | Resource ownership | Current evidence |
+| --- | --- | --- | --- |
+| No adapter | Deny | Deny | Unit test |
+| Host adapter | Host decides | Host decides | Unit test for permission delegation; endpoint/ownership coverage remains in EC-141/142 |
+| WolfAuth | Subject resolver and evaluator decide | Deny pending EC-142 typed resource contract | Unit test for allow, unresolved subject and resource denial |
+| Explicit Development | Allow authenticated | Allow authenticated only in a development fixture | Unit test rejects Production registration |
+
+This is an adapter foundation. EC-141 will attach action decisions to API and
+WebUI, and EC-142 will attach ownership filtering and mutation checks. Until
+those stories pass their QA matrix, this port alone makes no production
+authorization claim.
