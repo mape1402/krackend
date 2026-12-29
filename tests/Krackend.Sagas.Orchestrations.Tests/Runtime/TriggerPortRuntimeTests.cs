@@ -24,6 +24,7 @@ using Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Recovery;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Validation;
 using NSubstitute;
+using Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Instances;
 using System.Text.Json;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Branching;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Conditions;
@@ -523,6 +524,12 @@ public sealed class TriggerPortRuntimeTests
         Assert.Equal(4, choice["Excluded"]!.AsArray().Count);
         Assert.Single(journal.Events, e => e.Port.Kind == TriggerEventPortKind.GateCompleted);
         _ = TriggerSwitchPath.Restore(artifact, restored, journal);
+        var trace = TriggerExecutionTrace.Read(JsonSerializer.Serialize(restored.Metadata));
+        Assert.Equal(trigger, trace.Trigger);
+        Assert.Equal(4, Assert.Single(trace.Switches).Excluded.Count);
+        Assert.Contains(trace.Remaining, p => p.Kind == TriggerEventPortKind.TaskCompleted);
+        Assert.Null(TriggerExecutionTrace.Read("{}"));
+        Assert.Null(TriggerExecutionTrace.Read("{\"TriggerGraph.EventJournal\":"));
         choice["Excluded"] = new JsonArray();
         Assert.Throws<InvalidOperationException>(() => TriggerSwitchPath.Restore(artifact, restored, journal));
         await harness.ForwardAsync(command, new JsonObject { ["value"] = "done" }, new() { Succeeded = true });
@@ -916,6 +923,7 @@ public sealed class TriggerPortRuntimeTests
         var instance = await harness.GetInstanceAsync(forward);
         var linked = await instances.TryGetByStartIdempotencyKey(call.StartKey(instance.Id));
         Assert.Equal(childId, linked.RuntimeOrchestrationArtifactId);
+        Assert.Equal(instance.Id, TriggerExecutionTrace.Read(JsonSerializer.Serialize(linked.Metadata)).Parent);
         Assert.Equal(success ? 1 : 0, (await harness.GetStagesAsync(new RemoteCommand { OrchestrationInstanceId = linked.Id.ToString() })).Count);
         Assert.Equal(success ? OrchestrationInstanceStatus.Completed : OrchestrationInstanceStatus.Compensated, instance.Status);
         Assert.Equal(instance.Status, linked.Status);
