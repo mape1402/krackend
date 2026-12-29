@@ -141,7 +141,8 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
             Id = Id.NewDistributed(),
             TaskExecutionAttemptId = attempt.Id,
             DispatchType = request.Task.DispatchType.ToString(),
-            Destination = adapter.GetDestination(request.Task),
+            Destination = request.Task.LinkedCall is { } child
+                ? $"child:{child.ChildVersion}:{child.Entry}" : adapter.GetDestination(request.Task),
             RequestPayload = requestPayload?.DeepClone(),
             DispatchStatus = "Scheduled",
             CommandId = Id.NewDistributed().ToString(),
@@ -378,7 +379,9 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
             Dispatch = dispatch,
             Payload = commandPayload
         };
-        var descriptor = await adapter.BuildCommandAsync(commandRequest, cancellationToken);
+        var descriptor = request.Task.LinkedCall is { } call
+            ? LinkedOrchestrationCommand.Describe(request.Instance, call, false)
+            : await adapter.BuildCommandAsync(commandRequest, cancellationToken);
         var propagationMetadata = _propagationMetadataStore.Load(request.Instance);
         var messageMetadata = new OrchestrationMessageMetadata
         {
@@ -582,6 +585,7 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
         }
 
         var failedTask = CreateInitialTaskExecution(request, failedOnUtc);
+        Persistence.TriggerPortState.Track(request.Instance, failedTask, request.Task.Id);
         failedTask.Status = TaskExecutionStatus.Failed;
         failedTask.AwaitResponse = false;
         failedTask.FailedOnUtc = failedOnUtc;

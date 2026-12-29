@@ -21,6 +21,7 @@ using Krackend.Sagas.Orchestrations.Runtime.Engine.Artifacts;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Persistence;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Payloads;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion;
+using Krackend.Sagas.Orchestrations.Runtime.Engine.Recovery;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Validation;
 using NSubstitute;
 using System.Text.Json;
@@ -731,5 +732,107 @@ public sealed class TriggerPortRuntimeTests
         Assert.NotNull(instance.CompensationStartedOnUtc);
         Assert.Empty(await harness.GetTasksAsync(undo));
         Assert.Empty(await harness.GetStagesAsync(undo));
+    }
+
+    [Fact]
+    public async Task PinnedCallWaitsForCallbackAndCompensatesTheSameChildBeforeTheTrigger()
+    {
+        var artifact = Build(false);
+        var graph = artifact.TriggerPathGraph;
+        var trigger = artifact.TriggerBindings.Last().Id;
+        var task = artifact.StageDefinitions.Single(s => s.Key == "b").TaskDefinitions.Single();
+        var call = new OrchestrationCallArtifact(task.Id, Id.New(), Id.New(), Version, "pin", Id.New());
+        artifact = artifact with
+        {
+            TriggerBindings = artifact.TriggerBindings.Select(t => t with { Compensation = Undo("entry") }).ToArray(),
+            TriggerPathGraph = graph with
+            {
+                Calls = [call], Terminals = [new(graph.Terminals.Single().Node, TriggerPathTerminalOutcome.Failure)]
+            }
+        };
+        using var harness = await MessagingEngineHarness.CreateAsync(artifact, services =>
+            services.AddKrackendOrchestrationsRuntimeButterMorph().AddSingleton<IOrchestrationArtifactMigrator>(new CandidateMigrator()));
+        await harness.Engine.StartOrchestrationAsync(new StartIntent
+        {
+            ArtifactId = harness.ArtifactId.ToString(), IngressConfigurationKey = $"trigger:{trigger}",
+            IngressTransport = IngressTransport.Messaging, MessageMetadata = new OrchestrationMessageMetadata(),
+            Payload = new JsonObject { ["value"] = "initial" }
+        });
+        var commands = harness.Dispatcher.Commands;
+        var forward = Assert.Single(commands);
+        var start = LinkedOrchestrationCommand.Read(forward);
+        Assert.Equal(call, start.Call);
+        Assert.False(start.Compensate);
+        Assert.Equal(harness.ArtifactId, start.ParentArtifact);
+        Assert.Equal(call.StartKey((await harness.GetInstanceAsync(forward)).Id), start.StartKey);
+        var row = await harness.Services.GetRequiredService<ITaskDispatchRepository>().GetById(new Id(Ulid.Parse(forward.DispatchId)));
+        var replay = row.Metadata["Runtime.Delivery.Command"].Deserialize<RemoteCommand>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.Equal(start, LinkedOrchestrationCommand.Read(replay));
+        replay.OrchestrationInstanceId = Id.New().ToString();
+        Assert.Throws<InvalidOperationException>(() => LinkedOrchestrationCommand.Read(replay));
+        await harness.ForwardAsync(forward, new JsonObject { ["value"] = "result" }, new() { Succeeded = true });
+        Assert.Equal(3, commands.Count);
+        var cascade = LinkedOrchestrationCommand.Read(commands[1]);
+        Assert.Equal(start with { Compensate = true }, cascade);
+        Assert.Equal($"trigger:{trigger}", commands[2].TaskKey);
+        await harness.ForwardAsync(forward, new JsonObject { ["value"] = "late" }, new() { Succeeded = true });
+        Assert.Equal(3, commands.Count);
+        Assert.Equal(OrchestrationInstanceStatus.Compensated, (await harness.GetInstanceAsync(forward)).Status);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OutstandingChildIsCancelledBeforeUndoingTheTriggerOnParallelFailure(bool defer)
+    {
+        var artifact = Build(true);
+        var graph = artifact.TriggerPathGraph;
+        var trigger = artifact.TriggerBindings.Single().Id;
+        var child = artifact.StageDefinitions.Single(s => s.Key == "b").TaskDefinitions.Single();
+        var call = new OrchestrationCallArtifact(child.Id, Id.New(), Id.New(), Version, "pin", Id.New());
+        artifact = artifact with
+        {
+            TriggerBindings = [artifact.TriggerBindings.Single() with { Compensation = Undo("entry") }],
+            StageDefinitions = artifact.StageDefinitions.Select(s => s with
+            {
+                TaskDefinitions = s.TaskDefinitions.Select(t => t with { OnErrorPolicy = OnErrorPolicy.StopAndCompensate }).ToArray()
+            }).ToArray(),
+            TriggerPathGraph = graph with { Calls = [call] }
+        };
+        var endpoint = Substitute.For<ILinkedOrchestrationEndpoint>();
+        var settled = !defer;
+        endpoint.ExecuteAsync(Arg.Any<LinkedOrchestrationCommand>(), Arg.Any<RemoteCommand>(), Arg.Any<CancellationToken>())
+            .Returns(args => new ChildOperationReceipt(args.Arg<LinkedOrchestrationCommand>().StartKey, true, settled));
+        using var harness = await MessagingEngineHarness.CreateAsync(artifact, services =>
+            services.AddSingleton(endpoint).AddKrackendOrchestrationsRuntimeButterMorph().AddSingleton<IOrchestrationArtifactMigrator>(new CandidateMigrator()));
+        harness.Dispatcher.LinkedExecutor = harness.Services.GetRequiredKeyedService<IRemoteCommandExecutor>(
+            RemoteCommandTransport.LinkedOrchestration);
+        await harness.Engine.StartOrchestrationAsync(new StartIntent
+        {
+            ArtifactId = harness.ArtifactId.ToString(), IngressConfigurationKey = $"trigger:{trigger}",
+            IngressTransport = IngressTransport.Messaging, MessageMetadata = new OrchestrationMessageMetadata(),
+            Payload = new JsonObject { ["value"] = "initial" }
+        });
+        var commands = harness.Dispatcher.Commands;
+        var running = commands.Single(c => c.TaskKey == "right");
+        var start = LinkedOrchestrationCommand.Read(running);
+        await harness.ForwardAsync(commands.Single(c => c.TaskKey == "left"), null, new() { Succeeded = false });
+        if (defer)
+        {
+            Assert.Equal(3, commands.Count);
+            Assert.Equal(OrchestrationInstanceStatus.Compensating, (await harness.GetInstanceAsync(running)).Status);
+            var pending = Assert.Single(await harness.GetCompensationsAsync(running));
+            Assert.Equal("Pending", pending.Status);
+            settled = true;
+            await harness.Services.GetRequiredService<IOrchestrationCompensationRecoveryCoordinator>()
+                .RecoverCompensationAsync(pending.Id);
+            Assert.Equal(commands[2].MessageMetadata.CompensationExecutionId, commands[3].MessageMetadata.CompensationExecutionId);
+        }
+        Assert.Equal(defer ? 5 : 4, commands.Count);
+        Assert.Equal(start with { Compensate = true }, LinkedOrchestrationCommand.Read(commands[2]));
+        Assert.Equal($"trigger:{trigger}", commands.Last().TaskKey);
+        await harness.ForwardAsync(running, new JsonObject { ["value"] = "late" }, new() { Succeeded = true });
+        Assert.Equal(defer ? 5 : 4, commands.Count);
+        Assert.Equal(OrchestrationInstanceStatus.Compensated, (await harness.GetInstanceAsync(running)).Status);
     }
 }

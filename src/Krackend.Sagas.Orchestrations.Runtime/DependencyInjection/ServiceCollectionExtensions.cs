@@ -235,6 +235,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.DependencyInjection
             services.AddKeyedScoped<IIngressConector, MessagingIngressConnector>(IngressTransport.Messaging);
             services.AddKeyedScoped<IIngressConector, DefaultHttpIngressConnector>(IngressTransport.Http);
             services.AddKeyedScoped<IRemoteCommandExecutor, MessagingRemoteCommandExecutor>(RemoteCommandTransport.Messaging);
+            services.AddKeyedScoped<IRemoteCommandExecutor, LinkedOrchestrationExecutor>(RemoteCommandTransport.LinkedOrchestration);
             services.AddHostedService<RuntimeOperationalMonitorBackgroundService>();
             services.AddHostedService<RuntimeHealthCollectorBackgroundService>();
             services.AddHostedService<RuntimeHealthHistoryProjectionBackgroundService>();

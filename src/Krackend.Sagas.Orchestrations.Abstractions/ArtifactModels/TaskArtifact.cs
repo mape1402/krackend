@@ -25,6 +25,10 @@ public sealed record TaskArtifact(
     TaskDispatchType DispatchType,
     bool IsEnabled)
 {
+    /// <summary>Runtime projection of the graph's pinned call, reconstructed during migration.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public OrchestrationCallArtifact LinkedCall { get; init; }
+
     /// <summary>
     /// Gets the extension key that owns this task capability. Empty means the Krackend built-in extension.
     /// </summary>

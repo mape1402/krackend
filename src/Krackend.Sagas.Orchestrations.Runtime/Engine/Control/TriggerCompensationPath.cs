@@ -11,7 +11,7 @@ using Krackend.Sagas.Orchestrations.Runtime.Engine.Persistence;
 internal sealed record TriggerCompensationPath(TaskExecution[] Tasks, TriggerBindingArtifact Trigger, string RawPayload)
 {
     internal static TriggerCompensationPath Restore(OrchestrationInstance instance,
-        ResolvedOrchestrationArtifact resolved, IEnumerable<TaskExecution> completed, IEnumerable<StageExecution> stages)
+        ResolvedOrchestrationArtifact resolved, IEnumerable<TaskExecution> executions, IEnumerable<StageExecution> stages)
     {
         var artifact = resolved.Artifact;
         var journal = TriggerEventJournalState.Read(instance)?.Freeze()
@@ -27,16 +27,34 @@ internal sealed record TriggerCompensationPath(TaskExecution[] Tasks, TriggerBin
         var plan = TriggerSwitchPath.Restore(artifact, instance, journal);
         var scopes = stages.ToDictionary(s => s.Id);
         var rows = new Dictionary<Id, TaskExecution>();
-        foreach (var row in completed)
+        var pending = new Dictionary<Id, TaskExecution>();
+        foreach (var row in executions)
         {
             var id = TriggerPortState.DefinitionId(row);
-            if (row.Status != TaskExecutionStatus.Completed || row.OrchestrationInstanceId != instance.Id ||
+            if (row.OrchestrationInstanceId != instance.Id ||
                 !scopes.TryGetValue(row.StageExecutionId, out var scope) || scope.OrchestrationInstanceId != instance.Id ||
                 !plan.Tasks.TryGetValue(id, out var definition) || definition.Stage.Key != scope.StageKey ||
-                definition.Task.Key != row.TaskKey || !rows.TryAdd(id, row))
-                throw new InvalidOperationException("Completed execution does not match the pinned graph.");
+                definition.Task.Key != row.TaskKey)
+                throw new InvalidOperationException("Execution does not match the pinned graph.");
+            if (row.Status == TaskExecutionStatus.Completed)
+            {
+                if (!rows.TryAdd(id, row)) throw new InvalidOperationException("Duplicate completed graph task.");
+            }
+            else if (definition.Task.LinkedCall is not null && !pending.TryAdd(id, row))
+                throw new InvalidOperationException("Duplicate pending child.");
         }
         var ordered = new List<TaskExecution>();
+        // Fence outstanding children before undoing any completed work. A timeout
+        // or a lost delivery acknowledgement does not prove the child never ran.
+        foreach (var receipt in journal.Events.Reverse().Where(e => e.Port.Kind == TriggerEventPortKind.TaskStarted))
+        {
+            var id = receipt.Port.Element;
+            if (plan.Tasks[id].Task.LinkedCall is null || rows.ContainsKey(id)) continue;
+            if (!pending.Remove(id, out var child))
+                throw new InvalidOperationException("Missing started child execution.");
+            if (child.LastAttemptNumber > 0) ordered.Add(child);
+        }
+        if (pending.Count != 0) throw new InvalidOperationException("Child execution lacks a start receipt.");
         foreach (var receipt in journal.Events.Reverse().Where(e => e.Port.Kind == TriggerEventPortKind.TaskCompleted))
         {
             if (!rows.Remove(receipt.Port.Element, out var row))

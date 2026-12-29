@@ -25,7 +25,7 @@ public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifac
     {
         if (artifact.TriggerPathGraph is { } graph)
         {
-            if (graph.Calls is { Count: > 0 } || graph.CallableEntries is { Count: > 0 })
+            if (graph.CallableEntries is { Count: > 0 })
                 throw new NotSupportedException("Linked commands require the child lifecycle adapter.");
             if (artifact.CompensationPlan is not null)
                 throw new NotSupportedException("A graph requires path-based compensation instead of a linear compensation plan.");
@@ -58,6 +58,26 @@ public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifac
         var migratedStages = (artifact.StageDefinitions ?? Array.Empty<StageArtifact>())
             .Select(MigrateStage)
             .ToArray();
+        if (artifact.TriggerPathGraph?.Calls is { Count: > 0 } calls)
+        {
+            var linked = calls.ToDictionary(call => call.Task);
+            var tasks = migratedStages.Where(s => s.IsEnabled).SelectMany(s => s.TaskDefinitions)
+                .Where(t => t.IsEnabled).ToDictionary(t => t.Id);
+            foreach (var call in calls)
+            {
+                if (!tasks.TryGetValue(call.Task, out var task) || !artifact.TriggerPathGraph.Nodes.Contains(call.Task) ||
+                    task.Kind != TaskKind.Messaging || task.Compensation is not null ||
+                    task.DispatchType != TaskDispatchType.FireAndWaitCallback || !call.WaitForCompletion ||
+                    call.DetachedPolicy.HasValue || call.ChildDefinition == default ||
+                    call.ChildDefinition == artifact.OrchestrationDefinitionId || call.ChildVersion == default ||
+                    call.Entry == default || string.IsNullOrWhiteSpace(call.Checksum))
+                    throw new ArgumentException($"Unsupported or unpinned child call at task {call.Task}.");
+            }
+            migratedStages = migratedStages.Select(s => s with
+            {
+                TaskDefinitions = s.TaskDefinitions.Select(t => t with { LinkedCall = linked.GetValueOrDefault(t.Id) }).ToArray()
+            }).ToArray();
+        }
         var requiredCapabilities = MergeRequiredCapabilities(
             artifact,
             migratedStages,
@@ -92,6 +112,7 @@ public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifac
 
         return task with
         {
+            LinkedCall = null,
             ExtensionKey = extensionKey,
             CapabilityKey = capabilityKey,
             CapabilityVersion = string.IsNullOrWhiteSpace(task.CapabilityVersion)

@@ -29,6 +29,8 @@ internal sealed class RecordingRemoteCommandDispatcher : IRemoteCommandDispatche
         _dispatchRepository = dispatchRepository ?? throw new ArgumentNullException(nameof(dispatchRepository));
     }
 
+    public IRemoteCommandExecutor? LinkedExecutor { get; set; }
+
     public IReadOnlyList<RemoteCommand> Commands => _commands;
 
     public void FailNext(Exception exception)
@@ -50,6 +52,8 @@ internal sealed class RecordingRemoteCommandDispatcher : IRemoteCommandDispatche
         ArgumentNullException.ThrowIfNull(command);
 
         _commands.Add(Clone(command));
+        if (command.RemoteCommandTransport == RemoteCommandTransport.LinkedOrchestration && LinkedExecutor is not null)
+            await LinkedExecutor.ExecuteAsync(command, cancellationToken);
         var matchingFailure = _plannedMatchingFailures.FindIndex(failure => failure.Predicate(command));
         if (matchingFailure >= 0)
         {
@@ -137,6 +141,7 @@ internal sealed class RecordingRemoteCommandDispatcher : IRemoteCommandDispatche
                 CurrentTasks = metadata.CurrentTasks?.ToArray(),
                 CorrelationId = metadata.CorrelationId,
                 TaskExecutionId = metadata.TaskExecutionId,
+                CompensationExecutionId = metadata.CompensationExecutionId,
                 DispatchId = metadata.DispatchId,
                 Attempt = metadata.Attempt,
                 ReplyAddress = Clone(metadata.ReplyAddress)
