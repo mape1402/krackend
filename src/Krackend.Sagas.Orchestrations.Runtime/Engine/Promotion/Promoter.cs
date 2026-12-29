@@ -79,6 +79,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion
             var validationResult = await _triggerPayloadValidator.ValidateAsync(
                 resolvedArtifact,
                 request.Payload,
+                request.IngressConfigurationKey,
                 cancellationToken);
             if (!validationResult.Succeeded)
             {
