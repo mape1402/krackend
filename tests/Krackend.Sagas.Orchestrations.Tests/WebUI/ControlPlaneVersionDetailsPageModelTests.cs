@@ -19,6 +19,8 @@ using NSubstitute;
 using System.Reflection;
 using System.Text.Json;
 using System.Security.Claims;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.OrchestrationVersions;
 using Microsoft.AspNetCore.Http;
 using VersionDetailsModel = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.OrchestrationVersions.DetailsModel;
 
@@ -26,6 +28,23 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    [Fact]
+    public void TriggerPathSummaryShowsEachPathAndItsSharedNodes()
+    {
+        var first = Id.New(); var second = Id.New(); var left = Id.New(); var right = Id.New(); var shared = Id.New();
+        var graph = new TriggerPathGraphArtifact([left, right, shared], [new(left, shared), new(right, shared)], [new(first, left), new(second, right)]);
+        var paths = TriggerPathSummary.Build(graph);
+        Assert.Equal(2, paths.Count);
+        Assert.Equal(new[] { left, shared }, paths[0].Nodes);
+        Assert.Equal(new[] { right, shared }, paths[1].Nodes);
+        Assert.Equal(new[] { shared }, paths[0].SharedNodes);
+        Assert.Equal(new[] { shared }, paths[1].SharedNodes);
+        Assert.Single(paths[0].Connections);
+        Assert.Equal(left, paths[0].Connections[0].From);
+        Assert.Single(paths[1].Connections);
+        Assert.Equal(right, paths[1].Connections[0].From);
+    }
+
     [Fact]
     public async Task TriggerPathEditorSendsParsedGraphAndRejectsMalformedIds()
     {

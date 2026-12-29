@@ -1,6 +1,7 @@
 @page
 @model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.OrchestrationVersions.DetailsModel
 @using Krackend.Sagas.Orchestrations.WebUI.Roadmaps
+@using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.OrchestrationVersions
 @{
     string VersionLabel()
         => string.IsNullOrWhiteSpace(Model.SelectedVersion?.Version)
@@ -78,7 +79,27 @@
         string TriggerLabel(string id) => Model.TriggerBindings.FirstOrDefault(trigger => trigger.Id == id)?.Key ?? id;
         <section aria-label="Trigger paths">
             <h2>Trigger paths</h2>
-            <p>Trigger entries and directed stage/task connections.</p>
+            <p>Configured paths and shared nodes; these do not indicate runtime execution.</p>
+            @foreach (var path in TriggerPathSummary.Build(triggerGraph))
+            {
+                <section aria-label="Path for @TriggerLabel(path.Trigger.ToString())">
+                    <h3>@TriggerLabel(path.Trigger.ToString())</h3>
+                    <p>Entry: @NodeLabel(path.Entry.ToString())</p>
+                    <ul>
+                        @foreach (var node in path.Nodes)
+                        {
+                            <li>@NodeLabel(node.ToString())@(path.SharedNodes.Contains(node) ? " (shared)" : "")</li>
+                        }
+                    </ul>
+                    <ul>
+                        @foreach (var edge in path.Connections)
+                        {
+                            <li>@NodeLabel(edge.From.ToString()) → @NodeLabel(edge.To.ToString())</li>
+                        }
+                    </ul>
+                </section>
+            }
+            <h3>All configured connections</h3>
             <ul>
                 @foreach (var entry in triggerGraph.Entries)
                 {
