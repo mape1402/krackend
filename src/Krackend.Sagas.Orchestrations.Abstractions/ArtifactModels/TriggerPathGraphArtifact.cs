@@ -24,11 +24,19 @@ public sealed record TriggerPathGraphArtifact(
             if (gate is null) throw new ArgumentException("Normalization gate definitions cannot be null.");
             gate.Validate();
         }
+        var switches = artifact.SwitchGates ?? Array.Empty<SwitchGateArtifact>();
+        foreach (var gate in switches)
+        {
+            if (gate is null) throw new ArgumentException("Switch gate definitions cannot be null.");
+            gate.Validate();
+            if (gate.Options.Any(option => !Nodes.Contains(option.Target)))
+                throw new ArgumentException($"Switch gate '{gate.Id}' has an option targeting a node outside the graph.");
+        }
         var stages = artifact.StageDefinitions ?? Array.Empty<StageArtifact>();
         var definitions = stages.Select(stage => stage.Id)
             .Concat(stages.SelectMany(stage => stage.TaskDefinitions ?? Array.Empty<TaskArtifact>())
                 .Select(task => task.Id))
-            .Concat(gates.Select(gate => gate.Id)).ToArray();
+            .Concat(gates.Select(gate => gate.Id)).Concat(switches.Select(gate => gate.Id)).ToArray();
         var triggers = artifact.TriggerBindings ?? Array.Empty<TriggerBindingArtifact>();
         ValidateReferences(definitions, triggers.Select(trigger => (trigger.Id, trigger.IsEnabled)));
     }

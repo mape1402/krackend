@@ -20,6 +20,8 @@ public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifac
             throw new NotSupportedException("Trigger-specific graph execution is not yet supported by the runtime.");
         if (artifact.NormalizationGates is { Count: > 0 })
             throw new NotSupportedException("Normalization gate execution is not yet supported by the runtime.");
+        if (artifact.SwitchGates is { Count: > 0 })
+            throw new NotSupportedException("Switch gate execution is not yet supported by the runtime.");
 
         var migratedStages = (artifact.StageDefinitions ?? Array.Empty<StageArtifact>())
             .Select(MigrateStage)

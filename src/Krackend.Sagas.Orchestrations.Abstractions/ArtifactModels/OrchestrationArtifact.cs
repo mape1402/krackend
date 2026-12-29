@@ -94,4 +94,8 @@ public sealed record OrchestrationArtifact(
     /// <summary>Optional normalization gates; absent for existing linear artifacts.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<NormalizationGateArtifact> NormalizationGates { get; init; }
+
+    /// <summary>Optional conditional switch gates; absent for existing linear artifacts.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<SwitchGateArtifact> SwitchGates { get; init; }
 }
