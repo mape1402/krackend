@@ -1,4 +1,7 @@
 @page
+@using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design
+@using Krackend.Sagas.Orchestrations.SchemaRegistry
+@inject System.Collections.Generic.IEnumerable<Krackend.Sagas.Orchestrations.SchemaRegistry.IBackendMapLookup> BackendMaps
 @model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.OrchestrationVersions.DetailsModel
 @using Krackend.Sagas.Orchestrations.WebUI.Roadmaps
 @using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.OrchestrationVersions
@@ -14,6 +17,79 @@
 @if (!Model.CanEdit)
 {
     <div class="alert alert-secondary">This version is read-only because its status is @(Model.SelectedVersion?.Status.ToDisplayLabel()).</div>
+}
+
+@if (BackendMaps.Any())
+{
+    <details class="mb-2">
+        <summary>Look up backend ownership</summary>
+        <form data-backend-lookup action="@Url.Page(null, "BackendMap")" method="get" class="d-flex flex-wrap gap-2 align-items-end">
+            <label>Type<select class="form-select" name="kind">
+                <option value="event">Event</option><option value="command">Command</option><option value="api">API operation</option>
+            </select></label>
+            <label>Key<input class="form-control" name="key" maxlength="100" required /></label>
+            <label>Version<input class="form-control" name="version" maxlength="64" required /></label>
+            <label>Owner team<input class="form-control" name="ownerTeam" maxlength="100" required /></label>
+            <button type="submit" class="z-button z-button-primary">Look up</button>
+            <div class="w-100" role="status" aria-live="polite" data-backend-result></div>
+        </form>
+    </details>
+}
+
+@if (Model.SelectedVersion is { } selected)
+{
+    var ports = GraphInventoryEdit.Ports(selected.TriggerPathGraph, selected.NormalizationGates, selected.SwitchGates).ToArray();
+    @if (ports.Length > 0)
+    {
+        <details class="mb-2">
+            <summary>Graph contracts and ownership</summary>
+            @foreach (var port in ports)
+            {
+                var schema = port.Binding;
+                var owner = schema.BackendMap?.Entry;
+                <div class="border-bottom py-2">
+                    <strong>@port.Location</strong> · @schema.ContractKey @schema.ContractVersion
+                    @if (owner is not null)
+                    {
+                        <p>@schema.ContractKind · @owner.Target.OwnerTeam · Context @owner.Context.Key @owner.Context.Version (@owner.Context.OwnerTeam)
+                            @if (owner.Service is { } service)
+                            {
+                                <span> · Service @service.Key @service.Version (@service.OwnerTeam)</span>
+                            }
+                            else { <span> · Context-owned</span> }
+                        </p>
+                    }
+                    @if (Model.CanEdit && (BackendMaps.Any() || owner is not null))
+                    {
+                        <form method="post" asp-page-handler="GraphInventory" class="d-flex gap-2 flex-wrap">
+                            <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                            <input type="hidden" name="versionId" value="@Model.VersionId" />
+                            <input type="hidden" name="location" value="@port.Location" />
+                            <input type="hidden" name="bindingId" value="@schema.Id" />
+                            <input type="hidden" name="contractKey" value="@schema.ContractKey" />
+                            <input type="hidden" name="revision" value="@schema.ContractVersion" />
+                            <label>Payload role
+                                <select name="role" required>
+                                    <option value="">Select role</option>
+                                    @foreach (var role in new[] { SchemaContractKind.Event, SchemaContractKind.CommandRequest, SchemaContractKind.CommandResponse })
+                                    {
+                                        if (port.RequiredRole != SchemaContractKind.Unspecified && role != port.RequiredRole) continue;
+                                        <option value="@role" selected="@(role == schema.ContractKind || role == port.RequiredRole)">@role</option>
+                                    }
+                                </select>
+                            </label>
+                            <label>Owner team <input name="ownerTeam" value="@owner?.Target.OwnerTeam" maxlength="100" required /></label>
+                            <button type="submit" name="operation" value="link">Link exact version</button>
+                            @if (owner is not null)
+                            {
+                                <button type="submit" name="operation" value="unlink" formnovalidate>Remove link</button>
+                            }
+                        </form>
+                    }
+                </div>
+            }
+        </details>
+    }
 }
 
 <section class="od-designer-workspace"
@@ -349,6 +425,7 @@
 </aside>
 
 @section Scripts {
+    <script src="~/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestration-backend-map.js" asp-append-version="true"></script>
     <script src="/_content/ButterMorph.Web.Razor/buttermorph/buttermorph-host.js?v=2.1.5"></script>
     <script src="~/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestrator-buttermorph-contrast.js" asp-append-version="true"></script>
     <script src="~/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestration-designer.js" asp-append-version="true"></script>

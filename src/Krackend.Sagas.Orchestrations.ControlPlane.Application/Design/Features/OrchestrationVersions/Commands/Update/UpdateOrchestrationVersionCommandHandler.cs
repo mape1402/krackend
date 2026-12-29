@@ -32,6 +32,13 @@ public sealed class UpdateOrchestrationVersionCommandHandler : IRequestHandler<U
     {
         global::Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.OrchestrationVersion current = await _repository.GetById(PrimitiveParser.ParseId(request.Id), cancellationToken);
 
+        if (request.InventoryEdit is not null)
+        {
+            if (current.Status != OrchestrationVersionStatus.Draft || request.UpdateTriggerPathGraph || request.UpdateNormalizationGates)
+                throw new InvalidOperationException("Inventory edits require a separate draft change.");
+            request.InventoryEdit.Apply(current);
+        }
+
         if (request.UpdateTriggerPathGraph || request.UpdateNormalizationGates)
         {
             if (current.Status != OrchestrationVersionStatus.Draft)

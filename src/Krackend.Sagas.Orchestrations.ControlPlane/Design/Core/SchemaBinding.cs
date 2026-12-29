@@ -51,6 +51,10 @@ public sealed class SchemaBinding
     /// </summary>
     public string RegistryProviderKey { get; set; } = string.Empty;
 
+    /// <summary>Explicit inventory reference selected in the designer, if any.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public BackendMapBinding BackendMap { get; set; }
+
     /// <summary>
     /// Gets or sets the orchestration payload role represented by this binding.
     /// </summary>

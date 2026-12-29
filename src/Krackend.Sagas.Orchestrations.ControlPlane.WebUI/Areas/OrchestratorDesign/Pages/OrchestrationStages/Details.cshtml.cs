@@ -818,6 +818,10 @@ public sealed class DetailsModel : PageModel
         var statusCodes = isCompensation ? NewTask.CompensationHttpExpectedStatusCodes : NewTask.HttpExpectedStatusCodes;
         var hasSchemaValidation = isCompensation ? NewTask.HasCompensationHttpSchemaValidation : NewTask.HasHttpSchemaValidation;
         var contractKey = isCompensation ? NewTask.CompensationHttpSchemaContractKey : NewTask.HttpSchemaContractKey;
+        var pin = isCompensation ? NewTask.CompensationHttpBackendMap : NewTask.HttpBackendMap;
+        var version = isCompensation ? NewTask.CompensationHttpSchemaContractVersion : NewTask.HttpSchemaContractVersion;
+        if (!BackendMapBinding.Accepts(pin, "api", contractKey, version))
+            ModelState.AddModelError($"{prefix}HttpBackendMap", "Relink the inventory version or remove the link.");
         var registryProviderId = isCompensation ? NewTask.CompensationHttpSchemaRegistryProviderId : NewTask.HttpSchemaRegistryProviderId;
 
         AddRequired($"{prefix}HttpBaseUrlVariableRef", baseUrlVariable, "Capture the base URL variable.");
@@ -842,6 +846,10 @@ public sealed class DetailsModel : PageModel
         var topic = isCompensation ? NewTask.CompensationMessagingTopic : NewTask.MessagingTopic;
         var hasSchemaValidation = isCompensation ? NewTask.HasCompensationMessagingSchemaValidation : NewTask.HasMessagingSchemaValidation;
         var contractKey = isCompensation ? NewTask.CompensationMessagingSchemaContractKey : NewTask.MessagingSchemaContractKey;
+        var pin = isCompensation ? NewTask.CompensationMessagingBackendMap : NewTask.MessagingBackendMap;
+        var version = isCompensation ? NewTask.CompensationMessagingSchemaContractVersion : NewTask.MessagingSchemaContractVersion;
+        if (!BackendMapBinding.Accepts(pin, "command", contractKey, version))
+            ModelState.AddModelError($"{prefix}MessagingBackendMap", "Relink the inventory version or remove the link.");
         var registryProviderId = isCompensation ? NewTask.CompensationMessagingSchemaRegistryProviderId : NewTask.MessagingSchemaRegistryProviderId;
         var hasRequestValidation = isCompensation ? NewTask.HasCompensationMessagingRequestValidation : NewTask.HasMessagingRequestValidation;
         var requestValidationDsl = isCompensation ? NewTask.CompensationMessagingRequestValidationDsl : NewTask.MessagingRequestValidationDsl;
@@ -1003,6 +1011,7 @@ public sealed class DetailsModel : PageModel
             payload["HttpExpectedStatusCodes"] = string.Join(',', http.ExpectedStatusCodes ?? new List<int> { 200 });
             payload["HttpAllowSyncResponse"] = http.AllowSyncResponse;
             payload["HasHttpSchemaValidation"] = http.HasSchemaValidation;
+            payload["HttpBackendMap"] = http.SchemaBinding?.BackendMap?.Encode() ?? string.Empty;
             payload["HttpSchemaContractKey"] = http.SchemaBinding?.ContractKey ?? string.Empty;
             payload["HttpSchemaContractVersion"] = http.SchemaBinding?.ContractVersion.ToString() ?? "1.0.0";
             payload["HttpSchemaRegistryProviderId"] = http.SchemaBinding is null ? string.Empty : http.SchemaBinding.RegistryProviderId.ToString();
@@ -1014,6 +1023,7 @@ public sealed class DetailsModel : PageModel
             payload["MessagingRoutingScope"] = messaging.RoutingScope ?? string.Empty;
             payload["MessagingVersion"] = messaging.Version.ToString();
             payload["HasMessagingSchemaValidation"] = messaging.HasSchemaValidation;
+            payload["MessagingBackendMap"] = messaging.SchemaBinding?.BackendMap?.Encode() ?? string.Empty;
             payload["MessagingSchemaContractKey"] = messaging.SchemaBinding?.ContractKey ?? string.Empty;
             payload["MessagingSchemaContractVersion"] = messaging.SchemaBinding?.ContractVersion.ToString() ?? "1.0.0";
             payload["MessagingSchemaRegistryProviderId"] = messaging.SchemaBinding is null ? string.Empty : messaging.SchemaBinding.RegistryProviderId.ToString();
@@ -1074,6 +1084,7 @@ public sealed class DetailsModel : PageModel
                 payload["CompensationHttpExpectedStatusCodes"] = string.Join(',', compHttp.ExpectedStatusCodes ?? new List<int> { 200 });
                 payload["CompensationHttpAllowSyncResponse"] = compHttp.AllowSyncResponse;
                 payload["HasCompensationHttpSchemaValidation"] = compHttp.HasSchemaValidation;
+                payload["CompensationHttpBackendMap"] = compHttp.SchemaBinding?.BackendMap?.Encode() ?? string.Empty;
                 payload["CompensationHttpSchemaContractKey"] = compHttp.SchemaBinding?.ContractKey ?? string.Empty;
                 payload["CompensationHttpSchemaContractVersion"] = compHttp.SchemaBinding?.ContractVersion.ToString() ?? "1.0.0";
                 payload["CompensationHttpSchemaRegistryProviderId"] = compHttp.SchemaBinding is null ? string.Empty : compHttp.SchemaBinding.RegistryProviderId.ToString();
@@ -1085,6 +1096,7 @@ public sealed class DetailsModel : PageModel
                 payload["CompensationMessagingRoutingScope"] = compMsg.RoutingScope ?? string.Empty;
                 payload["CompensationMessagingVersion"] = compMsg.Version.ToString();
                 payload["HasCompensationMessagingSchemaValidation"] = compMsg.HasSchemaValidation;
+                payload["CompensationMessagingBackendMap"] = compMsg.SchemaBinding?.BackendMap?.Encode() ?? string.Empty;
                 payload["CompensationMessagingSchemaContractKey"] = compMsg.SchemaBinding?.ContractKey ?? string.Empty;
                 payload["CompensationMessagingSchemaContractVersion"] = compMsg.SchemaBinding?.ContractVersion.ToString() ?? "1.0.0";
                 payload["CompensationMessagingSchemaRegistryProviderId"] = compMsg.SchemaBinding is null ? string.Empty : compMsg.SchemaBinding.RegistryProviderId.ToString();
@@ -1401,7 +1413,7 @@ public sealed class DetailsModel : PageModel
                     SchemaContractKind.CommandRequest,
                     defaultSchemaRegistryProviderKey,
                     input.HttpSchemaStrictMode && input.HasHttpSchemaValidation,
-                    input.HasHttpSchemaValidation) : null
+                    input.HasHttpSchemaValidation, input.HttpBackendMap) : null
             },
             TaskKind.Messaging => new MessagingTaskConfiguration
             {
@@ -1425,7 +1437,7 @@ public sealed class DetailsModel : PageModel
                     SchemaContractKind.Command,
                     defaultSchemaRegistryProviderKey,
                     input.MessagingSchemaStrictMode && input.HasMessagingSchemaValidation,
-                    input.HasMessagingSchemaValidation) : null
+                    input.HasMessagingSchemaValidation, input.MessagingBackendMap) : null
             },
             TaskKind.Plugin => new PluginTaskConfiguration
             {
@@ -1458,7 +1470,7 @@ public sealed class DetailsModel : PageModel
                     SchemaContractKind.CommandRequest,
                     defaultSchemaRegistryProviderKey,
                     input.CompensationHttpSchemaStrictMode && input.HasCompensationHttpSchemaValidation,
-                    input.HasCompensationHttpSchemaValidation) : null
+                    input.HasCompensationHttpSchemaValidation, input.CompensationHttpBackendMap) : null
             },
             TaskKind.Messaging => new MessagingTaskConfiguration
             {
@@ -1482,7 +1494,7 @@ public sealed class DetailsModel : PageModel
                     SchemaContractKind.Command,
                     defaultSchemaRegistryProviderKey,
                     input.CompensationMessagingSchemaStrictMode && input.HasCompensationMessagingSchemaValidation,
-                    input.HasCompensationMessagingSchemaValidation) : null
+                    input.HasCompensationMessagingSchemaValidation, input.CompensationMessagingBackendMap) : null
             },
             TaskKind.Plugin => new PluginTaskConfiguration
             {
@@ -1723,7 +1735,8 @@ public sealed class DetailsModel : PageModel
         SchemaContractKind contractKind,
         string defaultSchemaRegistryProviderKey,
         bool strictMode,
-        bool isValidationEnabled = true)
+        bool isValidationEnabled = true,
+        string backendMap = "")
     {
         return new SchemaBinding
         {
@@ -1731,6 +1744,7 @@ public sealed class DetailsModel : PageModel
             ElementType = elementType,
             ElementId = Id.New(),
             ContractId = Id.New(),
+            BackendMap = BackendMapBinding.Decode(backendMap),
             ContractKey = contractKey.Trim(),
             ContractVersion = ParseSemanticVersion(contractVersion, new SemanticVersion(1, 0, 0)),
             RegistryProviderId = ParseId(registryProviderId),
@@ -1806,6 +1820,7 @@ public sealed class DetailsModel : PageModel
 
         public bool HasHttpSchemaValidation { get; set; }
 
+        public string HttpBackendMap { get; set; } = string.Empty;
         public string HttpSchemaContractKey { get; set; } = string.Empty;
 
         [RegularExpression(@"^\d+\.\d+\.\d+$", ErrorMessage = "Use semantic version format, for example 1.0.0.")]
@@ -1826,6 +1841,7 @@ public sealed class DetailsModel : PageModel
 
         public bool HasMessagingSchemaValidation { get; set; }
 
+        public string MessagingBackendMap { get; set; } = string.Empty;
         public string MessagingSchemaContractKey { get; set; } = string.Empty;
 
         [RegularExpression(@"^\d+\.\d+\.\d+$", ErrorMessage = "Use semantic version format, for example 1.0.0.")]
@@ -1913,6 +1929,7 @@ public sealed class DetailsModel : PageModel
 
         public bool HasCompensationHttpSchemaValidation { get; set; }
 
+        public string CompensationHttpBackendMap { get; set; } = string.Empty;
         public string CompensationHttpSchemaContractKey { get; set; } = string.Empty;
 
         [RegularExpression(@"^\d+\.\d+\.\d+$", ErrorMessage = "Use semantic version format, for example 1.0.0.")]
@@ -1933,6 +1950,7 @@ public sealed class DetailsModel : PageModel
 
         public bool HasCompensationMessagingSchemaValidation { get; set; }
 
+        public string CompensationMessagingBackendMap { get; set; } = string.Empty;
         public string CompensationMessagingSchemaContractKey { get; set; } = string.Empty;
 
         [RegularExpression(@"^\d+\.\d+\.\d+$", ErrorMessage = "Use semantic version format, for example 1.0.0.")]

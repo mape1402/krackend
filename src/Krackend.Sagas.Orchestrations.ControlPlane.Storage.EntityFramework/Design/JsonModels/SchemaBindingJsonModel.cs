@@ -42,6 +42,10 @@ public sealed class SchemaBindingJsonModel
     /// Gets or sets registry provider key.
     /// </summary>
     public string RegistryProviderKey { get; set; }
+
+    /// <summary>Versioned inventory reference for linked nodes.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BackendMapBinding BackendMap { get; set; }
     /// <summary>
     /// Gets or sets contract kind.
     /// </summary>
