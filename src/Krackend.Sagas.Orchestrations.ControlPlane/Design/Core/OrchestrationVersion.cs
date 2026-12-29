@@ -1,6 +1,7 @@
 namespace Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 
 /// <summary>
 /// Represents a versioned and deployable snapshot of an orchestration definition.
@@ -68,6 +69,9 @@ public sealed class OrchestrationVersion
     /// Gets or sets the optional independent compensation graph.
     /// </summary>
     public CompensationPlanDefinition CompensationPlan { get; set; }
+
+    /// <summary>Gets or sets optional trigger-specific stage and task paths.</summary>
+    public TriggerPathGraphArtifact TriggerPathGraph { get; set; }
 
     /// <summary>
     /// Gets or sets variable definitions.

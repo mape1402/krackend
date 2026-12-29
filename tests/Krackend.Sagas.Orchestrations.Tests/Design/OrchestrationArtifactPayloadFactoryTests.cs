@@ -18,6 +18,24 @@ namespace Krackend.Sagas.Orchestrations.Tests.Design;
 
 public sealed class OrchestrationArtifactPayloadFactoryTests
 {
+    [Fact]
+    public void CreatePayloadJson_IncludesValidTriggerPathAndRejectsUnknownNodes()
+    {
+        var definition = CreateDefinition();
+        var version = CreateVersion(definition.Id);
+        var trigger = version.TriggerBindings.Single();
+        var stage = version.StageDefinitions.Single();
+        version.TriggerPathGraph = new TriggerPathGraphArtifact([stage.Id], [], [new(trigger.Id, stage.Id)]);
+        var factory = new OrchestrationArtifactPayloadFactory();
+
+        var payload = JsonNode.Parse(factory.CreatePayloadJson(definition, version))!;
+        Assert.NotNull(payload["TriggerPathGraph"]);
+        Assert.Single(payload["TriggerPathGraph"]!["Entries"]!.AsArray());
+
+        version.TriggerPathGraph = new TriggerPathGraphArtifact([Id.New()], [], [new(trigger.Id, Id.New())]);
+        Assert.Throws<ArgumentException>(() => factory.CreatePayloadJson(definition, version));
+    }
+
     [Theory]
     [InlineData(OrchestrationVersionReviewOperation.Deprecate, "deprecate")]
     [InlineData(OrchestrationVersionReviewOperation.Archive, "archive")]

@@ -51,12 +51,14 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             MaxInstanceDurationSeconds = version.MaxInstanceDurationSeconds,
             IdleDurationSeconds = version.IdleDurationSeconds,
             CompensationPlan = CreateCompensationPlanArtifact(version.CompensationPlan),
+            TriggerPathGraph = version.TriggerPathGraph,
             MetadataDescriptors = (version.MetadataDescriptors ?? [])
                 .OrderBy(x => x.Key, StringComparer.Ordinal)
                 .Select(MapMetadataDescriptor)
                 .ToArray()
         };
 
+        artifact.TriggerPathGraph?.ValidateReferences(artifact);
         return JsonSerializer.Serialize(artifact);
     }
 
