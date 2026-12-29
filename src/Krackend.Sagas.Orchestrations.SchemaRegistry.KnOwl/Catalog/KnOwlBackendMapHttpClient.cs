@@ -14,7 +14,7 @@ public sealed class KnOwlBackendMapHttpClient(HttpClient client, IKnOwlControlPl
     /// <inheritdoc />
     public async Task<KnOwlBackendMapDocument?> GetExactAsync(string kind, string key, string version, string ownerTeam, CancellationToken cancellationToken = default)
     {
-        var kindId = kind switch { "service" => 1, "api" => 3, "event" => 5, "command" => 6, "orchestration" => 7, "capability" => 2, _ => -1 };
+        var kindId = KindId(kind);
         if (kindId < 0 || !Valid(key, 100) || !Valid(version, 64) || !Valid(ownerTeam, 100))
             throw new ArgumentException("An exact supported kind, key, version and owner are required.");
         var path = $"api/v1/control-plane/registry/map/{Uri.EscapeDataString(kind)}/{Uri.EscapeDataString(key)}/versions/{Uri.EscapeDataString(version)}?ownerTeam={Uri.EscapeDataString(ownerTeam)}";
@@ -41,6 +41,44 @@ public sealed class KnOwlBackendMapHttpClient(HttpClient client, IKnOwlControlPl
             throw new InvalidOperationException("The KnOwl map contains a dangling or inconsistent relationship.");
         return graph;
     }
+
+    /// <inheritdoc />
+    public async Task<KnOwlRuntimeLineageReconciliation?> ReconcileAsync(string kind, string key, string version, string ownerTeam,
+        IReadOnlyList<KnOwlBackendMapEdge> observations, CancellationToken cancellationToken = default)
+    {
+        var kindId = KindId(kind);
+        if (kindId < 0 || !Valid(key, 100) || !Valid(version, 64) || !Valid(ownerTeam, 100))
+            throw new ArgumentException("An exact supported kind, key, version and owner are required.");
+        ArgumentNullException.ThrowIfNull(observations);
+        if (observations.Any(edge => !ValidEdge(edge)))
+            throw new ArgumentException("Each observation needs explicit identities and a supported relationship.");
+        var expected = observations.ToHashSet();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "api/v1/control-plane/registry/map/reconcile")
+        {
+            Content = JsonContent.Create(new { Query = new { Kind = kindId, Key = key, VersionNumber = version, OwnerTeam = ownerTeam }, Observations = observations })
+        };
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        await _configurator.ConfigureAsync(request, cancellationToken);
+        using var response = await _client.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        if (response.StatusCode == HttpStatusCode.Conflict) throw new InvalidOperationException("The KnOwl map contains an ambiguous or unresolved version or owner.");
+        response.EnsureSuccessStatusCode();
+        if (response.Content.Headers.ContentType?.MediaType is not { } media || !media.Contains("json", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The KnOwl map returned non-JSON content.");
+        var result = await response.Content.ReadFromJsonAsync<KnOwlRuntimeLineageReconciliation>(cancellationToken);
+        if (result?.Matched is null || result.Drift is null || result.Matched.Any(edge => !ValidEdge(edge)) ||
+            result.Drift.Any(item => item is null || !ValidEdge(item.Observation) || item.Reasons is null || item.Reasons.Count == 0 || item.Reasons.Any(reason => reason is < 0 or > 3)))
+            throw new InvalidOperationException("The KnOwl map returned an invalid reconciliation.");
+        var returned = result.Matched.Concat(result.Drift.Select(item => item.Observation)).ToArray();
+        if (returned.Length != expected.Count || returned.Distinct().Count() != returned.Length || returned.Any(edge => !expected.Contains(edge)))
+            throw new InvalidOperationException("The KnOwl map returned inconsistent observations.");
+        return result;
+    }
+
+    private static int KindId(string? kind) => kind switch { "service" => 1, "api" => 3, "event" => 5, "command" => 6, "orchestration" => 7, "capability" => 2, _ => -1 };
+    private static bool ValidEdge(KnOwlBackendMapEdge? edge) => edge?.From is not null && edge.To is not null && edge.From.Id != Guid.Empty && edge.To.Id != Guid.Empty &&
+        edge.From.Kind is >= 0 and <= 7 && edge.To.Kind is >= 0 and <= 7 && edge.Relation is >= 0 and <= 6 &&
+        (edge.Relation != 6 || (edge.From.Kind == 7 && edge.To.Kind == 7));
 
     private static bool Valid(string? value, int maximum) => !string.IsNullOrWhiteSpace(value) && value.Length <= maximum && value == value.Trim();
 }

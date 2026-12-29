@@ -6,4 +6,8 @@ public interface IKnOwlBackendMapClient
 {
     /// <summary>Returns null only for a missing exact version; other failures remain explicit.</summary>
     Task<KnOwlBackendMapDocument?> GetExactAsync(string kind, string key, string version, string ownerTeam, CancellationToken cancellationToken = default);
+
+    /// <summary>Compares explicit observations without changing the designed map; null means the exact root is missing.</summary>
+    Task<KnOwlRuntimeLineageReconciliation?> ReconcileAsync(string kind, string key, string version, string ownerTeam,
+        IReadOnlyList<KnOwlBackendMapEdge> observations, CancellationToken cancellationToken = default);
 }
