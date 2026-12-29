@@ -3,6 +3,10 @@ using System.Text;
 using System.Text.Json;
 using Krackend.Sagas.Orchestrations.ControlPlane.Auditing;
 using Krackend.Sagas.Orchestrations.ControlPlane.Api;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
+using Krackend.Sagas.Orchestrations.ControlPlane.Security.Storage;
 using CPDesign = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using CPSecurity = Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
 using Microsoft.AspNetCore.Builder;
@@ -19,9 +23,10 @@ public sealed class ControlPlaneRouteIdAuditTests
     [Fact]
     public async Task OwnershipTransferAuditsTheOrchestrationBeforeAndAfter()
     {
+        const string orchestrationId = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
         var store = Substitute.For<IOperationAuditStore>();
         var references = Substitute.For<IOperationAuditResourceReferenceProvider>();
-        references.ReadAsync("orchestrations", "route", Arg.Any<CancellationToken>())
+        references.ReadAsync("orchestrations", orchestrationId, Arg.Any<CancellationToken>())
             .Returns(new OperationAuditResourceReference("sha256:before", null, null),
                 new OperationAuditResourceReference("sha256:after", null, null));
         var definitions = Substitute.For<CPDesign.IOrchestrationApplicationService>();
@@ -32,6 +37,13 @@ public sealed class ControlPlaneRouteIdAuditTests
         builder.Services.AddSingleton(store);
         builder.Services.AddSingleton(references);
         builder.Services.AddSingleton(definitions);
+        builder.Services.AddKrackendControlPlaneOwnership();
+        var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
+        adapter.CanAsync(Arg.Any<KrackendAuthorizationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(true));
+        builder.Services.AddSingleton(adapter);
+        builder.Services.AddSingleton(Substitute.For<IOrchestrationDefinitionRepository>());
+        builder.Services.AddSingleton(Substitute.For<ITeamMemberRepository>());
         await using var app = builder.Build();
         app.Use(async (http, next) =>
         {
@@ -42,20 +54,20 @@ public sealed class ControlPlaneRouteIdAuditTests
         await app.StartAsync();
 
         using var client = app.GetTestClient();
-        using var response = await client.PostAsync("/api/control/design/orchestrations/route/owner-team",
+        using var response = await client.PostAsync($"/api/control/design/orchestrations/{orchestrationId}/owner-team",
             new StringContent(JsonSerializer.Serialize(new { ownerTeamId = "01ARZ3NDEKTSV4RRFFQ69G5FAV", actor = "forged" }),
                 Encoding.UTF8, "application/json"));
 
         Assert.True(response.IsSuccessStatusCode, $"HTTP {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
         await definitions.Received(1).TransferOwnership(
             Arg.Is<CPDesign.TransferOrchestrationOwnershipCommand>(command =>
-                command.Id == "route" && command.Actor == "operator"), Arg.Any<CancellationToken>());
+                command.Id == orchestrationId && command.Actor == "operator"), Arg.Any<CancellationToken>());
         var call = Assert.Single(store.ReceivedCalls().Where(item =>
             item.GetMethodInfo().Name == nameof(IOperationAuditStore.AppendAsync)));
         var audit = Assert.IsType<OperationAuditEvent>(call.GetArguments()[0]);
         Assert.Equal("ownership", audit.Action);
         Assert.Equal("orchestrations", audit.ResourceType);
-        Assert.Equal("route", audit.ResourceId);
+        Assert.Equal(orchestrationId, audit.ResourceId);
         Assert.Equal("sha256:before", audit.BeforeReference);
         Assert.Equal("sha256:after", audit.AfterReference);
     }

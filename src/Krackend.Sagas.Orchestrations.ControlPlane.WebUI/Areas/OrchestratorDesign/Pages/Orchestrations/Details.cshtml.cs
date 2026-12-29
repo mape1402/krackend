@@ -213,6 +213,12 @@ public sealed class DetailsModel : PageModel
         if (!await MayAsync("edit", cancellationToken)) return StatusCode(403);
         if (request is null || string.IsNullOrWhiteSpace(request.OrchestrationId) ||
             string.IsNullOrWhiteSpace(request.VersionId)) return BadRequest();
+        if (!string.IsNullOrWhiteSpace(OrchestrationId) &&
+            !string.Equals(OrchestrationId, request.OrchestrationId, StringComparison.Ordinal))
+            return NotFound();
+        if (_ownership is not null &&
+            !await _ownership.CanAsync(User, "edit", request.OrchestrationId, cancellationToken))
+            return NotFound();
         var current = await _versionService.GetById(
             new GetOrchestrationVersionByIdQuery(request.VersionId), cancellationToken);
         if (current is null || !string.Equals(current.OrchestrationDefinitionId, request.OrchestrationId, StringComparison.Ordinal))

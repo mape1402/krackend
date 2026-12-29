@@ -20,7 +20,7 @@ public sealed class SecurityMemberAuthorizationFilter : IAsyncPageFilter
     public async Task OnPageHandlerExecutionAsync(PageHandlerExecutingContext context, PageHandlerExecutionDelegate next)
     {
         if (_authorization is null || context.HandlerMethod?.Name is not
-            ("OnPostAddMemberAsync" or "OnPostRemoveMemberAsync"))
+            ("AddMember" or "RemoveMember"))
         {
             await next();
             return;

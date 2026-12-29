@@ -87,6 +87,9 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<IIdentityAuditSource, WolfAuthIdentityAuditSource>();
         services.TryAddScoped<IKrackendSubjectIdentityResolver, WolfAuthKrackendSubjectIdentityResolver>();
         services.AddKrackendAuthorization();
+        if (services.Any(descriptor => descriptor.ServiceType ==
+            typeof(Krackend.Sagas.Orchestrations.ControlPlane.Application.Design.IOrchestrationApplicationService)))
+            services.AddKrackendControlPlaneOwnership();
         services.TryAddScoped<IKrackendAuthorizationAdapter, WolfAuthKrackendAuthorizationAdapter>();
         services.TryAddSingleton<IOrchestratorWebUIAuthenticationRegistration, KrackendWebUIAuthenticationRegistration>();
         services.AddAuthorization(options =>

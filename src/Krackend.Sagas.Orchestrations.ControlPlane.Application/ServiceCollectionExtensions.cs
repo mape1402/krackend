@@ -1,5 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Auditing;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 using Pelican.Mediator;
 using DesignApplicationServices = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design.ServiceCollectionExtensions;
 using DistributionApplicationServices = Krackend.Sagas.Orchestrations.ControlPlane.Application.Distribution.ServiceCollectionExtensions;
@@ -23,6 +25,8 @@ public static class ServiceCollectionExtensions
         DistributionApplicationServices.AddOrchestratorDistributionApplication(services);
         SecurityApplicationServices.AddOrchestratorSecurityApplication(services);
         services.AddHttpContextAccessor();
+        if (services.Any(descriptor => descriptor.ServiceType == typeof(KrackendAuthorizationService)))
+            services.AddKrackendControlPlaneOwnership();
         return services;
     }
 }

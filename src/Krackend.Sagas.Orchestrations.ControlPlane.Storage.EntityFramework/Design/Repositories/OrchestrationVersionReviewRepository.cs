@@ -105,6 +105,20 @@ public sealed class OrchestrationVersionReviewRepository : IOrchestrationVersion
     public async Task<PagedResult<OrchestrationVersionReview>> Search(
         PagedSettings pagedSettings, string search, string sort, bool descending,
         CancellationToken cancellationToken = default)
+        => await SearchCore(pagedSettings, search, sort, descending, null, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PagedResult<OrchestrationVersionReview>> SearchVisible(
+        PagedSettings pagedSettings, string search, string sort, bool descending,
+        IReadOnlyCollection<Id> ownerTeamIds, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(ownerTeamIds);
+        return await SearchCore(pagedSettings, search, sort, descending, ownerTeamIds, cancellationToken);
+    }
+
+    private async Task<PagedResult<OrchestrationVersionReview>> SearchCore(
+        PagedSettings pagedSettings, string search, string sort, bool descending,
+        IReadOnlyCollection<Id> ownerTeamIds, CancellationToken cancellationToken)
     {
         var pageNumber = Math.Max(1, pagedSettings?.PageNumber ?? 1);
         var pageSize = Math.Clamp(pagedSettings?.PageSize ?? 25, 1, 100);
@@ -116,6 +130,12 @@ public sealed class OrchestrationVersionReviewRepository : IOrchestrationVersion
                         on version.OrchestrationDefinitionId equals definition.Id into definitions
                     from definition in definitions.DefaultIfEmpty()
                     select new { Review = review, Version = version, Definition = definition };
+
+        if (ownerTeamIds is not null)
+        {
+            query = query.Where(x => x.Definition != null && x.Definition.OwnerTeamId.HasValue &&
+                ownerTeamIds.Contains(x.Definition.OwnerTeamId.Value));
+        }
 
         if (!string.IsNullOrWhiteSpace(search))
         {

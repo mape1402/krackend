@@ -1,9 +1,13 @@
 using System.Reflection;
+using System.Security.Claims;
 using System.Text;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
 using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
+using Krackend.Sagas.Orchestrations.ControlPlane.Security.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -515,6 +519,83 @@ public sealed class ControlPlaneOrchestrationsPageModelTests
         Assert.IsType<BadRequestObjectResult>(await page.OnPostSaveVersionPropertiesAsync(request, CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task VersionPropertiesSaveRejectsUnownedOrMismatchedPageParent(bool isOwner, bool mismatchedPage)
+    {
+        var fixture = new Fixture();
+        var orchestrationId = Id.New();
+        var ownerTeamId = Id.New();
+        var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
+        adapter.CanAsync(Arg.Any<KrackendAuthorizationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => ValueTask.FromResult(call.Arg<KrackendAuthorizationRequest>().Permission == "krackend.edit"));
+        var authorization = new KrackendAuthorizationService(adapter);
+        var definitions = Substitute.For<IOrchestrationDefinitionRepository>();
+        definitions.GetById(orchestrationId, Arg.Any<CancellationToken>())
+            .Returns(new OrchestrationDefinition { Id = orchestrationId, Key = "orders", Name = "Orders",
+                CreatedBy = "creator", OwnerTeamId = ownerTeamId });
+        var members = Substitute.For<ITeamMemberRepository>();
+        members.Exists(ownerTeamId, "subject", Arg.Any<CancellationToken>()).Returns(isOwner);
+        var ownership = new KrackendOrchestrationOwnershipService(authorization,
+            new ClaimsKrackendSubjectIdentityResolver(), members, definitions);
+        fixture.VersionService.GetById(Arg.Any<GetOrchestrationVersionByIdQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new OrchestrationVersionModel { Id = "version-1", OrchestrationDefinitionId = orchestrationId.ToString(),
+                Status = OrchestrationVersionStatus.Draft });
+        var page = fixture.CreateDetailsPage(authorization, ownership);
+        page.PageContext = new PageContext { HttpContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("oid", "subject")], "test"))
+        } };
+        if (mismatchedPage) page.OrchestrationId = Id.New().ToString();
+
+        var result = await page.OnPostSaveVersionPropertiesAsync(new OrchestrationDetailsPageModel.SaveVersionPropertiesRequest
+        {
+            OrchestrationId = orchestrationId.ToString(), VersionId = "version-1", IdleDurationSeconds = 1
+        });
+
+        Assert.IsType<NotFoundResult>(result);
+        await fixture.VersionService.DidNotReceive().Update(
+            Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task VersionPropertiesSaveUsesBodyParentWhenPageIdIsMissing()
+    {
+        var fixture = new Fixture();
+        var orchestrationId = Id.New();
+        var ownerTeamId = Id.New();
+        var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
+        adapter.CanAsync(Arg.Any<KrackendAuthorizationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => ValueTask.FromResult(call.Arg<KrackendAuthorizationRequest>().Permission == "krackend.edit"));
+        var authorization = new KrackendAuthorizationService(adapter);
+        var definitions = Substitute.For<IOrchestrationDefinitionRepository>();
+        definitions.GetById(orchestrationId, Arg.Any<CancellationToken>())
+            .Returns(new OrchestrationDefinition { Id = orchestrationId, Key = "orders", Name = "Orders",
+                CreatedBy = "creator", OwnerTeamId = ownerTeamId });
+        var members = Substitute.For<ITeamMemberRepository>();
+        members.Exists(ownerTeamId, "subject", Arg.Any<CancellationToken>()).Returns(true);
+        var ownership = new KrackendOrchestrationOwnershipService(authorization,
+            new ClaimsKrackendSubjectIdentityResolver(), members, definitions);
+        fixture.VersionService.GetById(Arg.Any<GetOrchestrationVersionByIdQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new OrchestrationVersionModel { Id = "version-1", OrchestrationDefinitionId = orchestrationId.ToString(),
+                Status = OrchestrationVersionStatus.Draft });
+        var page = fixture.CreateDetailsPage(authorization, ownership);
+        page.PageContext = new PageContext { HttpContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("oid", "subject")], "test"))
+        } };
+
+        var result = await page.OnPostSaveVersionPropertiesAsync(new OrchestrationDetailsPageModel.SaveVersionPropertiesRequest
+        {
+            OrchestrationId = orchestrationId.ToString(), VersionId = "version-1", IdleDurationSeconds = 1
+        });
+
+        Assert.IsType<JsonResult>(result);
+        await fixture.VersionService.Received(1).Update(
+            Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task DetailsVersionPropertiesLoadsAuthoritativeRoadmapCountsOnDemand()
     {
@@ -694,7 +775,9 @@ public sealed class ControlPlaneOrchestrationsPageModelTests
         public CreateOrchestrationPageModel CreateCreatePage()
             => new(OrchestrationService, DomainService, TeamService);
 
-        public OrchestrationDetailsPageModel CreateDetailsPage()
-            => new(OrchestrationService, VersionService, ReviewService, PackageService, StageService, TaskService, TriggerService);
+        public OrchestrationDetailsPageModel CreateDetailsPage(
+            KrackendAuthorizationService authorization = null, KrackendOrchestrationOwnershipService ownership = null)
+            => new(OrchestrationService, VersionService, ReviewService, PackageService, StageService, TaskService, TriggerService,
+                authorization, ownership);
     }
 }

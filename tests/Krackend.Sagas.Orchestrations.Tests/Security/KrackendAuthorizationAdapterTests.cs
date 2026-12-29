@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using WolfAuth;
+using Microsoft.AspNetCore.Builder;
 
 namespace Krackend.Sagas.Orchestrations.Tests.Security;
 
@@ -18,6 +19,56 @@ public sealed class KrackendAuthorizationAdapterTests
 {
     private static readonly ClaimsPrincipal Principal = new(new ClaimsIdentity(
         [new Claim(ClaimTypes.NameIdentifier, "subject-1")], "test"));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RuntimeOnlyHostValidatesWithoutControlPlaneOwnershipRepositories(bool withWolfAuth)
+    {
+        var services = WebApplication.CreateBuilder().Services;
+        if (withWolfAuth)
+        {
+            services.AddSingleton(Substitute.For<IWolfAuthSubjectResolver>());
+            services.AddSingleton(Substitute.For<IWolfAuthEvaluator>());
+            services.UseWolfAuth();
+        }
+        else
+            services.AddKrackendAuthorization();
+
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true, ValidateScopes = true
+        });
+        using var scope = provider.CreateScope();
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<KrackendAuthorizationService>());
+        Assert.Null(scope.ServiceProvider.GetService<KrackendOrchestrationOwnershipService>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ControlPlaneHostValidatesWithExplicitOwnershipWiring(bool withWolfAuth)
+    {
+        var services = WebApplication.CreateBuilder().Services;
+        services.AddSingleton(Substitute.For<ITeamMemberRepository>());
+        services.AddSingleton(Substitute.For<IOrchestrationDefinitionRepository>());
+        if (withWolfAuth)
+        {
+            services.AddSingleton(Substitute.For<IWolfAuthSubjectResolver>());
+            services.AddSingleton(Substitute.For<IWolfAuthEvaluator>());
+            services.UseWolfAuth();
+        }
+        else
+            services.AddSingleton(Substitute.For<IKrackendAuthorizationAdapter>());
+        services.AddKrackendControlPlaneOwnership();
+
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true, ValidateScopes = true
+        });
+        using var scope = provider.CreateScope();
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<KrackendOrchestrationOwnershipService>());
+    }
 
     [Fact]
     public void ReviewerRoleAloneHasApprovePermission()

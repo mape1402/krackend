@@ -14,6 +14,14 @@ public static class KrackendAuthorizationServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddScoped<KrackendAuthorizationService>();
         services.TryAddScoped<IKrackendSubjectIdentityResolver, ClaimsKrackendSubjectIdentityResolver>();
+        return services;
+    }
+
+    /// <summary>Registers owner-team checks only for a Control Plane host with its repositories.</summary>
+    public static IServiceCollection AddKrackendControlPlaneOwnership(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.AddKrackendAuthorization();
         services.TryAddScoped<KrackendOrchestrationOwnershipService>();
         return services;
     }

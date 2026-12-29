@@ -1,4 +1,10 @@
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
+using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
+using Krackend.Sagas.Orchestrations.ControlPlane.Security.Storage;
+using System.Security.Claims;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
@@ -12,6 +18,38 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneReviewsIndexPageModelTests
 {
+    [Fact]
+    public async Task ListForwardsVisibleOwnerTeamsBeforePagingAndTotals()
+    {
+        var teamId = Id.New();
+        var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
+        adapter.CanAsync(Arg.Any<KrackendAuthorizationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => ValueTask.FromResult(call.Arg<KrackendAuthorizationRequest>().Permission == "krackend.view"));
+        var members = Substitute.For<ITeamMemberRepository>();
+        members.GetTeamIdsByExternalUserId("subject", Arg.Any<CancellationToken>())
+            .Returns(new Id[] { teamId });
+        var ownership = new KrackendOrchestrationOwnershipService(new KrackendAuthorizationService(adapter),
+            new ClaimsKrackendSubjectIdentityResolver(), members, Substitute.For<IOrchestrationDefinitionRepository>());
+        var reviews = Substitute.For<IOrchestrationVersionReviewApplicationService>();
+        reviews.GetAll(Arg.Any<GetAllOrchestrationVersionReviewsQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ApplicationPagedResult<OrchestrationVersionReviewModel>(1, 1, 0, 25, []));
+        var page = CreatePage(reviews, Substitute.For<IOrchestrationVersionApplicationService>(),
+            Substitute.For<IOrchestrationApplicationService>(), ownership);
+        page.PageContext = new Microsoft.AspNetCore.Mvc.RazorPages.PageContext { HttpContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("oid", "subject")], "test"))
+        } };
+
+        var result = Assert.IsType<JsonResult>(await page.OnGetListAsync());
+
+        await reviews.Received(1).GetAll(Arg.Is<GetAllOrchestrationVersionReviewsQuery>(query =>
+            query.VisibleOwnerTeamIds != null && query.VisibleOwnerTeamIds.Count == 1 &&
+            query.VisibleOwnerTeamIds.Contains(teamId)), Arg.Any<CancellationToken>());
+        var json = System.Text.Json.JsonSerializer.Serialize(result.Value);
+        Assert.Contains("\"totalCount\":0", json);
+        Assert.Contains("\"hasMore\":false", json);
+    }
+
     [Fact]
     public async Task ListLoadsOnlyRequestedPageAndForwardsSearchAndSort()
     {
@@ -86,12 +124,13 @@ public sealed class ControlPlaneReviewsIndexPageModelTests
     }
 
     private static ReviewsIndexModel CreatePage(IOrchestrationVersionReviewApplicationService reviews,
-        IOrchestrationVersionApplicationService versions, IOrchestrationApplicationService orchestrations)
+        IOrchestrationVersionApplicationService versions, IOrchestrationApplicationService orchestrations,
+        KrackendOrchestrationOwnershipService ownership = null)
     {
         var url = Substitute.For<IUrlHelper>();
         url.ActionContext.Returns(new ActionContext(new DefaultHttpContext(), new RouteData(), new ActionDescriptor()));
         url.RouteUrl(Arg.Any<UrlRouteContext>()).Returns("/reviews/review-1");
-        return new ReviewsIndexModel(reviews, versions, orchestrations) { Url = url };
+        return new ReviewsIndexModel(reviews, versions, orchestrations, ownership) { Url = url };
     }
 
     private static OrchestrationVersionReviewModel CreateReview() => new()

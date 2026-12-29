@@ -311,7 +311,12 @@ public static class EndpointRouteBuilderExtensions
             CancellationToken cancellationToken) =>
         {
             var ownership = http.RequestServices.GetService<KrackendOrchestrationOwnershipService>();
-            if (ownership is not null && !await ownership.CanAsync(http.User, "edit", orchestrationId, cancellationToken))
+            if (ownership is null || http.RequestServices.GetService<IOperationAuditStore>() is null ||
+                http.RequestServices.GetService<IOperationAuditResourceReferenceProvider>() is null)
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            if (user.Identities.All(identity => !identity.IsAuthenticated))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            if (!await ownership.CanAsync(http.User, "edit", orchestrationId, cancellationToken))
                 return Results.NotFound();
             if (request is null || !Ulid.TryParse(request.OwnerTeamId, out _))
                 return ApiEndpointResults.BadRequest("A valid destination owner team is required.");

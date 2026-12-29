@@ -18,12 +18,22 @@ Register a host implementation before mapping the Control Plane API:
 ```csharp
 builder.Services.AddKrackendAuthorization();
 builder.Services.AddScoped<IKrackendAuthorizationAdapter, HostAuthorizationAdapter>();
+builder.Services.AddKrackendControlPlaneOwnership(); // Control Plane hosts after registering team and definition repositories
 ```
 
 The host adapter owns identity mapping, permission grants, resource ownership,
 denial and production configuration. It should deny unknown permissions and
 unknown resources without exposing resource details. Authentication alone is
 not an authorization decision.
+
+Runtime-only hosts register `AddKrackendAuthorization` or `UseWolfAuth` without
+Control Plane ownership. The full `AddOrchestratorControlPlaneApplication`
+composition and `UseWolfAuth` wire ownership when both are present, regardless
+of registration order. Manually composed Control Plane hosts call
+`AddKrackendControlPlaneOwnership` after registering the required repositories.
+Protected design routes fail closed if ownership wiring is missing. The new
+owner-team transfer route also requires the operation audit store and resource
+reference provider, plus an authenticated actor.
 
 ## WolfAuth adapter
 

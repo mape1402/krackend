@@ -33,6 +33,12 @@ public interface IOrchestrationVersionReviewRepository
         CancellationToken cancellationToken = default)
         => throw new NotSupportedException("The configured review storage does not support catalog search.");
 
+    /// <summary>Filters lifecycle reviews by visible owner teams before searching, counting and paging.</summary>
+    Task<PagedResult<OrchestrationVersionReview>> SearchVisible(
+        PagedSettings pagedSettings, string search, string sort, bool descending,
+        IReadOnlyCollection<Id> ownerTeamIds, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("The configured review storage does not support owner-scoped catalog search.");
+
     /// <summary>Persists changes to a review request.</summary>
     Task Update(OrchestrationVersionReview review, CancellationToken cancellationToken = default);
 }

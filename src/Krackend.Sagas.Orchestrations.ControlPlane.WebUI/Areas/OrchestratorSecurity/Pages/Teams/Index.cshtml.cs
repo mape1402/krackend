@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
 using Krackend.Sagas.Orchestrations.WebUI.Shell.Authentication;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Security.Authorization;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Security.Areas.OrchestratorSecurity.Pages.Teams;
 
@@ -14,15 +15,20 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Security.Areas.Orches
 public sealed class IndexModel : PageModel
 {
     private readonly ITeamApplicationService _service;
+    private readonly KrackendAuthorizationService _authorization;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="IndexModel"/> class.
     /// </summary>
     /// <param name="service">Team interaction service.</param>
-    public IndexModel(ITeamApplicationService service)
+    public IndexModel(ITeamApplicationService service, KrackendAuthorizationService authorization = null)
     {
         _service = service ?? throw new ArgumentNullException(nameof(service));
+        _authorization = authorization;
     }
+
+    /// <summary>Gets whether the current actor may change owner-team membership.</summary>
+    public bool CanManageMembers { get; private set; }
 
     /// <summary>
     /// Gets current team members loaded for modal.
@@ -233,6 +239,8 @@ public sealed class IndexModel : PageModel
 
     private async Task LoadAsync(CancellationToken cancellationToken)
     {
+        CanManageMembers = _authorization is null || await _authorization.CanAsync(
+            new KrackendAuthorizationRequest(User, KrackendPermissionCatalog.OwnershipBypassKey), cancellationToken);
         if (!string.IsNullOrWhiteSpace(TeamId))
         {
             TeamMembers = (await _service.SearchMembers(new SearchTeamMembersQuery(TeamId, 1, 25, string.Empty), cancellationToken)).Rows.ToArray();

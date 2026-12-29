@@ -15,8 +15,8 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 public sealed class SecurityMemberAuthorizationFilterTests
 {
     [Theory]
-    [InlineData("OnPostAddMemberAsync")]
-    [InlineData("OnPostRemoveMemberAsync")]
+    [InlineData("AddMember")]
+    [InlineData("RemoveMember")]
     public async Task MembershipHandlerRejectsActorWithoutBypassGrant(string handlerName)
     {
         var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
