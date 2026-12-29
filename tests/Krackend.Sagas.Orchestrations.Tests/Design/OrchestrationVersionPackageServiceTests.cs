@@ -15,13 +15,13 @@ namespace Krackend.Sagas.Orchestrations.Tests.Design;
 public sealed class OrchestrationVersionPackageServiceTests
 {
     [Fact]
-    public async Task ImportRejectsSwitchGatesUntilTheyCanBeRemapped()
+    public async Task ImportRejectsSwitchGatesWithoutAGraph()
     {
         var service = CreateService();
         var inspection = service.Inspect(CreatePackageJson(includeSwitch: true));
         Assert.False(inspection.IsValid);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.ImportAsync(Id.New().ToString(), CreatePackageJson(includeSwitch: true), "operator"));
-        Assert.Contains("switch identity remapping", error.Message, StringComparison.Ordinal);
+        Assert.Contains("switch requires a trigger graph", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -118,8 +118,10 @@ public sealed class OrchestrationVersionPackageServiceTests
         Assert.Equal("sales-commands", messaging.RoutingScope);
     }
 
-    [Fact]
-    public async Task ImportRemapsTriggerGraphToImportedStagesAndTasks()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ImportRemapsTriggerGraphToImportedStagesAndTasks(bool includeSwitch)
     {
         var definitions = Substitute.For<IOrchestrationDefinitionRepository>();
         var versions = Substitute.For<IOrchestrationVersionRepository>();
@@ -137,7 +139,7 @@ public sealed class OrchestrationVersionPackageServiceTests
         tasks.Create(Arg.Do<TaskDefinition>(createdTasks.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
         unitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.ArgAt<Func<CancellationToken, Task>>(0)(call.ArgAt<CancellationToken>(1)));
-        var packageJson = CreatePackageJson(includeGraph: true, includeGates: true);
+        var packageJson = CreatePackageJson(includeGraph: true, includeGates: true, includeSwitch: includeSwitch);
         var original = JsonSerializer.Deserialize<OrchestrationArtifact>(
             JsonSerializer.Deserialize<OrchestrationVersionPackage>(packageJson)!.ArtifactJson)!;
 
@@ -148,7 +150,29 @@ public sealed class OrchestrationVersionPackageServiceTests
         Assert.Equal(Assert.Single(createdStages).Id, graph.Entries[0].Entry);
         var gate = Assert.Single(Assert.Single(createdVersions).NormalizationGates);
         Assert.Equal(gate.Id, graph.Edges[0].To);
-        Assert.Equal(Assert.Single(createdTasks).Id, graph.Edges[1].To);
+        if (includeSwitch)
+        {
+            var branch = Assert.Single(createdVersions.Single().SwitchGates);
+            var option = Assert.Single(branch.Options);
+            Assert.NotEqual(original.SwitchGates.Single().Id, branch.Id);
+            Assert.NotEqual(original.SwitchGates.Single().Options.Single().Id, option.Id);
+            Assert.Equal(branch.Id, option.PayloadSchema.ElementId);
+            Assert.Equal(branch.Id, graph.Edges[1].To);
+            Assert.Equal(Assert.Single(createdTasks).Id, graph.Edges[2].To);
+            Assert.Equal(option.Target, graph.Edges[2].To);
+            var join = Assert.Single(graph.Joins);
+            Assert.Equal(option.Target, join.Target.Element);
+            Assert.Equal(branch.Id, join.PayloadSource);
+            Assert.Equal(new[] { gate.Id, branch.Id }, join.Sources);
+            Assert.Equal(branch.Id, join.CanonicalPayload.ElementId);
+            Assert.Equal(original.TriggerPathGraph.Joins.Single().CanonicalPayload.ContractId, join.CanonicalPayload.ContractId);
+            Assert.NotEqual(original.TriggerPathGraph.Joins.Single().CanonicalPayload.Id, join.CanonicalPayload.Id);
+        }
+        else
+        {
+            Assert.Equal(Assert.Single(createdTasks).Id, graph.Edges[1].To);
+            Assert.Null(graph.Joins);
+        }
         Assert.Equal(Assert.Single(createdTasks).Id, Assert.Single(graph.Terminals).Node);
         Assert.Equal(TriggerPathTerminalOutcome.Success, Assert.Single(graph.Terminals).Outcome);
         Assert.NotEqual(original.NormalizationGates[0].Id, gate.Id);
@@ -395,6 +419,20 @@ public sealed class OrchestrationVersionPackageServiceTests
             var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(), "payload", new SemanticVersion(1, 0, 0), Id.New(), false);
             var condition = new ExecutionConditionArtifact(EngineType.DSL, new DslConditionConfigurationArtifact(new Expression("true"))) { IsEnabled = true };
             artifact = artifact with { SwitchGates = [new SwitchGateArtifact(gateId, "switch", [new(Id.New(), "yes", condition, task.Id, schema)])] };
+            if (artifact.TriggerPathGraph is { } graph)
+            {
+                var origin = graph.Edges.Last().From;
+                artifact = artifact with
+                {
+                    TriggerPathGraph = graph with
+                    {
+                        Nodes = [.. graph.Nodes, gateId],
+                        Edges = [.. graph.Edges.SkipLast(1), new(origin, gateId), new(gateId, task.Id), new(origin, task.Id)],
+                        Joins = [new(new(task.Id, TriggerEventPortKind.TaskStarted), [origin, gateId],
+                            TriggerJoinMode.AllActive, schema, gateId)]
+                    }
+                };
+            }
         }
         var artifactJson = JsonSerializer.Serialize(artifact);
         var package = new OrchestrationVersionPackage

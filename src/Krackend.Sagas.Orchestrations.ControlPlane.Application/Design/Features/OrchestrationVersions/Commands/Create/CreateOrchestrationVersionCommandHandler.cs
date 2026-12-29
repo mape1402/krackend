@@ -97,8 +97,7 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
             return;
         }
 
-        if (source.SwitchGates is { Count: > 0 })
-            throw new InvalidOperationException("Versions with switch gates cannot be cloned until switch identity remapping is supported.");
+        NormalizationGateRemapper.ValidateSwitches(source.TriggerPathGraph, source.SwitchGates);
 
         targetVersion.MaxInstanceDurationSeconds = source.MaxInstanceDurationSeconds;
         targetVersion.IdleDurationSeconds = source.IdleDurationSeconds;
@@ -115,20 +114,11 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
         if (source.NormalizationGates is not null) targetVersion.NormalizationGates = gates;
         if (source.TriggerPathGraph is not null)
         {
-            Id RemapNode(Id id) => idMaps.StageIds.TryGetValue(id, out var stage) ? stage
-                : idMaps.TaskIds.TryGetValue(id, out var task) ? task
-                : gateIds.TryGetValue(id, out var gate) ? gate
-                : throw new InvalidOperationException("Trigger graph references an unknown stage, task or gate.");
-            Id RemapTrigger(Id id) => triggerIdMap.TryGetValue(id, out var trigger) ? trigger
-                : throw new InvalidOperationException("Trigger graph references an unknown trigger.");
             var graph = source.TriggerPathGraph;
-            targetVersion.TriggerPathGraph = new TriggerPathGraphArtifact(
-                graph.Nodes.Select(RemapNode).ToArray(),
-                graph.Edges.Select(edge => new TriggerPathEdgeArtifact(RemapNode(edge.From), RemapNode(edge.To))).ToArray(),
-                graph.Entries.Select(entry => new TriggerPathEntryArtifact(RemapTrigger(entry.Trigger), RemapNode(entry.Entry))).ToArray())
-            {
-                Terminals = graph.Terminals?.Select(terminal => new TriggerPathTerminalArtifact(RemapNode(terminal.Node), terminal.Outcome)).ToArray()
-            };
+            graph.ValidateReferences(idMaps.StageIds.Keys.Concat(idMaps.TaskIds.Keys).Concat(gateIds.Keys)
+                .Concat((source.SwitchGates ?? []).Select(g => g.Id)),
+                source.TriggerBindings.Select(t => (t.Id, t.IsEnabled)), false);
+            NormalizationGateRemapper.CopyGraph(graph, source.SwitchGates, localIds, gateIds, targetVersion);
         }
         if (source.TriggerPathGraph is not null || source.NormalizationGates is not null)
             await _repository.Update(targetVersion, cancellationToken);

@@ -103,8 +103,7 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
         {
             var package = Parse(packageJson);
             var artifact = DeserializeArtifact(package);
-            if (artifact.SwitchGates is { Count: > 0 })
-                throw new InvalidOperationException("Packages with switch gates cannot be imported until switch identity remapping is supported.");
+            NormalizationGateRemapper.ValidateSwitches(artifact.TriggerPathGraph, artifact.SwitchGates);
             var taskCount = artifact.StageDefinitions.Sum(x => x.TaskDefinitions?.Count ?? 0);
             return new(true, "Package is valid and can be imported as a Draft in the selected orchestration.", artifact.Key,
                 artifact.TriggerBindings?.Count ?? 0, artifact.StageDefinitions?.Count ?? 0, taskCount,
@@ -112,7 +111,7 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
                 package.Source.OrchestrationDescription,
                 package.Source.DomainName);
         }
-        catch (Exception exception) when (exception is InvalidOperationException or JsonException)
+        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or JsonException)
         {
             return new(false, exception.Message);
         }
@@ -137,8 +136,7 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
 
         var package = Parse(packageJson);
         var artifact = DeserializeArtifact(package);
-        if (artifact.SwitchGates is { Count: > 0 })
-            throw new InvalidOperationException("Packages with switch gates cannot be imported until switch identity remapping is supported.");
+        NormalizationGateRemapper.ValidateSwitches(artifact.TriggerPathGraph, artifact.SwitchGates);
         var definitionId = PrimitiveParser.ParseId(orchestrationDefinitionId);
         var definition = await _definitionRepository.GetById(definitionId, cancellationToken)
             ?? throw new InvalidOperationException("The destination orchestration was not found.");
@@ -286,17 +284,7 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
         if (artifact.TriggerPathGraph is { } graph)
         {
             graph.ValidateReferences(artifact);
-            Id RemapNode(Id id) => stageIds.TryGetValue(id, out var stage) ? stage
-                : taskIds.TryGetValue(id, out var task) ? task
-                : gateIds.TryGetValue(id, out var gate) ? gate
-                : throw new InvalidOperationException("Trigger graph references an unknown stage, task or gate.");
-            target.TriggerPathGraph = new TriggerPathGraphArtifact(
-                graph.Nodes.Select(RemapNode).ToArray(),
-                graph.Edges.Select(edge => new TriggerPathEdgeArtifact(RemapNode(edge.From), RemapNode(edge.To))).ToArray(),
-                graph.Entries.Select(entry => new TriggerPathEntryArtifact(triggerIds[entry.Trigger], RemapNode(entry.Entry))).ToArray())
-            {
-                Terminals = graph.Terminals?.Select(terminal => new TriggerPathTerminalArtifact(RemapNode(terminal.Node), terminal.Outcome)).ToArray()
-            };
+            NormalizationGateRemapper.CopyGraph(graph, artifact.SwitchGates, localIds, gateIds, target);
         }
         if (artifact.TriggerPathGraph is not null || artifact.NormalizationGates is not null)
             await _versionRepository.Update(target, cancellationToken);

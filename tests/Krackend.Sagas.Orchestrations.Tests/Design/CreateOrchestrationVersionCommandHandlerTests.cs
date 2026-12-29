@@ -14,7 +14,7 @@ namespace Krackend.Sagas.Orchestrations.Tests.Design;
 public sealed class CreateOrchestrationVersionCommandHandlerTests
 {
     [Fact]
-    public async Task CloneRejectsSwitchGatesUntilTheyCanBeRemapped()
+    public async Task CloneRejectsSwitchGatesWithoutAGraph()
     {
         var fixture = new Fixture(); var definitionId = Id.New();
         var previous = Version(definitionId, "1.0.0"); var source = SourceSnapshot(definitionId);
@@ -22,9 +22,46 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
         fixture.VersionRepository.GetLatestByOrchestrationDefinitionId(definitionId, Arg.Any<Id?>(), Arg.Any<CancellationToken>()).Returns(previous);
         fixture.SnapshotBuilder.Build(previous, Arg.Any<CancellationToken>()).Returns(source);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Handler.Handle(Command(definitionId, "1.1.0"), CancellationToken.None));
-        Assert.Contains("switch identity remapping", error.Message, StringComparison.Ordinal);
+        Assert.Contains("switch requires a trigger graph", error.Message, StringComparison.Ordinal);
         Assert.Empty(fixture.CreatedTriggers);
         Assert.Empty(fixture.CreatedStages);
+    }
+
+    [Fact]
+    public async Task CloneRetainsJoinSourceAndRemapsSwitchAndOptionIdentities()
+    {
+        var fixture = new Fixture();
+        var definitionId = Id.New();
+        var previous = Version(definitionId, "1.0.0");
+        var source = SourceSnapshot(definitionId);
+        var stage = source.StageDefinitions[0].Id;
+        var task = source.StageDefinitions[0].TaskDefinitions[0].Id;
+        var gate = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Task, task, Id.New(), "order",
+            new SemanticVersion(1, 0, 0), Id.New(), true);
+        var condition = new ExecutionConditionArtifact(EngineType.DSL,
+            new DslConditionConfigurationArtifact(new Expression("true"))) { IsEnabled = true };
+        var option = new SwitchOptionArtifact(Id.New(), "yes", condition, task, schema);
+        source.SwitchGates = [new SwitchGateArtifact(gate, "route", [option])];
+        source.TriggerPathGraph = new TriggerPathGraphArtifact([stage, gate, task],
+            [new(stage, gate), new(gate, task), new(stage, task)], [new(source.TriggerBindings[0].Id, stage)])
+        {
+            Joins = [new(new(task, TriggerEventPortKind.TaskStarted), [stage, gate], TriggerJoinMode.AllActive, schema, gate)]
+        };
+        fixture.VersionRepository.GetLatestByOrchestrationDefinitionId(definitionId, Arg.Any<Id?>(), Arg.Any<CancellationToken>()).Returns(previous);
+        fixture.SnapshotBuilder.Build(previous, Arg.Any<CancellationToken>()).Returns(source);
+        await fixture.Handler.Handle(Command(definitionId, "1.1.0"), CancellationToken.None);
+        var copy = Assert.Single(fixture.CreatedVersions);
+        var branch = Assert.Single(copy.SwitchGates);
+        var join = Assert.Single(copy.TriggerPathGraph.Joins);
+        Assert.NotEqual(gate, branch.Id);
+        Assert.NotEqual(option.Id, branch.Options.Single().Id);
+        Assert.Equal(branch.Id, join.PayloadSource);
+        Assert.Equal(branch.Options.Single().Target, join.Target.Element);
+        Assert.Equal(join.Target.Element, join.CanonicalPayload.ElementId);
+        Assert.NotEqual(task, join.Target.Element);
+        Assert.Equal(schema.ContractId, join.CanonicalPayload.ContractId);
+        Assert.Equal(gate, source.TriggerPathGraph.Joins.Single().PayloadSource);
     }
 
     [Fact]
