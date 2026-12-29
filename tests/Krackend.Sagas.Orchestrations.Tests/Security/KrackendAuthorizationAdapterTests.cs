@@ -1,0 +1,88 @@
+using System.Security.Claims;
+using Krackend.Sagas.Orchestrations.ControlPlane.Api.Authorization;
+using Krackend.Sagas.Orchestrations.WolfAuth;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using NSubstitute;
+using WolfAuth;
+
+namespace Krackend.Sagas.Orchestrations.Tests.Security;
+
+/// <summary>Verifies explicit host, WolfAuth and development authorization modes.</summary>
+public sealed class KrackendAuthorizationAdapterTests
+{
+    private static readonly ClaimsPrincipal Principal = new(new ClaimsIdentity(
+        [new Claim(ClaimTypes.NameIdentifier, "subject-1")], "test"));
+
+    [Fact]
+    public async Task MissingAdapterAndAnonymousPrincipalFailClosed()
+    {
+        var request = new KrackendAuthorizationRequest(Principal, "krackend.review.approve");
+        Assert.False(await new KrackendAuthorizationService().CanAsync(request));
+
+        var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
+        var anonymous = request with { Principal = new ClaimsPrincipal() };
+        Assert.False(await new KrackendAuthorizationService(adapter).CanAsync(anonymous));
+        Assert.Empty(adapter.ReceivedCalls());
+    }
+
+    [Fact]
+    public async Task HostAdapterDecisionIsUsedWhenRegistered()
+    {
+        var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
+        adapter.CanAsync(Arg.Any<KrackendAuthorizationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(true));
+        var services = new ServiceCollection();
+        services.AddSingleton(adapter);
+        services.AddKrackendAuthorization();
+        using var provider = services.BuildServiceProvider();
+
+        var allowed = await provider.GetRequiredService<KrackendAuthorizationService>().CanAsync(
+            new KrackendAuthorizationRequest(Principal, "krackend.review.approve"));
+
+        Assert.True(allowed);
+    }
+
+    [Fact]
+    public async Task WolfAuthAdapterDelegatesPermissionAndRejectsUnresolvedOrResourceRequests()
+    {
+        var subject = new WolfAuthSubject
+        {
+            SubjectId = new WolfAuthSubjectId("subject-1"), Provider = new WolfAuthProviderKey("test"),
+            ExternalUserId = new WolfAuthExternalUserId("external-1")
+        };
+        var subjects = Substitute.For<IWolfAuthSubjectResolver>();
+        subjects.ResolveAsync(Principal, Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(WolfAuthSubjectResolutionResult.Success(subject)));
+        var evaluator = Substitute.For<IWolfAuthEvaluator>();
+        evaluator.CanAsync(Arg.Any<WolfAuthEvaluationContext>(), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(WolfAuthEvaluationResult.Allow(WolfAuthEvaluationReason.AllowedByRole)));
+        var adapter = new WolfAuthKrackendAuthorizationAdapter(subjects, evaluator);
+
+        Assert.True(await adapter.CanAsync(new KrackendAuthorizationRequest(Principal, "krackend.review.approve")));
+        await evaluator.Received(1).CanAsync(Arg.Is<WolfAuthEvaluationContext>(context =>
+            context.PermissionKey == new WolfAuthPermissionKey("krackend.review.approve")), Arg.Any<CancellationToken>());
+        Assert.False(await adapter.CanAsync(new KrackendAuthorizationRequest(
+            Principal, "krackend.review.approve", "orchestration", "resource-1")));
+        subjects.ResolveAsync(Principal, Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(WolfAuthSubjectResolutionResult.Failure(
+                WolfAuthSubjectResolutionFailureReason.MissingSubjectIdClaim)));
+        Assert.False(await adapter.CanAsync(new KrackendAuthorizationRequest(Principal, "krackend.review.approve")));
+    }
+
+    [Fact]
+    public async Task PermissiveModeRequiresExplicitDevelopmentHost()
+    {
+        var environment = Substitute.For<IHostEnvironment>();
+        environment.EnvironmentName.Returns("Production");
+        Assert.Throws<InvalidOperationException>(() => new ServiceCollection()
+            .UseDevelopmentPermissiveKrackendAuthorization(environment));
+
+        environment.EnvironmentName.Returns("Development");
+        var services = new ServiceCollection();
+        services.UseDevelopmentPermissiveKrackendAuthorization(environment);
+        using var provider = services.BuildServiceProvider();
+        Assert.True(await provider.GetRequiredService<KrackendAuthorizationService>().CanAsync(
+            new KrackendAuthorizationRequest(Principal, "krackend.review.approve")));
+    }
+}

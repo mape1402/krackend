@@ -1,0 +1,30 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+
+namespace Krackend.Sagas.Orchestrations.ControlPlane.Api.Authorization;
+
+/// <summary>Registers host-selectable Krackend authorization services.</summary>
+public static class KrackendAuthorizationServiceCollectionExtensions
+{
+    /// <summary>Registers a fail-closed decision service for a host or WolfAuth adapter.</summary>
+    public static IServiceCollection AddKrackendAuthorization(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddScoped<KrackendAuthorizationService>();
+        return services;
+    }
+
+    /// <summary>Explicitly permits authenticated requests in a development host only.</summary>
+    public static IServiceCollection UseDevelopmentPermissiveKrackendAuthorization(
+        this IServiceCollection services, IHostEnvironment environment)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(environment);
+        if (!environment.IsDevelopment())
+            throw new InvalidOperationException("Permissive Krackend authorization is limited to Development.");
+        services.AddKrackendAuthorization();
+        services.AddScoped<IKrackendAuthorizationAdapter, DevelopmentPermissiveKrackendAuthorizationAdapter>();
+        return services;
+    }
+}
