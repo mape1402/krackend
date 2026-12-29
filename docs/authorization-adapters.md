@@ -33,9 +33,10 @@ Configure WolfAuth's subject resolver and evaluator in the host, then call
 first. It resolves the authenticated principal through
 `IWolfAuthSubjectResolver` and calls `IWolfAuthEvaluator.CanAsync` for the
 requested permission. Unresolved subjects and denied WolfAuth evaluations are
-denied. With the currently published WolfAuth 1.0.0 contract, resource-scoped
-requests fail closed; EC-142 will wire typed ownership decisions when its
-WolfAuth resource contract is released. The host registers Krackend permission
+denied. With the currently published WolfAuth 1.0.0 contract, direct
+resource-scoped evaluator requests fail closed. Orchestration owner-team checks
+instead combine an action grant with team membership resolved from WolfAuth's
+external user ID. The host registers Krackend permission
 keys with WolfAuth, for example inside `AddWolfAuth(wolf =>
 wolf.Registry.AddKrackendPermissions())`. `KrackendPermissionCatalog` declares
 view/create/edit/review/approve/reject/deploy/release/push/disable/retire. Role
@@ -48,8 +49,7 @@ and use a page filter for their handlers. The ButterMorph metadata host checks
 create/view/edit before loading or saving a descriptor. The Runtime WebUI
 checks Razor page handlers before runtime services run; instance recovery,
 artifact deployment/lifecycle and design-node controls reflect permissions.
-The public health page remains a summary. The final host-mode and role matrix
-remain EC-141 work.
+The public health page remains a summary.
 
 ## Owner teams
 
@@ -65,10 +65,12 @@ role template includes it. Registration does not assign the role.
 
 The owner-scoped repository query filters teams before counts and paging.
 Unresolved subjects and unsupported owner-scoped stores return no visible
-rows. The current EC-142 draft covers the orchestration catalog, top-level
-detail and mutations, and the orchestration Details page. Version/stage/task
-routes, the remaining designer paths and audited ownership transfer are still
-pending; this is not a complete resource-authorization claim.
+rows. Owner checks cover the orchestration catalog, top-level and nested API
+routes, and the version, stage, review and orchestration designer pages.
+Ordinary updates cannot change `OwnerTeamId`. The explicit transfer requires
+the current owner's edit grant and an active destination team. Transfer records
+before/after orchestration audit references. Member additions and removals
+require `krackend.ownership.bypass` and audit the team/member resource.
 
 ## Explicit development mode
 
@@ -82,12 +84,11 @@ testing role and ownership enforcement. A missing adapter always denies.
 
 | Mode | Permission decision | Resource ownership | Current evidence |
 | --- | --- | --- | --- |
-| No adapter | Deny | Deny | Unit test |
-| Host adapter | Host decides | Host decides | Unit test for permission delegation; endpoint/ownership coverage remains in EC-141/142 |
-| WolfAuth | Subject resolver and evaluator decide | Deny pending EC-142 typed resource contract | Unit test for allow, unresolved subject and resource denial |
-| Explicit Development | Allow authenticated | Allow authenticated only in a development fixture | Unit test rejects Production registration |
+| No adapter | Deny when the authorization service is registered | Deny | `MissingAdapterAndAnonymousPrincipalFailClosed` |
+| Host adapter | Host decides action grants | Action grant plus owner-team membership, or explicit bypass | `HostAdapterDecisionIsUsedWhenRegistered`, `KrackendOrchestrationOwnershipServiceTests`, `ControlPlaneNestedOwnershipTests` |
+| WolfAuth | Subject resolver and evaluator decide action grants | Resolved external user ID plus owner-team membership; direct typed-resource requests deny | `WolfAuthAdapterDelegatesPermissionAndRejectsUnresolvedOrResourceRequests`, `WolfAuthIdentityUsesResolvedExternalUserIdForOwnerTeams` |
+| Explicit Development | Allow authenticated | Allow authenticated only in a development fixture | `PermissiveModeRequiresExplicitDevelopmentHost` |
 
-This is an adapter foundation. EC-141 will attach action decisions to API and
-WebUI, and EC-142 will attach ownership filtering and mutation checks. Until
-those stories pass their QA matrix, this port alone makes no production
-authorization claim.
+The post-rebase focused authorization, ownership and audit suites pass locally.
+Production use still requires a host-configured adapter, independent review and
+the delivery gates for the consuming application.
