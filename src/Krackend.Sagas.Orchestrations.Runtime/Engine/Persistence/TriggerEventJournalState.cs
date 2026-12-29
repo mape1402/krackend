@@ -1,6 +1,8 @@
 namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Persistence;
 
 using System.Text.Json;
+using Krackend.Sagas.Orchestrations.Runtime.Engine.Transformations;
+using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using System.Text.Json.Nodes;
 using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime;
@@ -59,12 +61,74 @@ internal static class TriggerEventJournalState
     /// <summary>Stages an idempotent receipt; the caller commits it with the runtime state transition.</summary>
     public static bool Record(OrchestrationInstance instance, string eventId, TriggerEventPort port)
     {
+        if (port.Kind == TriggerEventPortKind.GateCompleted)
+            throw new InvalidOperationException("Gate completion requires its canonical output.");
         var journal = Read(instance) ?? throw new InvalidOperationException("The trigger event journal has not been initialized.");
         var next = journal.Append(eventId, port);
         if (ReferenceEquals(journal, next)) return false;
         // A legacy journal has no evidence of its original version. Do not invent it on replay.
         Write(instance, next, instance.Metadata[MetadataKey]["Version"]!.GetValue<int>());
         return true;
+    }
+
+    private const string Outputs = "normalizationOutputs";
+
+    /// <summary>Stages a validated result and its receipt for one revision-checked instance save.</summary>
+    public static bool CompleteGate(OrchestrationInstance instance, string eventId, Id gate,
+        NormalizationGateExecutionResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if (!result.Succeeded || string.IsNullOrWhiteSpace(result.InputKey) ||
+            string.IsNullOrWhiteSpace(result.OutputContract?.ContentHash) ||
+            string.IsNullOrWhiteSpace(result.OutputContract.ContractVersion))
+            throw new InvalidOperationException("A successful normalization with a frozen contract is required.");
+        var journal = Read(instance) ?? throw new InvalidOperationException("Missing trigger journal.");
+        var next = journal.Append(eventId, new(gate, TriggerEventPortKind.GateCompleted));
+        if (instance.SnapshotPayload is not JsonObject root || !root.ContainsKey("trigger"))
+            throw new InvalidOperationException("Missing original trigger snapshot.");
+        var token = new JsonObject
+        {
+            ["EventId"] = eventId,
+            ["InputKey"] = result.InputKey,
+            ["Contract"] = JsonSerializer.SerializeToNode(result.OutputContract),
+            ["Payload"] = result.OutputPayload?.DeepClone()
+        };
+        var key = gate.ToString();
+        var existing = root[Outputs]?[key];
+        if (ReferenceEquals(next, journal))
+        {
+            if (!JsonNode.DeepEquals(existing, token))
+                throw new InvalidOperationException("A replay cannot replace the recorded gate output.");
+            return false;
+        }
+        if (existing is not null) throw new InvalidOperationException("Gate output has no matching receipt.");
+        var snapshot = root.DeepClone();
+        snapshot[Outputs] ??= new JsonObject();
+        snapshot[Outputs]![key] = token;
+        Write(instance, next, instance.Metadata[MetadataKey]["Version"]!.GetValue<int>());
+        instance.SnapshotPayload = snapshot;
+        return true;
+    }
+
+    /// <summary>Resumes a completed gate without repeating its mapping or sharing mutable payload nodes.</summary>
+    public static NormalizationGateExecutionResult ReadGate(OrchestrationInstance instance, Id gate)
+    {
+        var journal = Read(instance) ?? throw new InvalidOperationException("Missing trigger journal.");
+        var receipt = journal.Freeze().Events.SingleOrDefault(item =>
+            item.Port == new TriggerEventPort(gate, TriggerEventPortKind.GateCompleted));
+        var token = instance.SnapshotPayload?[Outputs]?[gate.ToString()];
+        if (receipt is null && token is null) return null;
+        if (receipt is null || token is not JsonObject output || !output.ContainsKey("Payload") ||
+            output["EventId"]?.GetValue<string>() != receipt.EventId ||
+            string.IsNullOrWhiteSpace(output["InputKey"]?.GetValue<string>()) ||
+            output["Contract"]?.Deserialize<SchemaContractSnapshotArtifact>() is not { } contract ||
+            string.IsNullOrWhiteSpace(contract.ContentHash) || string.IsNullOrWhiteSpace(contract.ContractVersion))
+            throw new InvalidOperationException("Gate output and journal receipt are inconsistent.");
+        return new NormalizationGateExecutionResult
+        {
+            Succeeded = true, InputKey = output["InputKey"]!.GetValue<string>(),
+            OutputPayload = output["Payload"]?.DeepClone(), OutputContract = contract
+        };
     }
 
     private static JsonObject Origin(OrchestrationInstance instance) => new()
