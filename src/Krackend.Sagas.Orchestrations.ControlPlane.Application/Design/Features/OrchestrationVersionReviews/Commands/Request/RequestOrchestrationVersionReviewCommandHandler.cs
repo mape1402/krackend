@@ -58,6 +58,8 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
             var snapshot = await _snapshotBuilder.Build(version, cancellationToken);
             ValidateTriggerPaths(snapshot);
             _dslValidationService.Validate(snapshot);
+            if (snapshot.TriggerPathGraph is not null)
+                throw new InvalidOperationException("Trigger path Review is unavailable until payload compatibility validation and runtime qualification are complete.");
         }
 
         var review = new OrchestrationVersionReview
@@ -135,7 +137,6 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
                 throw new InvalidOperationException($"Trigger {trigger.Id} requires a channel for payload compatibility validation.");
             TriggerPayloadContracts.Validate(graph, plan, channel.SchemaBinding, selectedTasks, gates, switches);
         }
-        throw new InvalidOperationException("Trigger path Review is unavailable until payload compatibility validation is implemented.");
     }
 
     internal static (OrchestrationVersionStatus From, OrchestrationVersionStatus Pending, OrchestrationVersionStatus Target) ResolveTransition(

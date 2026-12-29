@@ -1,6 +1,8 @@
 namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 
 using System.Text.Json;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
+using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using global::ButterMorph.Abstractions;
 using global::ButterMorph.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
@@ -36,6 +38,32 @@ public sealed class OrchestrationArtifactDslValidationService : IOrchestrationAr
     public void Validate(OrchestrationVersion version)
     {
         ArgumentNullException.ThrowIfNull(version);
+
+        if (version.TriggerPathGraph is not null)
+        {
+            foreach (var gate in version.NormalizationGates ?? [])
+                foreach (var input in gate.Inputs)
+                {
+                    var path = $"gate:{gate.Key}:input:{input.Key}:mapping";
+                    if (input.Mapping?.Engine != EngineType.DSL || !input.Mapping.IsEnabled ||
+                        input.Mapping.Configuration is not DslTransformationConfigurationArtifact mapping ||
+                        string.IsNullOrWhiteSpace(mapping.Dsl))
+                        throw new OrchestrationArtifactDslValidationException(path, "Missing enabled ButterMorph mapping.");
+                    Analyze(mapping.Dsl, path);
+                }
+            foreach (var branch in version.SwitchGates ?? [])
+                foreach (var option in branch.Options)
+                {
+                    var path = $"switch:{branch.Key}:option:{option.Key}:condition";
+                    if (option.Condition?.Engine != EngineType.DSL || !option.Condition.IsEnabled ||
+                        option.Condition.Configuration is not DslConditionConfigurationArtifact condition)
+                        throw new OrchestrationArtifactDslValidationException(path, "Missing enabled ButterMorph condition.");
+                    ValidateCondition(new ExecutionCondition
+                    {
+                        Engine = EngineType.DSL, Configuration = new DslConditionConfiguration { Expression = condition.Expression }
+                    }, path);
+                }
+        }
 
         foreach (var trigger in version.TriggerBindings.Where(x => x.IsEnabled))
         {

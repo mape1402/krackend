@@ -53,6 +53,8 @@ public static class TriggerPayloadContracts
             !string.Equals(binding.RegistryProviderKey, snapshot.RegistryProviderKey, StringComparison.OrdinalIgnoreCase) ||
             binding.ContractVersion.ToString() != snapshot.ContractVersion)
             throw new ArgumentException($"Node {node} has a missing or stale schema snapshot for {binding?.ContractKey} {binding?.ContractVersion}.");
+        if (!TriggerSchemaSupport.Supports(snapshot))
+            throw new ArgumentException($"Unsupported schema at node {node}: {snapshot.ContractKey} {snapshot.ContractVersion}.");
         return snapshot;
     }
 

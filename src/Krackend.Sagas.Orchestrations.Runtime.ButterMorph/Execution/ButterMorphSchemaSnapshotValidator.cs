@@ -19,11 +19,6 @@ public sealed class ButterMorphSchemaSnapshotValidator(
     IPayloadSchemaDefinitionHydrator hydrator,
     IPayloadSchemaBuilder builder) : IOrchestrationSchemaSnapshotValidator
 {
-    private static readonly HashSet<string> AnnotationKeywords = new(StringComparer.Ordinal)
-        { "$schema", "$id", "title", "description", "default", "examples", "key", "name", "version" };
-    private static readonly HashSet<string> ValidationKeywords = new(StringComparer.Ordinal)
-        { "type", "properties", "required", "items", "minLength", "maxLength", "minimum", "maximum", "minItems", "maxItems" };
-
     /// <inheritdoc />
     public Task<OrchestrationValidationResult> ValidateAsync(SchemaBindingArtifact binding, JsonNode payload,
         string phase, CancellationToken cancellationToken = default)
@@ -47,7 +42,7 @@ public sealed class ButterMorphSchemaSnapshotValidator(
                 using var definitionDocument = JsonDocument.Parse(snapshot.SchemaJson);
                 var root = definitionDocument.RootElement;
                 atlas = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("key", out _) && root.TryGetProperty("properties", out _);
-                if (atlas && !IsSupportedButterMorphDefinition(root, true))
+                if (atlas && !TriggerSchemaSupport.IsSupportedButterMorphDefinition(root, true))
                     return Task.FromResult(OrchestrationValidationResult.Failure($"{label}SchemaUnsupported", "The ButterMorph definition contains unsupported constructs."));
                 if (atlas)
                 {
@@ -70,7 +65,7 @@ public sealed class ButterMorphSchemaSnapshotValidator(
                 return Task.FromResult(OrchestrationValidationResult.Failure($"{label}SchemaUnsupported", "The frozen schema format is not supported by this adapter."));
 
             using var document = JsonDocument.Parse(jsonSchema);
-            if (!IsSupported(document.RootElement, atlas))
+            if (!TriggerSchemaSupport.IsSupported(document.RootElement, atlas))
                 return Task.FromResult(OrchestrationValidationResult.Failure($"{label}SchemaUnsupported", "The frozen schema contains unsupported or lossy constructs."));
 
             using var payloadDocument = JsonDocument.Parse(payload?.ToJsonString() ?? "null");
@@ -143,81 +138,5 @@ public sealed class ButterMorphSchemaSnapshotValidator(
             foreach (var property in properties)
                 if (property.Value is JsonObject child) RemoveStringLengthLimits(child);
         if (schema["items"] is JsonObject items) RemoveStringLengthLimits(items);
-    }
-
-    private static bool IsSupported(JsonElement schema, bool atlas)
-    {
-        if (schema.ValueKind != JsonValueKind.Object || !schema.TryGetProperty("type", out var type) ||
-            type.ValueKind != JsonValueKind.String || type.GetString() is not ("object" or "array" or "string" or "integer" or "number" or "boolean"))
-            return false;
-        var names = schema.EnumerateObject().Select(property => property.Name).ToArray();
-        if (names.Distinct(StringComparer.Ordinal).Count() != names.Length) return false;
-        var kind = type.GetString();
-        foreach (var property in schema.EnumerateObject())
-        {
-            if (atlas && property.Name is "metadata" or "$defs" or "$metadataDefs")
-            {
-                if (property.Value.ValueKind != JsonValueKind.Object || property.Value.EnumerateObject().Any()) return false;
-                continue;
-            }
-            if (AnnotationKeywords.Contains(property.Name))
-            {
-                if (property.Name == "$schema" && (property.Value.ValueKind != JsonValueKind.String ||
-                    property.Value.GetString() is not ("https://json-schema.org/draft/2020-12/schema" or "http://json-schema.org/draft-07/schema#"))) return false;
-                continue;
-            }
-            if (!ValidationKeywords.Contains(property.Name)) return false;
-            if (property.Name == "properties")
-            {
-                if (kind != "object" || property.Value.ValueKind != JsonValueKind.Object) return false;
-                var children = property.Value.EnumerateObject().ToArray();
-                if (children.Select(child => child.Name).Distinct(StringComparer.Ordinal).Count() != children.Length || children.Any(child => !IsSupported(child.Value, atlas))) return false;
-            }
-            else if (property.Name == "required")
-            {
-                if (atlas && property.Value.ValueKind is JsonValueKind.True or JsonValueKind.False) continue;
-                if (kind != "object" || property.Value.ValueKind != JsonValueKind.Array ||
-                    !schema.TryGetProperty("properties", out var properties) || properties.ValueKind != JsonValueKind.Object ||
-                    property.Value.EnumerateArray().Any(item => item.ValueKind != JsonValueKind.String || !properties.TryGetProperty(item.GetString()!, out _))) return false;
-            }
-            else if (property.Name == "items")
-            {
-                if (kind != "array" || !IsSupported(property.Value, atlas)) return false;
-            }
-            else if (property.Name is "minLength" or "maxLength" or "minItems" or "maxItems")
-            {
-                if ((property.Name.EndsWith("Length", StringComparison.Ordinal) ? kind != "string" : kind != "array") ||
-                    property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetInt32(out var limit) || limit < 0) return false;
-            }
-            else if (property.Name is "minimum" or "maximum")
-            {
-                if (kind is not ("integer" or "number") || property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetInt64(out _)) return false;
-            }
-        }
-        if (kind == "array" && !schema.TryGetProperty("items", out _)) return false;
-        return true;
-    }
-
-    private static bool IsSupportedButterMorphDefinition(JsonElement node, bool root)
-    {
-        if (node.ValueKind != JsonValueKind.Object || !node.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String ||
-            type.GetString() is not ("object" or "string" or "integer" or "number" or "boolean")) return false;
-        var fields = node.EnumerateObject().ToArray();
-        if (fields.Select(field => field.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != fields.Length) return false;
-        foreach (var field in fields)
-        {
-            if (field.Name is "type" or "name" or "description") continue;
-            if (root && field.Name is "key" or "version") continue;
-            if (!root && field.Name == "required" && field.Value.ValueKind is JsonValueKind.True or JsonValueKind.False) continue;
-            if (field.Name == "properties" && type.GetString() == "object" && field.Value.ValueKind == JsonValueKind.Object)
-            {
-                var children = field.Value.EnumerateObject().ToArray();
-                if (children.Select(child => child.Name).Distinct(StringComparer.Ordinal).Count() != children.Length ||
-                    children.Any(child => !IsSupportedButterMorphDefinition(child.Value, false))) return false;
-                continue;
-            }
-            return false;
-        }
-        return true;
     }
 }

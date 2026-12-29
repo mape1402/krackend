@@ -8,11 +8,14 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TriggerChannels;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.Storage;
 using NSubstitute;
+using Microsoft.Extensions.DependencyInjection;
+using Krackend.Sagas.Orchestrations.Runtime.ButterMorph.DependencyInjection;
 
 public sealed class TriggerPayloadReviewTests
 {
     [Theory]
     [InlineData("stale")]
+    [InlineData("unsupported")]
     [InlineData("missing")]
     [InlineData("incompatible")]
     [InlineData("valid")]
@@ -33,7 +36,7 @@ public sealed class TriggerPayloadReviewTests
                     ContractKey = "order", RegistryProviderKey = "registry", RegistryProviderId = provider,
                     ContractVersion = version, Snapshot = new SchemaContractSnapshot
                     {
-                        ContentHash = hash, SchemaJson = """{"type":"object"}""", SchemaFormat = "JsonSchema"
+                        ContentHash = hash, SchemaJson = scenario == "unsupported" ? """{"type":"object","oneOf":[]}""" : """{"type":"object"}""", SchemaFormat = "JsonSchema"
                     }
                 }
             }
@@ -87,10 +90,47 @@ public sealed class TriggerPayloadReviewTests
             var error = await Assert.ThrowsAsync<ArgumentException>(Request);
             Assert.Contains(scenario switch
             {
-                "missing" => end.Id.ToString(), "stale" => "canonical", _ => right.Id.ToString()
+                "missing" => end.Id.ToString(), "stale" => "canonical", "unsupported" => first.Id.ToString(), _ => right.Id.ToString()
             }, error.Message, StringComparison.Ordinal);
         }
         Assert.Equal(OrchestrationVersionStatus.Draft, draft.Status);
         await unit.DidNotReceiveWithAnyArgs().ExecuteInTransactionAsync(default!, default);
+    }
+
+    [Theory]
+    [InlineData("mapping")]
+    [InlineData("condition")]
+    [InlineData("valid")]
+    public void ReviewChecksGateMappingsAndSwitchConditionsWithButterMorph(string fault)
+    {
+        var services = new ServiceCollection();
+        services.AddKrackendOrchestrationsRuntimeButterMorph();
+        services.AddScoped<OrchestrationArtifactDslValidationService>();
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var validation = scope.ServiceProvider.GetRequiredService<OrchestrationArtifactDslValidationService>();
+        var gate = Id.New();
+        var branch = Id.New();
+        var target = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gate, Id.New(),
+            "order", new SemanticVersion(1, 0, 0), Id.New(), true);
+        var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact
+            { Dsl = fault == "mapping" ? "target {" : "target { Name: $input.Name }" }) { IsEnabled = true };
+        var condition = new ExecutionConditionArtifact(EngineType.DSL,
+            new DslConditionConfigurationArtifact(new Expression(fault == "condition" ? "(" : "true"))) { IsEnabled = true };
+        var draft = new OrchestrationVersion
+        {
+            Id = Id.New(), CreatedBy = "designer", Checksum = new Checksum("draft"),
+            TriggerPathGraph = new TriggerPathGraphArtifact([gate, branch, target],
+                [new(gate, branch), new(branch, target)], []),
+            NormalizationGates = [new(gate, "normalize", schema, [new("v1", schema, mapping)])],
+            SwitchGates = [new(branch, "route", [new(Id.New(), "yes", condition, target, schema)])]
+        };
+        if (fault == "valid") validation.Validate(draft);
+        else
+        {
+            var error = Assert.Throws<OrchestrationArtifactDslValidationException>(() => validation.Validate(draft));
+            Assert.Equal(fault == "mapping" ? "gate:normalize:input:v1:mapping" : "switch:route:option:yes:condition", error.Path);
+        }
     }
 }
