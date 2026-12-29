@@ -35,4 +35,8 @@ public sealed record SchemaBindingArtifact(
     /// Gets the immutable schema snapshot captured when the artifact was built.
     /// </summary>
     public SchemaContractSnapshotArtifact Snapshot { get; init; }
+
+    /// <summary>Exact inventory identity frozen with the contract, when linked.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public BackendMapBinding BackendMap { get; init; }
 }

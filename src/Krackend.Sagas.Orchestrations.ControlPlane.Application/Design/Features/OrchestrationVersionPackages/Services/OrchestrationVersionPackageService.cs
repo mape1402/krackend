@@ -389,6 +389,7 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
         return new SchemaBinding
         {
             Id = Id.New(), ElementType = type, ElementId = elementId, ContractId = source.ContractId,
+            BackendMap = source.BackendMap,
             ContractKey = source.ContractKey, ContractVersion = source.ContractVersion, RegistryProviderId = source.RegistryProviderId,
             RegistryProviderKey = source.RegistryProviderKey, ContractKind = source.ContractKind, StrictMode = source.StrictMode,
             IsValidationEnabled = source.IsValidationEnabled, Snapshot = source.Snapshot is null ? null : new DesignSchemaContractSnapshot

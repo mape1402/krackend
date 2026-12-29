@@ -796,6 +796,66 @@ public sealed class DetailsModel : PageModel
         return new JsonResult(new { success = taskUpdated });
     }
 
+    /// <summary>Resolves ownership on the server before editing a draft graph port.</summary>
+    public async Task<IActionResult> OnPostGraphInventoryAsync(
+        [FromServices] IEnumerable<IBackendMapLookup> lookups, string orchestrationId, string versionId,
+        string location, string bindingId, string contractKey, string revision, SchemaContractKind role,
+        string ownerTeam, string operation, CancellationToken cancellationToken)
+    {
+        var current = await _versionService.GetById(new GetOrchestrationVersionByIdQuery(versionId), cancellationToken);
+        if (current is null || current.OrchestrationDefinitionId != orchestrationId) return NotFound();
+        if (current.Status != OrchestrationVersionStatus.Draft || operation is not ("link" or "unlink"))
+            return BadRequest("Choose a valid draft inventory operation.");
+        try
+        {
+            BackendMapBinding link = null;
+            if (operation == "link")
+            {
+                var kind = GraphInventoryEdit.InventoryKind(role);
+                var providers = lookups.Take(2).ToArray();
+                if (providers.Length != 1) return StatusCode(providers.Length == 0 ? 503 : 409);
+                var entry = await providers[0].FindAsync(kind, contractKey, revision, ownerTeam, cancellationToken);
+                if (entry is null) return NotFound("No matching inventory version.");
+                if (entry.Target.OwnerTeam != ownerTeam) return StatusCode(409);
+                link = new BackendMapBinding(kind, entry);
+            }
+            var saved = await _versionService.Update(new UpdateOrchestrationVersionCommand(versionId, current.VersionLabel,
+                current.Description, current.Checksum, current.Notes, "web-ui")
+            {
+                InventoryEdit = new GraphInventoryEdit(location, bindingId, contractKey, revision, role, link)
+            }, cancellationToken);
+            if (!saved) return StatusCode(409);
+            return RedirectToPage("/OrchestrationVersions/Details", new { area = "OrchestratorDesign", orchestrationId, versionId });
+        }
+        catch (ArgumentException ex) { return BadRequest(ex.Message); }
+        catch (InvalidOperationException) { return StatusCode(409); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return StatusCode(504); }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or System.Text.Json.JsonException or System.IO.IOException)
+        { return StatusCode(502); }
+    }
+
+    /// <summary>Inspects one exact inventory version without changing the draft.</summary>
+    public async Task<IActionResult> OnGetBackendMapAsync(
+        [Microsoft.AspNetCore.Mvc.FromServices] IEnumerable<IBackendMapLookup> lookups,
+        string kind, string key, string version, string ownerTeam, CancellationToken cancellationToken)
+    {
+        var providers = lookups.Take(2).ToArray();
+        if (providers.Length == 0) return StatusCode(503);
+        if (providers.Length != 1) return StatusCode(409);
+        try
+        {
+            var entry = await providers[0].FindAsync(kind, key, version, ownerTeam, cancellationToken);
+            return entry is null ? NotFound() : new JsonResult(entry);
+        }
+        catch (ArgumentException) { return BadRequest(); }
+        catch (InvalidOperationException) { return StatusCode(409); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return StatusCode(504); }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or System.Text.Json.JsonException or System.IO.IOException)
+        {
+            return StatusCode(502);
+        }
+    }
+
     /// <summary>
     /// Searches schema contracts available to trigger configuration.
     /// </summary>
@@ -1880,6 +1940,7 @@ public sealed class DetailsModel : PageModel
             routingScope = messaging?.RoutingScope ?? string.Empty,
             messagingVersion = messaging?.Version.ToString() ?? "1.0.0",
             hasMessagingSchemaValidation = messaging?.HasSchemaValidation ?? false,
+            messagingBackendMap = messaging?.SchemaBinding?.BackendMap?.Encode() ?? string.Empty,
             messagingSchemaContractKey = messaging?.SchemaBinding?.ContractKey ?? string.Empty,
             messagingSchemaContractVersion = messaging?.SchemaBinding?.ContractVersion.ToString() ?? "1.0.0",
             messagingSchemaRegistryProviderId = messaging?.SchemaBinding?.RegistryProviderId.ToString() ?? string.Empty,
@@ -1890,6 +1951,7 @@ public sealed class DetailsModel : PageModel
             httpExpectedStatusCodes = string.Join(',', http?.ExpectedStatusCodes ?? [200]),
             httpAllowSyncResponse = http?.AllowSyncResponse ?? false,
             hasHttpSchemaValidation = http?.HasSchemaValidation ?? false,
+            httpBackendMap = http?.SchemaBinding?.BackendMap?.Encode() ?? string.Empty,
             httpSchemaContractKey = http?.SchemaBinding?.ContractKey ?? string.Empty,
             httpSchemaContractVersion = http?.SchemaBinding?.ContractVersion.ToString() ?? "1.0.0",
             httpSchemaRegistryProviderId = http?.SchemaBinding?.RegistryProviderId.ToString() ?? string.Empty,
@@ -2624,6 +2686,9 @@ public sealed class DetailsModel : PageModel
 
     private void ValidateTriggerInput()
     {
+        if (!BackendMapBinding.Accepts(TriggerInput.EventBackendMap, "event", TriggerInput.EventSchemaContractKey, TriggerInput.EventSchemaContractVersion))
+            ModelState.AddModelError(nameof(TriggerInput.EventBackendMap), "Relink the event version or remove the link.");
+
         if (string.IsNullOrWhiteSpace(TriggerInput.EventTopic))
         {
             ModelState.AddModelError(nameof(TriggerInput.EventTopic), "Capture the event topic.");
@@ -2719,6 +2784,7 @@ public sealed class DetailsModel : PageModel
             EventTopic = eventChannel?.Topic ?? string.Empty,
             EventVersion = eventChannel?.Version.ToString() ?? "1.0.0",
             HasEventSchemaValidation = eventChannel?.HasSchemaValidation ?? false,
+            EventBackendMap = schema?.BackendMap?.Encode() ?? string.Empty,
             EventSchemaContractKey = schema?.ContractKey ?? string.Empty,
             EventSchemaContractVersion = schema?.ContractVersion.ToString() ?? "1.0.0",
             EventSchemaRegistryProviderId = schema is null || schema.RegistryProviderId == default ? string.Empty : schema.RegistryProviderId.ToString(),
@@ -2788,7 +2854,7 @@ public sealed class DetailsModel : PageModel
                     input.EventSchemaStrictMode,
                     input.HasEventSchemaValidation,
                     orchestrationId,
-                    defaultSchemaRegistryProviderKey) : null,
+                    defaultSchemaRegistryProviderKey, backendMap: input.EventBackendMap) : null,
             },
             _ => new EventTriggerChannel
             {
@@ -2915,8 +2981,12 @@ public sealed class DetailsModel : PageModel
         TaskKind kind)
         => kind switch
         {
+            TaskKind.Messaging when !BackendMapBinding.Accepts(request.MessagingBackendMap, "command", request.MessagingSchemaContractKey, request.MessagingSchemaContractVersion)
+                => "Relink the inventory version or remove the link.",
             TaskKind.Messaging when string.IsNullOrWhiteSpace(request.Topic)
                 => "Capture the messaging destination.",
+            TaskKind.Http when !BackendMapBinding.Accepts(request.HttpBackendMap, "api", request.HttpSchemaContractKey, request.HttpSchemaContractVersion)
+                => "Relink the inventory version or remove the link.",
             TaskKind.Http when string.IsNullOrWhiteSpace(request.HttpBaseUrlVariableRef) ||
                                string.IsNullOrWhiteSpace(request.HttpRelativePath)
                 => "Capture the HTTP base URL variable and relative path.",
@@ -2955,7 +3025,7 @@ public sealed class DetailsModel : PageModel
                         request.HttpSchemaStrictMode,
                         request.HasHttpSchemaValidation,
                         defaultSchemaRegistryProviderKey,
-                        SchemaContractKind.CommandRequest)
+                        SchemaContractKind.CommandRequest, request.HttpBackendMap)
                     : null
             },
             TaskKind.Plugin => new PluginTaskConfiguration
@@ -2980,7 +3050,7 @@ public sealed class DetailsModel : PageModel
                         request.MessagingSchemaStrictMode,
                         request.HasMessagingSchemaValidation,
                         defaultSchemaRegistryProviderKey,
-                        SchemaContractKind.Command)
+                        SchemaContractKind.Command, request.MessagingBackendMap)
                     : null,
                 HasRequestValidation = request.HasRequestValidation,
                 RequestValidation = request.HasRequestValidation
@@ -3004,12 +3074,14 @@ public sealed class DetailsModel : PageModel
         bool strictMode,
         bool validationEnabled,
         string defaultSchemaRegistryProviderKey,
-        SchemaContractKind contractKind)
+        SchemaContractKind contractKind,
+        string backendMap)
         => new()
         {
             Id = Id.New(),
             ElementType = ElementType.Task,
             ElementId = taskId,
+            BackendMap = BackendMapBinding.Decode(backendMap),
             ContractId = Id.New(),
             ContractKey = contractKey?.Trim() ?? string.Empty,
             ContractVersion = ParseSemanticVersion(contractVersion, new SemanticVersion(1, 0, 0)),
@@ -3226,13 +3298,15 @@ public sealed class DetailsModel : PageModel
         bool isValidationEnabled,
         string orchestrationId,
         string defaultSchemaRegistryProviderKey,
-        SchemaContractKind contractKind = SchemaContractKind.Event)
+        SchemaContractKind contractKind = SchemaContractKind.Event,
+        string backendMap = "")
     {
         return new SchemaBinding
         {
             Id = Id.New(),
             ElementType = ElementType.Orchestration,
             ElementId = ParseId(orchestrationId),
+            BackendMap = BackendMapBinding.Decode(backendMap),
             ContractId = Id.New(),
             ContractKey = contractKey.Trim(),
             ContractVersion = ParseSemanticVersion(contractVersion, new SemanticVersion(1, 0, 0)),
@@ -3404,6 +3478,7 @@ public sealed class DetailsModel : PageModel
 
         public bool HasEventSchemaValidation { get; set; }
 
+        public string EventBackendMap { get; set; } = string.Empty;
         public string EventSchemaContractKey { get; set; } = string.Empty;
 
         [RegularExpression(@"^\d+\.\d+\.\d+$", ErrorMessage = "Use semantic version format, for example 1.0.0.")]
@@ -3624,6 +3699,7 @@ public sealed class DetailsModel : PageModel
         public string RoutingScope { get; set; } = string.Empty;
         public string MessagingVersion { get; set; } = "1.0.0";
         public bool HasMessagingSchemaValidation { get; set; }
+        public string MessagingBackendMap { get; set; } = string.Empty;
         public string MessagingSchemaContractKey { get; set; } = string.Empty;
         public string MessagingSchemaContractVersion { get; set; } = "1.0.0";
         public string MessagingSchemaRegistryProviderId { get; set; } = string.Empty;
@@ -3634,6 +3710,7 @@ public sealed class DetailsModel : PageModel
         public string HttpExpectedStatusCodes { get; set; } = "200";
         public bool HttpAllowSyncResponse { get; set; }
         public bool HasHttpSchemaValidation { get; set; }
+        public string HttpBackendMap { get; set; } = string.Empty;
         public string HttpSchemaContractKey { get; set; } = string.Empty;
         public string HttpSchemaContractVersion { get; set; } = "1.0.0";
         public string HttpSchemaRegistryProviderId { get; set; } = string.Empty;

@@ -524,6 +524,7 @@
     });
 
     const taskDefaults = {
+        MessagingBackendMap: '', HttpBackendMap: '', CompensationMessagingBackendMap: '', CompensationHttpBackendMap: '',
         TaskId: '', StageId: '', Key: '', Name: '', Kind: 'Messaging', ExecutionMode: 'Sequential', ParallelGroupId: '',
         DispatchType: 'FireAndWaitCallback', OnErrorPolicy: 'Stop', IsEnabled: 'true', Notes: '',
         HasExecutionCondition: 'false', ConditionEngine: 'DSL', ConditionDslExpression: 'true',
@@ -670,6 +671,11 @@
         httpContract.dataset.schemaContractKind = 'CommandRequest';
         httpContract.dataset.schemaVersionTarget = httpContractVersion.id;
         httpSchemaGrid.append(field('Contract key', httpContract), field('Contract version', httpContractVersion));
+
+        globalThis.OrchestrationBackendMap?.attach(messagingSchemaGrid, 'command', messagingContract, messagingContractVersion,
+            hidden.MessagingBackendMap.value, encoded => { hidden.MessagingBackendMap.value = encoded; });
+        globalThis.OrchestrationBackendMap?.attach(httpSchemaGrid, 'api', httpContract, httpContractVersion,
+            hidden.HttpBackendMap.value, encoded => { hidden.HttpBackendMap.value = encoded; });
         schemaBinding.append(messagingSchemaGrid, httpSchemaGrid);
         generalPanel.append(schemaBinding);
 
@@ -839,6 +845,7 @@
     };
 
     const triggerDefaults = {
+        EventBackendMap: '',
         TriggerId: '', Key: '', TriggerType: 'Event', Description: '', IsEnabled: true,
         EventTopic: '', EventVersion: '1.0.0', HasEventSchemaValidation: false,
         EventSchemaContractKey: '', EventSchemaContractVersion: '1.0.0', EventSchemaRegistryProviderId: '', EventSchemaStrictMode: false,
@@ -898,6 +905,8 @@
         contractVersion.id = `${contract.id}_version`;
         contract.dataset.schemaVersionTarget = contractVersion.id;
         schemaGrid.append(field('Contract key', contract), field('Contract version', contractVersion));
+        globalThis.OrchestrationBackendMap?.attach(schemaGrid, 'event', contract, contractVersion,
+            model.EventBackendMap, encoded => { model.EventBackendMap = encoded; });
         schemaBinding.append(schemaGrid);
         form.append(schemaBinding);
 
@@ -1227,6 +1236,12 @@
         httpContract.dataset.schemaContractKind = 'CommandRequest';
         httpContract.dataset.schemaVersionTarget = httpContractVersion.id;
         httpSchemaGrid.append(field('Contract key', httpContract), field('Contract version', httpContractVersion));
+        let messagingBackendMap = value(payload, 'messagingBackendMap', '');
+        let httpBackendMap = value(payload, 'httpBackendMap', '');
+        globalThis.OrchestrationBackendMap?.attach(messagingSchemaGrid, 'command', messagingContract, messagingContractVersion,
+            messagingBackendMap, encoded => { messagingBackendMap = encoded; });
+        globalThis.OrchestrationBackendMap?.attach(httpSchemaGrid, 'api', httpContract, httpContractVersion,
+            httpBackendMap, encoded => { httpBackendMap = encoded; });
         schemaBinding.append(messagingSchemaGrid, httpSchemaGrid);
         generalPanel.append(schemaBinding);
         const syncSchemaBindings = () => {
@@ -1340,6 +1355,7 @@
                 notes: notes.value, taskKind: taskKind.value, dispatchType: dispatch.value,
                 topic: topic.value, routingScope: routingScope.value, messagingVersion: version.value,
                 hasMessagingSchemaValidation: messagingSchema.state.value, messagingSchemaContractKey: messagingContract.value,
+                messagingBackendMap, httpBackendMap,
                 messagingSchemaContractVersion: messagingContractVersion.value, messagingSchemaRegistryProviderId: messagingProvider.value,
                 messagingSchemaStrictMode: messagingStrict.checked,
                 httpBaseUrlVariableRef: httpBase.value, httpRelativePath: httpPath.value, httpMethod: httpMethod.value,

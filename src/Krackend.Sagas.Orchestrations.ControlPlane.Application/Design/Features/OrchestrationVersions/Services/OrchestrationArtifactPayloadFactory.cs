@@ -469,6 +469,7 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             IsValidationEnabled = isValidationEnabled && binding.IsValidationEnabled,
             RegistryProviderKey = binding.RegistryProviderKey,
             ContractKind = contractKind == SchemaContractKind.Unspecified ? binding.ContractKind : contractKind,
+            BackendMap = binding.BackendMap,
             Snapshot = MapSnapshot(binding, contractKind)
         };
     }
@@ -567,6 +568,7 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             ElementType = binding.ElementType,
             ElementId = binding.ElementId,
             ContractId = binding.ContractId,
+            BackendMap = binding.BackendMap,
             ContractKey = binding.ContractKey,
             ContractVersion = binding.ContractVersion,
             RegistryProviderId = binding.RegistryProviderId,

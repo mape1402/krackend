@@ -83,6 +83,8 @@ internal static class OrchestrationCallReview
 
     private static void Match(SchemaBindingArtifact local, SchemaBindingArtifact remote, Id task)
     {
+        if (local?.BackendMap != remote?.BackendMap)
+            throw new ArgumentException($"Child command inventory mismatch at task {task}.");
         if (!NormalizationGateArtifact.HasIdentity(local?.Snapshot) || !NormalizationGateArtifact.HasIdentity(remote?.Snapshot) ||
             !NormalizationGateArtifact.SameIdentity(local.Snapshot, remote.Snapshot))
             throw new ArgumentException($"Child command contract mismatch at task {task}.");

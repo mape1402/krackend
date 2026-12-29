@@ -440,6 +440,25 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
         Assert.True(configuration["ResponseValidation"]!["IsEnabled"]!.GetValue<bool>());
     }
 
+    [Theory]
+    [InlineData(SchemaContractKind.CommandRequest)]
+    [InlineData(SchemaContractKind.CommandResponse)]
+    public void CommandSideArtifactsRetainThePinnedInventory(SchemaContractKind role)
+    {
+        var command = CreateSchemaBinding(ElementType.Task, Id.New(), "inventory.reserve", SchemaContractKind.Command);
+        var target = new BackendMapVersion(Guid.NewGuid(), command.ContractKey, "1.0.0", "inventory");
+        var context = new BackendMapVersion(Guid.NewGuid(), "stock", "1", "warehouse");
+        command.BackendMap = new BackendMapBinding("command", new BackendMapEntry(target, context, null));
+        var side = InvokeFactoryPrivate<SchemaBinding>("CreateCommandSideBinding",
+            [typeof(SchemaBinding), typeof(SchemaContractKind)], [command, role]);
+        var artifact = InvokeFactoryPrivate<SchemaBindingArtifact>("MapSchemaBinding",
+            [typeof(SchemaBinding), typeof(bool)], [side, true]);
+        Assert.Equal(command.BackendMap, artifact.BackendMap);
+        Assert.Equal(role, artifact.ContractKind);
+        var json = System.Text.Json.JsonSerializer.Serialize(artifact with { BackendMap = null });
+        Assert.DoesNotContain("BackendMap", json);
+    }
+
     [Fact]
     public void PrivateSchemaBindingHelpersCoverNullCommandAndSnapshotBranches()
     {
