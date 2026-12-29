@@ -142,6 +142,8 @@ public sealed class OrchestrationVersionPackageServiceTests
         Assert.NotEqual(original.NormalizationGates[0].Id, gate.Id);
         Assert.Equal(original.NormalizationGates[0].CanonicalOutput.ContractId, gate.CanonicalOutput.ContractId);
         Assert.Equal(gate.Id, gate.CanonicalOutput.ElementId);
+        Assert.Equal(Assert.Single(createdTasks).Id, gate.Inputs[0].InputSchema.ElementId);
+        Assert.Equal(original.NormalizationGates[0].Inputs[0].InputSchema.ContractId, gate.Inputs[0].InputSchema.ContractId);
         Assert.NotEqual(original.TriggerPathGraph.Entries[0].Trigger, graph.Entries[0].Trigger);
         await versions.Received(1).Update(Arg.Any<OrchestrationVersion>(), Arg.Any<CancellationToken>());
     }
@@ -360,8 +362,9 @@ public sealed class OrchestrationVersionPackageServiceTests
             var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(),
                 "input", new SemanticVersion(1, 0, 0), Id.New(), false);
             var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+            var inputSchema = schema with { Id = Id.New(), ElementType = ElementType.Task, ElementId = task.Id };
             artifact = artifact with { NormalizationGates = [new NormalizationGateArtifact(gateId, "normalize", schema,
-                [new NormalizationInputArtifact("v1", schema, mapping)])] };
+                [new NormalizationInputArtifact("v1", inputSchema, mapping)])] };
             if (artifact.TriggerPathGraph is { } graph)
             {
                 var gate = artifact.NormalizationGates[0];

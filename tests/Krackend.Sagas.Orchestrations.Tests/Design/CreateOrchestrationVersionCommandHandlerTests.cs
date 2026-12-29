@@ -24,8 +24,9 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
         var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(),
             "input", new SemanticVersion(1, 0, 0), Id.New(), false);
         var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+        var inputSchema = schema with { Id = Id.New(), ElementType = ElementType.Task, ElementId = source.StageDefinitions[0].TaskDefinitions[0].Id };
         source.NormalizationGates = [new NormalizationGateArtifact(gateId, "normalize", schema,
-            [new NormalizationInputArtifact("v1", schema, mapping)])];
+            [new NormalizationInputArtifact("v1", inputSchema, mapping)])];
         var sourceStage = source.StageDefinitions[0].Id;
         source.TriggerPathGraph = new TriggerPathGraphArtifact([gateId, sourceStage], [new(gateId, sourceStage)],
             [new(source.TriggerBindings[0].Id, gateId)]);
@@ -39,6 +40,8 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
         Assert.NotEqual(schema.Id, gate.CanonicalOutput.Id);
         Assert.Equal(gate.Id, gate.CanonicalOutput.ElementId);
         Assert.Equal(schema.ContractId, gate.CanonicalOutput.ContractId);
+        Assert.Equal(fixture.CreatedTasks.Single(task => task.Key == "inventories.reserve").Id, gate.Inputs[0].InputSchema.ElementId);
+        Assert.Equal(inputSchema.ContractId, gate.Inputs[0].InputSchema.ContractId);
         Assert.Equal(gate.Id, Assert.Single(cloned.TriggerPathGraph.Entries).Entry);
         Assert.Contains(gate.Id, cloned.TriggerPathGraph.Nodes);
     }
