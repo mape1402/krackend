@@ -66,6 +66,26 @@
             })
         }
     </div>
+    @if (Model.SelectedVersion?.TriggerPathGraph is { } triggerGraph)
+    {
+        string NodeLabel(string id) => Model.Stages.FirstOrDefault(stage => stage.Id == id)?.Name
+            ?? Model.ForwardTasks.FirstOrDefault(task => task.Id == id)?.Name ?? id;
+        string TriggerLabel(string id) => Model.TriggerBindings.FirstOrDefault(trigger => trigger.Id == id)?.Key ?? id;
+        <section aria-label="Trigger paths">
+            <h2>Trigger paths</h2>
+            <p>Trigger entries and directed stage/task connections.</p>
+            <ul>
+                @foreach (var entry in triggerGraph.Entries)
+                {
+                    <li>Trigger @TriggerLabel(entry.Trigger.ToString()) → @NodeLabel(entry.Entry.ToString())</li>
+                }
+                @foreach (var edge in triggerGraph.Edges)
+                {
+                    <li>@NodeLabel(edge.From.ToString()) → @NodeLabel(edge.To.ToString())</li>
+                }
+            </ul>
+        </section>
+    }
     <form data-designer-token hidden>@Html.AntiForgeryToken()</form>
 </section>
 

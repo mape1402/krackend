@@ -24,6 +24,7 @@ public sealed class OrchestrationVersionApplicationMapper : IOrchestrationVersio
             VersionLabel = source.VersionLabel ?? string.Empty,
             MaxInstanceDurationSeconds = source.MaxInstanceDurationSeconds,
             IdleDurationSeconds = source.IdleDurationSeconds,
+            TriggerPathGraph = source.TriggerPathGraph,
             Description = source.Description ?? string.Empty,
             Checksum = source.Checksum.ToString(),
             Notes = source.Notes ?? string.Empty,

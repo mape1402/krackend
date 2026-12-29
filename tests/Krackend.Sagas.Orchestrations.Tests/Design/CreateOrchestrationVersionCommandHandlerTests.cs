@@ -1,4 +1,5 @@
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ConditionConfigurations;
@@ -50,6 +51,10 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
         var definitionId = Id.New();
         var previous = Version(definitionId, "1.0.0");
         var source = SourceSnapshot(definitionId);
+        var sourceStage = source.StageDefinitions[0].Id;
+        var sourceTask = source.StageDefinitions[0].TaskDefinitions[0].Id;
+        source.TriggerPathGraph = new TriggerPathGraphArtifact([sourceStage, sourceTask],
+            [new(sourceStage, sourceTask)], [new(source.TriggerBindings[0].Id, sourceStage)]);
         fixture.VersionRepository
             .GetLatestByOrchestrationDefinitionId(definitionId, Arg.Any<Id?>(), Arg.Any<CancellationToken>())
             .Returns(previous);
@@ -95,6 +100,12 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
 
         var reserveTask = fixture.CreatedTasks.Single(x => x.Key == "inventories.reserve");
         var chargeTask = fixture.CreatedTasks.Single(x => x.Key == "payments.charge");
+        var clonedGraph = Assert.Single(fixture.CreatedVersions).TriggerPathGraph;
+        Assert.Contains(inventoryStage.Id, clonedGraph.Nodes);
+        Assert.Contains(reserveTask.Id, clonedGraph.Nodes);
+        Assert.Equal(clonedTrigger.Id, Assert.Single(clonedGraph.Entries).Trigger);
+        Assert.Equal(inventoryStage.Id, Assert.Single(clonedGraph.Entries).Entry);
+        Assert.Equal(reserveTask.Id, Assert.Single(clonedGraph.Edges).To);
         Assert.Equal(inventoryStage.Id, reserveTask.StageDefinitionId);
         Assert.Equal(paymentStage.Id, chargeTask.StageDefinitionId);
         Assert.Equal(clonedGroup.Id, reserveTask.ParallelGroupId);

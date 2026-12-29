@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ConditionConfigurations;
@@ -20,6 +21,34 @@ namespace Krackend.Sagas.Orchestrations.Tests.Storage;
 
 public sealed class ControlPlaneEntityFrameworkDesignRepositoryTests
 {
+    [Fact]
+    public async Task VersionRepositoryRoundTripsAndUpdatesTriggerGraphInRelationalStore()
+    {
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var services = new ServiceCollection();
+        services.AddOptions();
+        services.Configure<Sieve.Models.SieveOptions>(_ => { });
+        services.AddOrchestratorControlPlaneStorageEntityFramework(options => options.UseSqlite(connection));
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<ControlPlaneDbContext>().Database.EnsureCreatedAsync();
+        var repository = scope.ServiceProvider.GetRequiredService<IOrchestrationVersionRepository>();
+        var version = Version(Id.New(), 1);
+        var trigger = Id.New();
+        var first = Id.New();
+        var second = Id.New();
+        version.TriggerPathGraph = new TriggerPathGraphArtifact([first, second],
+            [new(first, second)], [new(trigger, first)]);
+        await repository.Create(version);
+
+        var reloaded = await repository.GetById(version.Id);
+        Assert.True(reloaded.TriggerPathGraph.ToGraph().ReachableFrom(trigger).SetEquals([first, second]));
+        reloaded.TriggerPathGraph = null!;
+        await repository.Update(reloaded);
+        Assert.Null((await repository.GetById(version.Id)).TriggerPathGraph);
+    }
+
     [Fact]
     public async Task ActiveSuggestionsFilterBeforeRelationalPaging()
     {

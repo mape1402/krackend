@@ -2,11 +2,15 @@ using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
+
 /// <summary>
 /// Represents interaction data for orchestration version.
 /// </summary>
 public sealed class OrchestrationVersionModel
 {
+    /// <summary>Gets or sets the optional trigger-specific graph.</summary>
+    public TriggerPathGraphArtifact TriggerPathGraph { get; set; }
     /// <summary>
     /// Gets or sets the id.
     /// </summary>

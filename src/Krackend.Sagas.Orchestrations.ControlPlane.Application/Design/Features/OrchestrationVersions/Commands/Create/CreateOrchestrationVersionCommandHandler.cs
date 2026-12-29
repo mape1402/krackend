@@ -1,4 +1,5 @@
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.Storage;
@@ -103,6 +104,20 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
         var triggerIdMap = await CloneTriggers(targetVersion.Id, source, cancellationToken);
         await CloneVariables(targetVersion.Id, source, cancellationToken);
         var idMaps = await CloneStagesGroupsAndTasks(targetVersion.Id, source, cancellationToken);
+        if (source.TriggerPathGraph is not null)
+        {
+            Id RemapNode(Id id) => idMaps.StageIds.TryGetValue(id, out var stage) ? stage
+                : idMaps.TaskIds.TryGetValue(id, out var task) ? task
+                : throw new InvalidOperationException("Trigger graph references an unknown stage or task.");
+            Id RemapTrigger(Id id) => triggerIdMap.TryGetValue(id, out var trigger) ? trigger
+                : throw new InvalidOperationException("Trigger graph references an unknown trigger.");
+            var graph = source.TriggerPathGraph;
+            targetVersion.TriggerPathGraph = new TriggerPathGraphArtifact(
+                graph.Nodes.Select(RemapNode).ToArray(),
+                graph.Edges.Select(edge => new TriggerPathEdgeArtifact(RemapNode(edge.From), RemapNode(edge.To))).ToArray(),
+                graph.Entries.Select(entry => new TriggerPathEntryArtifact(RemapTrigger(entry.Trigger), RemapNode(entry.Entry))).ToArray());
+            await _repository.Update(targetVersion, cancellationToken);
+        }
         await CloneBranchRules(source, idMaps, cancellationToken);
         await CloneCompensationPlan(targetVersion.Id, source, triggerIdMap, idMaps, cancellationToken);
     }
