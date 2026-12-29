@@ -9,6 +9,8 @@ using Krackend.Sagas.Orchestrations.Runtime.Engine.Persistence;
 using Krackend.Sagas.Orchestrations.Runtime.Metadata;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Timeouts;
 using Microsoft.Extensions.Options;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion
 {
@@ -130,6 +132,34 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion
             Add(instance, "IngressConfigurationKey", request.IngressConfigurationKey);
             var triggerBindingId = TryGetTriggerBindingId(request.IngressConfigurationKey);
             Add(instance, "TriggerBindingId", triggerBindingId);
+            if (resolvedArtifact.Artifact.TriggerPathGraph is not null)
+            {
+                try
+                {
+                    var artifact = resolvedArtifact.Artifact;
+                    if (!Ulid.TryParse(triggerBindingId, out var selectedId))
+                        throw new ArgumentException("The graph requires a resolved trigger binding.");
+                    var triggerId = new Id(selectedId);
+                    if ((artifact.TriggerBindings ?? []).Count(trigger => trigger.IsEnabled && trigger.Id == triggerId) != 1)
+                        throw new ArgumentException("The graph trigger binding is missing or ambiguous.");
+                    var frozen = (artifact.TriggerEventPlans ?? []).Where(plan => plan.Trigger == triggerId).ToArray();
+                    if (frozen.Length != 1)
+                        throw new ArgumentException("The selected trigger has no unique frozen event plan.");
+                    artifact.TriggerPathGraph.ValidateReferences(artifact);
+                    var stages = artifact.StageDefinitions ?? [];
+                    var expected = TriggerEventGraph.Expand(artifact.TriggerPathGraph, triggerId,
+                        stages.Select(stage => stage.Id),
+                        stages.SelectMany(stage => (stage.TaskDefinitions ?? []).Select(task => (task.Id, stage.Id))),
+                        (artifact.NormalizationGates ?? []).Select(gate => gate.Id)).Freeze();
+                    if (!JsonNode.DeepEquals(JsonSerializer.SerializeToNode(expected), JsonSerializer.SerializeToNode(frozen[0])))
+                        throw new ArgumentException("The frozen trigger event plan does not match the artifact graph.");
+                    TriggerEventJournalState.Initialize(instance, TriggerEventGraph.Restore(frozen[0]));
+                }
+                catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException)
+                {
+                    return new PromotionResult { Success = false, ErrorMessage = $"Trigger event plan is invalid: {error.Message}" };
+                }
+            }
             if (Ulid.TryParse(triggerBindingId, out var parsedTriggerId))
             {
                 var trigger = resolvedArtifact.Artifact.TriggerBindings?.FirstOrDefault(binding => binding.IsEnabled && binding.Id.Value == parsedTriggerId);
