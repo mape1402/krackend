@@ -26,4 +26,61 @@ public sealed class TriggerEventJournalStateTests
         instance.Metadata["TriggerGraph.EventJournal"] = new JsonObject { ["Version"] = 99 };
         Assert.Throws<InvalidOperationException>(() => TriggerEventJournalState.Read(instance));
     }
+
+    private static (OrchestrationInstance Instance, TriggerEventGraph Plan) CreateJournal()
+    {
+        var instance = new OrchestrationInstance
+        {
+            Id = Id.New(), RuntimeOrchestrationArtifactId = Id.New(), OrchestrationVersion = "1.2.3",
+            OrchestrationDefinitionKey = "demo", CorrelationId = "c", SagaId = "s", ExecutionKey = "e"
+        };
+        var trigger = Id.New();
+        var stage = Id.New();
+        var plan = TriggerEventGraph.Expand(new TriggerPathGraphArtifact([stage], [], [new(trigger, stage)]),
+            trigger, [stage], []);
+        Assert.True(TriggerEventJournalState.Initialize(instance, plan));
+        return (instance, plan);
+    }
+
+    [Theory]
+    [InlineData("instance")]
+    [InlineData("artifact")]
+    [InlineData("version")]
+    [InlineData("missing-origin")]
+    [InlineData("downgrade")]
+    public void RestartRejectsOriginDriftBeforeAnyWrite(string change)
+    {
+        var (instance, plan) = CreateJournal();
+        Assert.True(TriggerEventJournalState.Record(instance, "entered", plan.Entry));
+        const string key = "TriggerGraph.EventJournal";
+        instance.Metadata[key] = JsonNode.Parse(instance.Metadata[key].ToJsonString())!;
+        Assert.False(TriggerEventJournalState.Record(instance, "entered", plan.Entry));
+        switch (change)
+        {
+            case "instance": instance.Id = Id.New(); break;
+            case "artifact": instance.RuntimeOrchestrationArtifactId = Id.New(); break;
+            case "version": instance.OrchestrationVersion = "1.2.4"; break;
+            case "missing-origin": instance.Metadata[key].AsObject().Remove("Origin"); break;
+            case "downgrade": instance.Metadata[key]["Version"] = 1; break;
+        }
+
+        var before = instance.Metadata[key].DeepClone();
+        Assert.Throws<InvalidOperationException>(() => TriggerEventJournalState.Read(instance));
+        Assert.Throws<InvalidOperationException>(() => TriggerEventJournalState.Initialize(instance, plan));
+        Assert.Throws<InvalidOperationException>(() => TriggerEventJournalState.Record(instance, "entered", plan.Entry));
+        Assert.True(JsonNode.DeepEquals(before, instance.Metadata[key]));
+    }
+
+    [Fact]
+    public void ReplayPreservesLegacyFormatWithoutInventingOrigin()
+    {
+        var (instance, plan) = CreateJournal();
+        const string key = "TriggerGraph.EventJournal";
+        instance.Metadata[key]["Version"] = 1;
+        instance.Metadata[key].AsObject().Remove("Origin");
+        Assert.True(TriggerEventJournalState.Record(instance, "entered", plan.Entry));
+        Assert.Equal(1, instance.Metadata[key]["Version"]!.GetValue<int>());
+        Assert.False(instance.Metadata[key].AsObject().ContainsKey("Origin"));
+        Assert.Equal(plan.Entry, Assert.Single(TriggerEventJournalState.Read(instance).Freeze().Events).Port);
+    }
 }
