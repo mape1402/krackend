@@ -269,6 +269,19 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
             }
         }
 
+        if (artifact.TriggerPathGraph is { } graph)
+        {
+            graph.ValidateReferences(artifact);
+            Id RemapNode(Id id) => stageIds.TryGetValue(id, out var stage) ? stage
+                : taskIds.TryGetValue(id, out var task) ? task
+                : throw new InvalidOperationException("Trigger graph references an unknown stage or task.");
+            target.TriggerPathGraph = new TriggerPathGraphArtifact(
+                graph.Nodes.Select(RemapNode).ToArray(),
+                graph.Edges.Select(edge => new TriggerPathEdgeArtifact(RemapNode(edge.From), RemapNode(edge.To))).ToArray(),
+                graph.Entries.Select(entry => new TriggerPathEntryArtifact(triggerIds[entry.Trigger], RemapNode(entry.Entry))).ToArray());
+            await _versionRepository.Update(target, cancellationToken);
+        }
+
         foreach (var stage in artifact.StageDefinitions)
         {
             foreach (var rule in stage.BranchRules ?? [])
@@ -288,6 +301,7 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
         Id = source.Id, OrchestrationDefinitionId = source.OrchestrationDefinitionId, Version = source.Version ?? new SemanticVersion(0, 0, 0),
         Status = source.Status, VersionLabel = source.VersionLabel, Description = source.Description, Checksum = source.Checksum,
         MaxInstanceDurationSeconds = source.MaxInstanceDurationSeconds, IdleDurationSeconds = source.IdleDurationSeconds,
+        TriggerPathGraph = source.TriggerPathGraph,
         TriggerBindings = source.TriggerBindings, VariableDefinitions = source.VariableDefinitions, StageDefinitions = source.StageDefinitions,
         MetadataDescriptors = source.MetadataDescriptors, Notes = source.Notes, CreatedOnUtc = source.CreatedOnUtc, CreatedBy = source.CreatedBy,
     };

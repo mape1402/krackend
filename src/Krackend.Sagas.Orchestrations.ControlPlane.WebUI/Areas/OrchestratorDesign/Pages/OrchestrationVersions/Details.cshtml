@@ -86,6 +86,27 @@
             </ul>
         </section>
     }
+    @if (Model.CanEdit)
+    {
+        var editableGraph = Model.SelectedVersion?.TriggerPathGraph;
+        <details>
+            <summary>Edit trigger paths</summary>
+            <p>Use one node ID per line. Enter each connection as from ID,to ID and each entry as trigger ID,node ID. Leave all three fields empty for the linear path.</p>
+            <ul>
+                @foreach (var trigger in Model.TriggerBindings) { <li>Trigger @trigger.Key: @trigger.Id</li> }
+                @foreach (var stage in Model.Stages) { <li>Stage @stage.Name: @stage.Id</li> }
+                @foreach (var task in Model.ForwardTasks) { <li>Task @task.Name: @task.Id</li> }
+            </ul>
+            <form method="post" asp-page-handler="TriggerPaths">
+                <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                <input type="hidden" name="versionId" value="@Model.VersionId" />
+                <label>Stage and task node IDs<textarea name="nodes">@(editableGraph is null ? "" : string.Join("\n", editableGraph.Nodes))</textarea></label>
+                <label>Connections<textarea name="edges">@(editableGraph is null ? "" : string.Join("\n", editableGraph.Edges.Select(edge => $"{edge.From},{edge.To}")))</textarea></label>
+                <label>Trigger entries<textarea name="entries">@(editableGraph is null ? "" : string.Join("\n", editableGraph.Entries.Select(entry => $"{entry.Trigger},{entry.Entry}")))</textarea></label>
+                <button type="submit">Save trigger paths</button>
+            </form>
+        </details>
+    }
     <form data-designer-token hidden>@Html.AntiForgeryToken()</form>
 </section>
 

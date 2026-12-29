@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.Extensions.Options;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ConditionConfigurations;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.RetryStrategies;
@@ -112,6 +113,44 @@ public sealed class DetailsModel : PageModel
     public OrchestrationVersionModel SelectedVersion { get; private set; }
 
     public bool CanEdit => SelectedVersion?.Status == OrchestrationVersionStatus.Draft;
+
+    /// <summary>Saves trigger entry points and directed stage/task edges for an editable version.</summary>
+    public async Task<IActionResult> OnPostTriggerPathsAsync(string orchestrationId, string versionId,
+        string nodes, string edges, string entries, CancellationToken cancellationToken = default)
+    {
+        var current = await _versionService.GetById(new GetOrchestrationVersionByIdQuery(versionId), cancellationToken);
+        if (current is null || !string.Equals(current.OrchestrationDefinitionId, orchestrationId, StringComparison.Ordinal))
+            return NotFound();
+        if (current.Status != OrchestrationVersionStatus.Draft)
+            return BadRequest("Only a draft version can be edited.");
+        try
+        {
+            static string[] Lines(string text) => (text ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            static Id GraphId(string text) => Ulid.TryParse(text, out var value)
+                ? new Id(value) : throw new ArgumentException("Every graph ID must be a valid identifier.");
+            static (Id, Id) Pair(string line)
+            {
+                var values = line.Split(',', StringSplitOptions.TrimEntries);
+                if (values.Length != 2) throw new ArgumentException("Each connection must contain two comma-separated IDs.");
+                return (GraphId(values[0]), GraphId(values[1]));
+            }
+            var nodeLines = Lines(nodes);
+            var edgeLines = Lines(edges);
+            var entryLines = Lines(entries);
+            var graph = nodeLines.Length + edgeLines.Length + entryLines.Length == 0 ? null : new TriggerPathGraphArtifact(
+                nodeLines.Select(GraphId).ToArray(),
+                edgeLines.Select(line => { var (from, to) = Pair(line); return new TriggerPathEdgeArtifact(from, to); }).ToArray(),
+                entryLines.Select(line => { var (trigger, entry) = Pair(line); return new TriggerPathEntryArtifact(trigger, entry); }).ToArray());
+            await _versionService.Update(new UpdateOrchestrationVersionCommand(
+                versionId, current.VersionLabel, current.Description, current.Checksum, current.Notes, "web-ui")
+            { UpdateTriggerPathGraph = true, TriggerPathGraph = graph }, cancellationToken);
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidOperationException)
+        {
+            return BadRequest(exception.Message);
+        }
+        return RedirectToPage("/OrchestrationVersions/Details", new { area = "OrchestratorDesign", orchestrationId, versionId });
+    }
 
     /// <summary>Updates the instance lifetime policy of an editable roadmap.</summary>
     public async Task<IActionResult> OnPostInstanceDurationsAsync(

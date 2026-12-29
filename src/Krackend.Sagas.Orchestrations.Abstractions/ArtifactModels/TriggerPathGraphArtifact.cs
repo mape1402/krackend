@@ -18,19 +18,28 @@ public sealed record TriggerPathGraphArtifact(
     public void ValidateReferences(OrchestrationArtifact artifact)
     {
         ArgumentNullException.ThrowIfNull(artifact);
-        _ = ToGraph();
         var stages = artifact.StageDefinitions ?? Array.Empty<StageArtifact>();
         var definitions = stages.Select(stage => stage.Id)
             .Concat(stages.SelectMany(stage => stage.TaskDefinitions ?? Array.Empty<TaskArtifact>())
                 .Select(task => task.Id)).ToArray();
+        var triggers = artifact.TriggerBindings ?? Array.Empty<TriggerBindingArtifact>();
+        ValidateReferences(definitions, triggers.Select(trigger => (trigger.Id, trigger.IsEnabled)));
+    }
+
+    /// <summary>Validates references against a design snapshot before an artifact exists.</summary>
+    public void ValidateReferences(IEnumerable<Id> definitionIds, IEnumerable<(Id Id, bool IsEnabled)> triggers)
+    {
+        ArgumentNullException.ThrowIfNull(definitionIds);
+        ArgumentNullException.ThrowIfNull(triggers);
+        _ = ToGraph();
+        var definitions = definitionIds.ToArray();
         if (definitions.Distinct().Count() != definitions.Length || Nodes.Any(node => !definitions.Contains(node)))
             throw new ArgumentException("Graph nodes must reference unique stage or task definitions.");
-
-        var triggers = artifact.TriggerBindings ?? Array.Empty<TriggerBindingArtifact>();
-        var triggerIds = triggers.Select(trigger => trigger.Id).ToHashSet();
+        var triggerList = triggers.ToArray();
+        var triggerIds = triggerList.Select(trigger => trigger.Id).ToHashSet();
         var entryIds = Entries.Select(entry => entry.Trigger).ToHashSet();
         if (Entries.Any(entry => !triggerIds.Contains(entry.Trigger)) ||
-            triggers.Any(trigger => trigger.IsEnabled && !entryIds.Contains(trigger.Id)))
+            triggerList.Any(trigger => trigger.IsEnabled && !entryIds.Contains(trigger.Id)))
             throw new ArgumentException("Every enabled trigger needs an entry and every entry must reference a trigger.");
     }
 }

@@ -56,6 +56,27 @@ public sealed class TriggerPathGraph
         return reachable;
     }
 
+    /// <summary>Returns reachable nodes whose reachable predecessors are complete.</summary>
+    public IReadOnlySet<Id> ReadyFrom(Id trigger, IEnumerable<Id> completed)
+    {
+        ArgumentNullException.ThrowIfNull(completed);
+        var reachable = ReachableFrom(trigger);
+        var done = completed.ToHashSet();
+        if (!done.IsSubsetOf(reachable))
+            throw new ArgumentException("Completed nodes must belong to the selected trigger path.", nameof(completed));
+        if (reachable.Any(predecessor => !done.Contains(predecessor) &&
+            _edges[predecessor].Any(successor => done.Contains(successor))))
+            throw new ArgumentException("A completed node cannot have incomplete reachable predecessors.", nameof(completed));
+
+        var ready = new HashSet<Id>(reachable);
+        ready.ExceptWith(done);
+        foreach (var predecessor in reachable)
+            if (!done.Contains(predecessor))
+                foreach (var successor in _edges[predecessor])
+                    ready.Remove(successor);
+        return ready;
+    }
+
     private void Visit(Id node, HashSet<Id> visiting, HashSet<Id> visited)
     {
         if (visited.Contains(node)) return;

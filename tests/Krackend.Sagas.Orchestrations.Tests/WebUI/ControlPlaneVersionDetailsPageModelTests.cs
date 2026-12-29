@@ -26,6 +26,26 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    [Fact]
+    public async Task TriggerPathEditorSendsParsedGraphAndRejectsMalformedIds()
+    {
+        var context = CreateContext();
+        var trigger = Id.New();
+        var stage = Id.New();
+        var task = Id.New();
+        var result = await context.Page.OnPostTriggerPathsAsync("orch-1", "version-1",
+            $"{stage}\n{task}", $"{stage},{task}", $"{trigger},{stage}");
+
+        Assert.IsType<RedirectToPageResult>(result);
+        await context.VersionService.Received(1).Update(Arg.Is<UpdateOrchestrationVersionCommand>(command =>
+            command.UpdateTriggerPathGraph && command.TriggerPathGraph.Nodes.Count == 2 &&
+            command.TriggerPathGraph.Entries[0].Trigger == trigger), Arg.Any<CancellationToken>());
+
+        var invalid = await context.Page.OnPostTriggerPathsAsync("orch-1", "version-1", "not-an-id", "", "");
+        Assert.IsType<BadRequestObjectResult>(invalid);
+        await context.VersionService.Received(1).Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>());
+    }
+
     [Theory]
     [InlineData("RequestDeployment")]
     [InlineData("RequestDeprecation")]

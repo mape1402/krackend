@@ -10,14 +10,16 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 public sealed class UpdateOrchestrationVersionCommandHandler : IRequestHandler<UpdateOrchestrationVersionCommand, bool>
 {
     private readonly IOrchestrationVersionRepository _repository;
+    private readonly IOrchestrationVersionArtifactSnapshotBuilder _snapshotBuilder;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="UpdateOrchestrationVersionCommandHandler"/> class.
     /// </summary>
     /// <param name="repository">Repository dependency.</param>
-    public UpdateOrchestrationVersionCommandHandler(IOrchestrationVersionRepository repository)
+    public UpdateOrchestrationVersionCommandHandler(IOrchestrationVersionRepository repository, IOrchestrationVersionArtifactSnapshotBuilder snapshotBuilder = null)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
+        _snapshotBuilder = snapshotBuilder;
     }
 
     /// <summary>
@@ -29,6 +31,21 @@ public sealed class UpdateOrchestrationVersionCommandHandler : IRequestHandler<U
     public async Task<bool> Handle(UpdateOrchestrationVersionCommand request, CancellationToken cancellationToken)
     {
         global::Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.OrchestrationVersion current = await _repository.GetById(PrimitiveParser.ParseId(request.Id), cancellationToken);
+
+        if (request.UpdateTriggerPathGraph)
+        {
+            if (current.Status != OrchestrationVersionStatus.Draft)
+                throw new InvalidOperationException("Only a draft version can have its trigger paths edited.");
+            if (request.TriggerPathGraph is not null)
+            {
+                var builder = _snapshotBuilder ?? throw new InvalidOperationException("Graph editing requires a complete design snapshot.");
+                var snapshot = await builder.Build(current, cancellationToken);
+                var nodes = snapshot.StageDefinitions.Select(stage => stage.Id)
+                    .Concat(snapshot.StageDefinitions.SelectMany(stage => stage.TaskDefinitions).Select(task => task.Id));
+                request.TriggerPathGraph.ValidateReferences(nodes, snapshot.TriggerBindings.Select(trigger => (trigger.Id, trigger.IsEnabled)));
+            }
+            current.TriggerPathGraph = request.TriggerPathGraph;
+        }
 
         current.VersionLabel = request.VersionLabel;
         current.Description = request.Description;

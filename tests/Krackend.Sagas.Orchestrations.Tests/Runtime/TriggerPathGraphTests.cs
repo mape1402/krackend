@@ -7,6 +7,32 @@ using System.Text.Json;
 public sealed class TriggerPathGraphTests
 {
     [Fact]
+    public void ReadyNodesRespectConvergenceAndIgnoreOtherTriggerPath()
+    {
+        var triggerA = Id.New(); var triggerB = Id.New();
+        var first = Id.New(); var other = Id.New(); var join = Id.New(); var last = Id.New();
+        var graph = new TriggerPathGraph([first, other, join, last],
+            [(first, join), (other, join), (join, last)], [(triggerA, first), (triggerB, other)]);
+        Assert.True(graph.ReadyFrom(triggerA, []).SetEquals([first]));
+        Assert.True(graph.ReadyFrom(triggerA, [first]).SetEquals([join]));
+        Assert.True(graph.ReadyFrom(triggerB, [other, join]).SetEquals([last]));
+        Assert.Empty(graph.ReadyFrom(triggerA, [first, join, last]));
+        Assert.Throws<ArgumentException>(() => graph.ReadyFrom(triggerA, [other]));
+    }
+
+    [Fact]
+    public void ReadyJoinWaitsForAllReachablePredecessors()
+    {
+        var trigger = Id.New(); var root = Id.New(); var left = Id.New(); var right = Id.New(); var join = Id.New();
+        var graph = new TriggerPathGraph([root, left, right, join],
+            [(root, left), (root, right), (left, join), (right, join)], [(trigger, root)]);
+        Assert.True(graph.ReadyFrom(trigger, [root]).SetEquals([left, right]));
+        Assert.True(graph.ReadyFrom(trigger, [root, left]).SetEquals([right]));
+        Assert.True(graph.ReadyFrom(trigger, [root, left, right]).SetEquals([join]));
+        Assert.Throws<ArgumentException>(() => graph.ReadyFrom(trigger, [root, join]));
+    }
+
+    [Fact]
     public void SerializableArtifactCanRecreateTriggerGraph()
     {
         var trigger = Id.New();

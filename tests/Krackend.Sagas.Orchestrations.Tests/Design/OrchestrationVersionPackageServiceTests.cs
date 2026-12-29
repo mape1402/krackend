@@ -100,6 +100,39 @@ public sealed class OrchestrationVersionPackageServiceTests
     }
 
     [Fact]
+    public async Task ImportRemapsTriggerGraphToImportedStagesAndTasks()
+    {
+        var definitions = Substitute.For<IOrchestrationDefinitionRepository>();
+        var versions = Substitute.For<IOrchestrationVersionRepository>();
+        var unitOfWork = Substitute.For<IControlPlaneUnitOfWork>();
+        var stages = Substitute.For<IStageRepository>();
+        var tasks = Substitute.For<ITaskRepository>();
+        var createdVersions = new List<OrchestrationVersion>();
+        var createdStages = new List<StageDefinition>();
+        var createdTasks = new List<TaskDefinition>();
+        var definitionId = Id.New();
+        definitions.GetById(definitionId, Arg.Any<CancellationToken>()).Returns(CreateDefinition(definitionId));
+        versions.GetAll(definitionId, Arg.Any<PagedSettings>(), Arg.Any<CancellationToken>()).Returns(EmptyVersions());
+        versions.Create(Arg.Do<OrchestrationVersion>(createdVersions.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+        stages.Create(Arg.Do<StageDefinition>(createdStages.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+        tasks.Create(Arg.Do<TaskDefinition>(createdTasks.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+        unitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<Func<CancellationToken, Task>>(0)(call.ArgAt<CancellationToken>(1)));
+        var packageJson = CreatePackageJson(includeGraph: true);
+        var original = JsonSerializer.Deserialize<OrchestrationArtifact>(
+            JsonSerializer.Deserialize<OrchestrationVersionPackage>(packageJson)!.ArtifactJson)!;
+
+        await CreateService(definitions, versions, stages, unitOfWork, taskDefinitions: tasks)
+            .ImportAsync(definitionId.ToString(), packageJson, "operator");
+
+        var graph = Assert.Single(createdVersions).TriggerPathGraph;
+        Assert.Equal(Assert.Single(createdStages).Id, graph.Entries[0].Entry);
+        Assert.Equal(Assert.Single(createdTasks).Id, graph.Edges[0].To);
+        Assert.NotEqual(original.TriggerPathGraph.Entries[0].Trigger, graph.Entries[0].Trigger);
+        await versions.Received(1).Update(Arg.Any<OrchestrationVersion>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task ImportRejectsAPackageForADifferentOrchestrationBeforeWritingAnything()
     {
         var definitionId = Id.New();
@@ -205,6 +238,8 @@ public sealed class OrchestrationVersionPackageServiceTests
         var definitions = Substitute.For<IOrchestrationDefinitionRepository>();
         var payloads = Substitute.For<IOrchestrationArtifactPayloadFactory>();
         var version = CreateVersion(versionId, definitionId, OrchestrationVersionStatus.Deployed);
+        var node = Id.New();
+        version.TriggerPathGraph = new TriggerPathGraphArtifact([node], [], [new(Id.New(), node)]);
         version.Version = new SemanticVersion(2, 4, 1);
         version.VersionLabel = "stable";
         versions.GetById(versionId, Arg.Any<CancellationToken>()).Returns(version);
@@ -221,6 +256,8 @@ public sealed class OrchestrationVersionPackageServiceTests
         Assert.Equal("Deployed", package.Source.Status);
         Assert.Equal("stable", package.Source.Label);
         Assert.Equal("sha256:66dbce477a155b8d58cc5c4a007df1d37b2fb7cbc22b2a0664bafce51ba78334", package.ArtifactChecksum);
+        payloads.Received(1).CreatePayloadJson(Arg.Any<OrchestrationDefinition>(),
+            Arg.Is<OrchestrationVersion>(copy => copy.TriggerPathGraph == version.TriggerPathGraph));
     }
 
     private static OrchestrationVersionPackageService CreateService(
@@ -277,7 +314,7 @@ public sealed class OrchestrationVersionPackageServiceTests
 
     private static PagedResult<OrchestrationVersion> EmptyVersions() => new(1, 1, 0, 1000, []);
 
-    private static string CreatePackageJson()
+    private static string CreatePackageJson(bool includeGraph = false)
     {
         var task = new TaskArtifact(
             Id.New(), "sales.create", "Create sale", 0, string.Empty, TaskKind.Messaging,
@@ -291,6 +328,18 @@ public sealed class OrchestrationVersionPackageServiceTests
             Id.New(), Id.New(), "sales.sale.created", "Sale created", "Sales", new SemanticVersion(0, 0, 0),
             new Checksum("draft:portable"), [], [],
             [new StageArtifact(Id.New(), "sales", "Sales", 0, true, null!, [task], [], [])]);
+        if (includeGraph)
+        {
+            var trigger = new TriggerBindingArtifact(Id.New(), TriggerType.Event,
+                new EventTriggerChannelArtifact(null!, "events.sales", new SemanticVersion(1, 0, 0)), true);
+            var stage = artifact.StageDefinitions[0];
+            artifact = artifact with
+            {
+                TriggerBindings = [trigger],
+                TriggerPathGraph = new TriggerPathGraphArtifact([stage.Id, task.Id],
+                    [new(stage.Id, task.Id)], [new(trigger.Id, stage.Id)])
+            };
+        }
         var artifactJson = JsonSerializer.Serialize(artifact);
         var package = new OrchestrationVersionPackage
         {
