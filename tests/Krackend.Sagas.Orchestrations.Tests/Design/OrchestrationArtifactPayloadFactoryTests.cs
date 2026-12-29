@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
@@ -31,9 +32,38 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
         var payload = JsonNode.Parse(factory.CreatePayloadJson(definition, version))!;
         Assert.NotNull(payload["TriggerPathGraph"]);
         Assert.Single(payload["TriggerPathGraph"]!["Entries"]!.AsArray());
+        var eventPlan = Assert.Single(payload["TriggerEventPlans"]!.AsArray());
+        Assert.Contains(trigger.Id.ToString(), eventPlan!["Trigger"]!.ToJsonString(), StringComparison.OrdinalIgnoreCase);
 
         version.TriggerPathGraph = new TriggerPathGraphArtifact([Id.New()], [], [new(trigger.Id, Id.New())]);
         Assert.Throws<ArgumentException>(() => factory.CreatePayloadJson(definition, version));
+    }
+
+    [Fact]
+    public void LegacyLinearPayloadDoesNotIncludeTriggerEventPlans()
+    {
+        var definition = CreateDefinition();
+        var version = CreateVersion(definition.Id);
+        var payload = JsonNode.Parse(new OrchestrationArtifactPayloadFactory().CreatePayloadJson(definition, version))!.AsObject();
+        Assert.False(payload.ContainsKey("TriggerEventPlans"));
+    }
+
+    [Fact]
+    public void FrozenPayloadContainsNormalizationGateLifecyclePlan()
+    {
+        var definition = CreateDefinition();
+        var version = CreateVersion(definition.Id);
+        var trigger = version.TriggerBindings.Single(); var stage = version.StageDefinitions.Single(); var gate = Id.New();
+        var binding = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gate, Id.New(), "input", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+        version.NormalizationGates = [new NormalizationGateArtifact(gate, "normalize", binding, [new NormalizationInputArtifact("v1", binding, mapping)])];
+        version.TriggerPathGraph = new TriggerPathGraphArtifact([gate, stage.Id], [new(gate, stage.Id)], [new(trigger.Id, gate)]);
+
+        var payload = JsonNode.Parse(new OrchestrationArtifactPayloadFactory().CreatePayloadJson(definition, version))!;
+        var plan = JsonSerializer.Deserialize<TriggerEventPlanArtifact>(payload["TriggerEventPlans"]![0]!.ToJsonString())!;
+        Assert.Equal(new TriggerEventPort(gate, TriggerEventPortKind.GateStarted), plan.Entry);
+        Assert.Contains(new TriggerEventPort(gate, TriggerEventPortKind.GateCompleted), plan.Ports);
+        Assert.Equal(plan.Entry, TriggerEventGraph.Restore(plan).Entry);
     }
 
     [Theory]

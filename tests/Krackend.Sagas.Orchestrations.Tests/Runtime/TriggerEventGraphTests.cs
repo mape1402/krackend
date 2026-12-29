@@ -90,6 +90,24 @@ public sealed class TriggerEventGraphTests
     }
 
     [Fact]
+    public void NormalizationGateCompletesBeforeItsSuccessorAndSupportsTriggerEntry()
+    {
+        var trigger = Id.New(); var gate = Id.New(); var stage = Id.New(); var task = Id.New();
+        var graph = new TriggerPathGraphArtifact([gate, stage, task],
+            [new(gate, stage), new(stage, task)], [new(trigger, gate)]);
+        var plan = TriggerEventGraph.Expand(graph, trigger, [stage], [(task, stage)], [gate]);
+        var started = Port(gate, TriggerEventPortKind.GateStarted);
+        var completed = Port(gate, TriggerEventPortKind.GateCompleted);
+        var entered = Port(stage, TriggerEventPortKind.StageEntered);
+        Assert.True(plan.ReadyAfter([]).SetEquals([started]));
+        Assert.True(plan.ReadyAfter([started]).SetEquals([completed]));
+        Assert.True(plan.ReadyAfter([started, completed]).SetEquals([entered]));
+        var restored = TriggerEventGraph.Restore(plan.Freeze());
+        Assert.Equal(started, restored.Entry);
+        Assert.Throws<ArgumentException>(() => TriggerEventGraph.Expand(graph, trigger, [stage], [(task, stage)], [stage, gate]));
+    }
+
+    [Fact]
     public void ExpandedContainmentCycleAndUnknownNodesAreRejected()
     {
         var trigger = Id.New(); var stage = Id.New(); var task = Id.New();

@@ -91,6 +91,10 @@ public sealed record OrchestrationArtifact(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TriggerPathGraphArtifact TriggerPathGraph { get; init; }
 
+    /// <summary>Frozen lifecycle plans for supported trigger paths; absent from legacy artifacts.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TriggerEventPlanArtifact> TriggerEventPlans { get; init; }
+
     /// <summary>Optional normalization gates; absent for existing linear artifacts.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<NormalizationGateArtifact> NormalizationGates { get; init; }

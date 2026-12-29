@@ -60,11 +60,16 @@ public sealed class ButterMorphNormalizationGateExecutorTests
         var request = new NormalizationGateExecutionRequest
             { Gate = gate, IncomingContract = gate.Inputs[0].InputSchema.Snapshot, InputPayload = JsonNode.Parse("""{"Name":"Ada"}""") };
         var missing = await executor.ExecuteAsync(request with { Gate = gate with { CanonicalOutput = gate.CanonicalOutput with { Snapshot = null! } } });
+        var stale = await executor.ExecuteAsync(request with { Gate = gate with
+        {
+            CanonicalOutput = gate.CanonicalOutput with { Snapshot = gate.CanonicalOutput.Snapshot with { ContractVersion = "2.0.0" } }
+        } });
         var shadowed = await executor.ExecuteAsync(request with
         {
             Context = new OrchestrationPayloadContext { StageKey = "stage", TaskKey = "task", MetadataPayload = JsonNode.Parse("""{"input":{"value":1}}""")! }
         });
         Assert.Equal("NormalizationOutputContractMissing", missing.ErrorCode);
+        Assert.Equal("GateOutputSchemaNotConfigured", stale.ErrorCode);
         Assert.Equal("NormalizationInputAliasConflict", shadowed.ErrorCode);
     }
 
