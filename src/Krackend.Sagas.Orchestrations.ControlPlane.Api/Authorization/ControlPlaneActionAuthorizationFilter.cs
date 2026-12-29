@@ -1,4 +1,4 @@
-using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;

@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Krackend.Sagas.Orchestrations.ControlPlane.Auditing;
 using Krackend.Sagas.Orchestrations.ControlPlane.Api.Auditing;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 using Krackend.Sagas.Orchestrations.ControlPlane.Api.Authorization;
 using CPDesign = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using DesignPagedSettings = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design.ApplicationPagedSettings;

@@ -13,6 +13,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.Api;
 
@@ -42,6 +44,13 @@ public static class EndpointRouteBuilderExtensions
         var group = endpoints
             .MapGroup(NormalizePrefix(options.RoutePrefix))
             .WithTags("Krackend Runtime API");
+
+        if (endpoints.ServiceProvider.GetService<IServiceProviderIsService>()
+            ?.IsService(typeof(KrackendAuthorizationService)) == true)
+        {
+            var authorizationFilter = new RuntimeActionAuthorizationFilter();
+            group.AddEndpointFilter(authorizationFilter.InvokeAsync);
+        }
 
         if (!string.IsNullOrWhiteSpace(options.AuthorizationPolicy))
         {

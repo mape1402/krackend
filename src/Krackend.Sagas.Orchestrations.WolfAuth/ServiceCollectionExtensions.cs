@@ -1,4 +1,5 @@
 using Krackend.Sagas.Orchestrations.WebUI.Shell.Authentication;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 using Krackend.Sagas.Orchestrations.WebUI.Shell;
 using Krackend.Sagas.Orchestrations.ControlPlane.Api.Auditing;

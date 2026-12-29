@@ -10,6 +10,7 @@ using Krackend.Sagas.Orchestrations.Abstractions;
 using Krackend.Sagas.Orchestrations.Abstractions.Distribution;
 using Krackend.Sagas.Orchestrations.Abstractions.Distribution.Security;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.Api;
@@ -381,6 +382,30 @@ public sealed class RestApiEndpointRouteBuilderTests
         using var summary = JsonDocument.Parse(detailed.Body);
         Assert.Equal("Unhealthy", summary.RootElement.GetProperty("status").GetString());
         Assert.Equal(2, summary.RootElement.EnumerateObject().Count());
+    }
+
+    [Fact]
+    public async Task RuntimeActionAdapterDeniesBeforeEndpointServicesRun()
+    {
+        var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
+        adapter.CanAsync(Arg.Any<KrackendAuthorizationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(false));
+        await using var app = BuildApp(
+            services => services.AddSingleton(new KrackendAuthorizationService(adapter)),
+            endpoints => endpoints.MapKrackendOrchestrationsRuntimeApi());
+        var user = CreateUser((ClaimTypes.NameIdentifier, "runtime-viewer"));
+
+        var health = await Invoke(app, "GET", "/api/v1/runtime/health/live", user: user);
+        var read = await Invoke(app, "GET", "/api/v1/runtime/instances/summary", user: user);
+        var create = await Invoke(app, "POST", "/api/v1/runtime/design-nodes", body: "{}", user: user);
+
+        Assert.Equal(StatusCodes.Status200OK, health.StatusCode);
+        Assert.Equal(StatusCodes.Status403Forbidden, read.StatusCode);
+        Assert.Equal(StatusCodes.Status403Forbidden, create.StatusCode);
+        await adapter.Received(1).CanAsync(Arg.Is<KrackendAuthorizationRequest>(x =>
+            x.Permission == "krackend.view"), Arg.Any<CancellationToken>());
+        await adapter.Received(1).CanAsync(Arg.Is<KrackendAuthorizationRequest>(x =>
+            x.Permission == "krackend.create"), Arg.Any<CancellationToken>());
     }
 
     [Fact]

@@ -2,10 +2,12 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Authorization;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Reviews;
 
 /// <summary>Lists lifecycle reviews independently from orchestration roadmaps.</summary>
+[ServiceFilter(typeof(DesignActionAuthorizationFilter))]
 public sealed class IndexModel : PageModel
 {
     private readonly IOrchestrationVersionReviewApplicationService _reviewService;

@@ -9,6 +9,7 @@ using global::ButterMorph.SchemaDesign;
 using global::ButterMorph.Web.Razor;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.ButterMorph;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Navigation;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Authorization;
 using Krackend.Sagas.Orchestrations.WebUI.Shell;
 using Krackend.Sagas.Orchestrations.WebUI.Shell.Navigation;
 
@@ -47,6 +48,7 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<IOrchestrationButterMorphSchemaImporter, OrchestrationButterMorphSchemaImporter>();
         services.TryAddScoped<IOrchestrationButterMorphSourceMetadataFactory, OrchestrationButterMorphSourceMetadataFactory>();
         services.TryAddScoped<ReviewRoadmapBuilder>();
+        services.TryAddScoped<DesignActionAuthorizationFilter>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IButterMorphPayloadSchemaDesignerHost, MetadataDescriptorButterMorphSchemaDesignerHost>());
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IButterMorphDesignerHost, OrchestrationButterMorphDesignerHost>());
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IButterMorphValidationDesignerHost, OrchestrationButterMorphValidationDesignerHost>());

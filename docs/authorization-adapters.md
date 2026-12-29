@@ -1,14 +1,15 @@
 # Optional authorization adapters (EC-143)
 
 Krackend exposes `KrackendAuthorizationService` and the
-`IKrackendAuthorizationAdapter` port in the Control Plane Application package. The
+`IKrackendAuthorizationAdapter` port in the shared Abstractions package. The
 service denies unauthenticated requests and denies every request when no
 adapter is registered. It returns only allow/deny, so a denied resource need
 not be revealed. Krackend core has no WolfAuth package dependency. Hosts that
-register this service enable the Control Plane API action filter; a missing
+register this service enable the Control Plane and Runtime API action filters; a missing
 adapter then denies. Existing hosts that do not register it retain their
 legacy named-policy behavior during migration and must not claim the new role
-enforcement. The review-details Razor page uses the same service when present.
+enforcement. The public Runtime health summary remains public. Existing named
+host policies still apply alongside the action filters.
 
 ## Host adapter
 
@@ -40,9 +41,12 @@ wolf.Registry.AddKrackendPermissions())`. `KrackendPermissionCatalog` declares
 view/create/edit/review/approve/reject/deploy/release/push/disable/retire. Role
 templates are viewer, contributor, reviewer, operator and administrator;
 registration does not grant any role. Reviewer includes approve; Contributor
-does not. The API filter checks action permissions before endpoint services,
-and the review-details page hides approval and rejects its POST when denied.
-Remaining UI paths and the final action matrix remain EC-141 work.
+does not. The API filters check action permissions before endpoint services.
+The review-details, orchestration, domain and metadata pages hide denied
+actions and reject direct posts. Version and stage editors hide edit controls
+and use a page filter for their handlers. Remaining UI paths, including
+ButterMorph-managed metadata operations, and the final action matrix remain
+EC-141 work.
 
 ## Explicit development mode
 

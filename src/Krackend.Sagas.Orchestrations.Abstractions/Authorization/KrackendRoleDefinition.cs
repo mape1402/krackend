@@ -1,4 +1,4 @@
-namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
+namespace Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 
 /// <summary>Names one default Krackend role and its action permissions.</summary>
 public sealed record KrackendRoleDefinition(string Key, IReadOnlyList<string> PermissionKeys);

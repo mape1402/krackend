@@ -1,3 +1,5 @@
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
+
 namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 
 /// <summary>Allows authenticated authorization requests only in an explicitly configured development host.</summary>

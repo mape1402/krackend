@@ -1,4 +1,4 @@
-namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
+namespace Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 
 /// <summary>Declares Krackend action permissions and default host role templates.</summary>
 public sealed class KrackendPermissionCatalog

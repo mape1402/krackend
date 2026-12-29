@@ -1,4 +1,4 @@
-namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
+namespace Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 
 /// <summary>Lets a host provide Krackend authorization decisions without a core WolfAuth dependency.</summary>
 public interface IKrackendAuthorizationAdapter
