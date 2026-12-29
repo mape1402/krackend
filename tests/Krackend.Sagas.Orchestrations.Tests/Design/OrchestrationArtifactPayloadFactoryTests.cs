@@ -95,6 +95,7 @@ public sealed class OrchestrationArtifactPayloadFactoryTests
 
         Assert.Equal("order.fulfillment", artifact["Key"]!.GetValue<string>());
         Assert.Single(artifact["TriggerBindings"]!.AsArray());
+        Assert.Equal(version.TriggerBindings[0].Key, artifact["TriggerBindings"]!.AsArray()[0]!["Key"]!.GetValue<string>());
         Assert.Single(artifact["VariableDefinitions"]!.AsArray());
         Assert.Equal("orders.created", trigger["Topic"]!.GetValue<string>());
         Assert.True(trigger["Validation"]!["IsEnabled"]!.GetValue<bool>());

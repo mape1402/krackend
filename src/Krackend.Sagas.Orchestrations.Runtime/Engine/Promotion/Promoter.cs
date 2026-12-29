@@ -1,3 +1,4 @@
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime.Metadata;
@@ -127,7 +128,18 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion
             InstanceLifetimePolicy.Project(instance, resolvedArtifact.Artifact, _timeoutOptions, now);
             AddTriggerMetadataDiagnostics(instance, triggerMetadata);
             Add(instance, "IngressConfigurationKey", request.IngressConfigurationKey);
-            Add(instance, "TriggerBindingId", TryGetTriggerBindingId(request.IngressConfigurationKey));
+            var triggerBindingId = TryGetTriggerBindingId(request.IngressConfigurationKey);
+            Add(instance, "TriggerBindingId", triggerBindingId);
+            if (Ulid.TryParse(triggerBindingId, out var parsedTriggerId))
+            {
+                var trigger = resolvedArtifact.Artifact.TriggerBindings?.FirstOrDefault(binding => binding.IsEnabled && binding.Id.Value == parsedTriggerId);
+                if (trigger is not null)
+                {
+                    Add(instance, "TriggerBindingKey", trigger.Key);
+                    if (trigger.TriggerChannel is EventTriggerChannelArtifact { SchemaBinding: { } schema })
+                        Add(instance, "TriggerSchemaVersion", schema.ContractVersion.ToString());
+                }
+            }
             Add(instance, "StartIdempotencyKey", startIdempotencyKey);
             _propagationMetadataStore.Save(instance, request.PropagationMetadata);
 

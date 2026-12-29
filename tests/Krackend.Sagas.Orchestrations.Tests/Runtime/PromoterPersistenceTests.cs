@@ -17,6 +17,24 @@ using NSubstitute;
 public sealed class PromoterPersistenceTests
 {
     [Fact]
+    public async Task PromotionRecordsKeyAndSchemaVersionOnlyForResolvedEnabledTrigger()
+    {
+        var id = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, id, Id.New(), "payload", new SemanticVersion(2, 3, 4), Id.New(), false);
+        var trigger = new TriggerBindingArtifact(id, TriggerType.Event, new EventTriggerChannelArtifact(schema, "event", new SemanticVersion(1, 0, 0)), true) { Key = "orders.created" };
+        var fixture = new PromotionFixture(triggerBindings: [trigger]);
+        var result = await fixture.Promoter.PromoteToInstanceAsync(new PromotionRequest { ArtifactId = fixture.ResolvedArtifact.RuntimeArtifact.Id.ToString(), IngressConfigurationKey = $"trigger:{id}", Payload = JsonNode.Parse("{}") });
+        Assert.True(result.Success);
+        var instance = Assert.Single(fixture.Instances);
+        Assert.Equal("orders.created", instance.Metadata["TriggerBindingKey"]!.GetValue<string>());
+        Assert.Equal("2.3.4", instance.Metadata["TriggerSchemaVersion"]!.GetValue<string>());
+        var unknown = new PromotionFixture(triggerBindings: [trigger]);
+        await unknown.Promoter.PromoteToInstanceAsync(new PromotionRequest { ArtifactId = unknown.ResolvedArtifact.RuntimeArtifact.Id.ToString(), IngressConfigurationKey = $"trigger:{Id.New()}", Payload = JsonNode.Parse("{}") });
+        Assert.False(Assert.Single(unknown.Instances).Metadata.ContainsKey("TriggerSchemaVersion"));
+        Assert.False(unknown.Instances[0].Metadata.ContainsKey("TriggerBindingKey"));
+    }
+
+    [Fact]
     public async Task TriggerValidationUsesIngressBindingAndRejectsUnknownGraphIngress()
     {
         var source = CreateResolvedArtifact(); var firstId = Id.New(); var secondId = Id.New();
@@ -175,8 +193,10 @@ public sealed class PromoterPersistenceTests
 
     private sealed class PromotionFixture
     {
-        public PromotionFixture(bool atomicStartIdempotency = false)
+        public PromotionFixture(bool atomicStartIdempotency = false, IReadOnlyList<TriggerBindingArtifact> triggerBindings = null)
         {
+            if (triggerBindings is not null)
+                ResolvedArtifact = new ResolvedOrchestrationArtifact { RuntimeArtifact = ResolvedArtifact.RuntimeArtifact, Artifact = ResolvedArtifact.Artifact with { TriggerBindings = triggerBindings } };
             InstanceRepository = atomicStartIdempotency
                 ? Substitute.For<IOrchestrationInstanceRepository, IAtomicStartIdempotencyRepository>()
                 : Substitute.For<IOrchestrationInstanceRepository>();

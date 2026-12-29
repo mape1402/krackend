@@ -136,7 +136,7 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             MapTriggerChannel(trigger.TriggerChannel),
             trigger.IsEnabled,
             trigger.Description,
-            MapCompensation(trigger.CompensationDefinition));
+            MapCompensation(trigger.CompensationDefinition)) { Key = trigger.Key };
 
     private static ITriggerChannelArtifact MapTriggerChannel(ITriggerChannel channel)
     {
