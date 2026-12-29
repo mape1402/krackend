@@ -1,6 +1,10 @@
 using System.Security.Claims;
 using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
+using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
+using Krackend.Sagas.Orchestrations.ControlPlane.Security.Storage;
 using Krackend.Sagas.Orchestrations.WolfAuth;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -115,6 +119,42 @@ public sealed class KrackendAuthorizationAdapterTests
         Assert.Equal("external-owner", await resolver.ResolveExternalUserIdAsync(Principal));
         Assert.Null(await resolver.ResolveExternalUserIdAsync(new ClaimsPrincipal()));
         await subjects.Received(1).ResolveAsync(Principal, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task WolfAuthActionGrantStillRequiresResolvedOwnerTeamMembership()
+    {
+        var orchestrationId = Id.New();
+        var teamId = Id.New();
+        var subject = new WolfAuthSubject
+        {
+            SubjectId = new WolfAuthSubjectId("internal-1"), Provider = new WolfAuthProviderKey("test"),
+            ExternalUserId = new WolfAuthExternalUserId("external-owner")
+        };
+        var subjects = Substitute.For<IWolfAuthSubjectResolver>();
+        subjects.ResolveAsync(Principal, Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(WolfAuthSubjectResolutionResult.Success(subject)));
+        var evaluator = Substitute.For<IWolfAuthEvaluator>();
+        evaluator.CanAsync(Arg.Any<WolfAuthEvaluationContext>(), Arg.Any<CancellationToken>())
+            .Returns(call => ValueTask.FromResult(
+                call.Arg<WolfAuthEvaluationContext>().PermissionKey == new WolfAuthPermissionKey("krackend.view")
+                    ? WolfAuthEvaluationResult.Allow(WolfAuthEvaluationReason.AllowedByRole)
+                    : WolfAuthEvaluationResult.Deny(WolfAuthEvaluationReason.DeniedMissingPermission)));
+        var definitions = Substitute.For<IOrchestrationDefinitionRepository>();
+        definitions.GetById(orchestrationId, Arg.Any<CancellationToken>())
+            .Returns(new OrchestrationDefinition { Id = orchestrationId, Key = "orders", Name = "Orders",
+                CreatedBy = "creator", OwnerTeamId = teamId });
+        var members = Substitute.For<ITeamMemberRepository>();
+        members.Exists(teamId, "external-owner", Arg.Any<CancellationToken>()).Returns(true);
+        var ownership = new KrackendOrchestrationOwnershipService(
+            new KrackendAuthorizationService(new WolfAuthKrackendAuthorizationAdapter(subjects, evaluator)),
+            new WolfAuthKrackendSubjectIdentityResolver(subjects), members, definitions);
+
+        Assert.True(await ownership.CanAsync(Principal, "view", orchestrationId.ToString()));
+        members.Exists(teamId, "external-owner", Arg.Any<CancellationToken>()).Returns(false);
+        Assert.False(await ownership.CanAsync(Principal, "view", orchestrationId.ToString()));
+        await members.Received(2).Exists(teamId, "external-owner", Arg.Any<CancellationToken>());
+        await members.DidNotReceive().Exists(teamId, "internal-1", Arg.Any<CancellationToken>());
     }
 
     [Fact]
