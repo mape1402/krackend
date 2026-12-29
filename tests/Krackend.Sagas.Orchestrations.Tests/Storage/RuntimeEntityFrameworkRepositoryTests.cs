@@ -21,6 +21,7 @@ using Krackend.Sagas.Orchestrations.Runtime.Engine.Recovery;
 using Krackend.Sagas.Orchestrations.Runtime.Engine;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Artifacts;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Dispatching;
+using Krackend.Sagas.Orchestrations.Runtime.Engine.Payloads;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Coordination;
 using Krackend.Sagas.Orchestrations.Runtime.Operations;
 using Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework;
@@ -42,6 +43,49 @@ namespace Krackend.Sagas.Orchestrations.Tests.Storage;
 
 public sealed class RuntimeEntityFrameworkRepositoryTests
 {
+    [Fact]
+    public async Task InitialTriggerPayloadAndProvenanceSurviveTaskUpdatesAndCompletion()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var provider = CreateProvider(configureDbContext: options => options.UseSqlite(connection));
+        using var scope = provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<RuntimeDbContext>();
+        await db.Database.EnsureCreatedAsync();
+        var repository = scope.ServiceProvider.GetRequiredService<IOrchestrationInstanceRepository>();
+        var payloadState = new DefaultOrchestrationPayloadState();
+        var original = JsonNode.Parse("{\"order\":{\"value\":7}}")!;
+        var instance = Instance(Id.New(), OrchestrationInstanceStatus.Running, DateTime.UtcNow);
+        instance.OrchestrationVersion = "1.2.3";
+        instance.Metadata["TriggerBindingId"] = JsonValue.Create("binding");
+        instance.Metadata["TriggerBindingKey"] = JsonValue.Create("order.created");
+        instance.Metadata["TriggerSchemaVersion"] = JsonValue.Create("2.0.0");
+        instance.SnapshotPayload = payloadState.CreateInitialPayload(original);
+        await repository.Create(instance);
+        original["order"]!["value"] = 99;
+        db.ChangeTracker.Clear();
+
+        var running = await repository.GetById(instance.Id);
+        running.SnapshotPayload = payloadState.ApplyTaskRequestPayload(running, "work", "send", JsonNode.Parse("{\"request\":1}"));
+        await repository.Update(running);
+        db.ChangeTracker.Clear();
+        var completing = await repository.GetById(instance.Id);
+        completing.SnapshotPayload = payloadState.ApplyCallbackPayload(completing, "work", "send", JsonNode.Parse("{\"response\":2}"));
+        completing.Status = OrchestrationInstanceStatus.Completed;
+        await repository.Update(completing);
+        db.ChangeTracker.Clear();
+
+        var saved = await repository.GetById(instance.Id);
+        Assert.Equal(7, saved.SnapshotPayload!["trigger"]!["payload"]!["order"]!["value"]!.GetValue<int>());
+        Assert.Equal("binding", saved.Metadata["TriggerBindingId"]!.GetValue<string>());
+        Assert.Equal("order.created", saved.Metadata["TriggerBindingKey"]!.GetValue<string>());
+        Assert.Equal("2.0.0", saved.Metadata["TriggerSchemaVersion"]!.GetValue<string>());
+        Assert.Equal("1.2.3", saved.OrchestrationVersion);
+        Assert.Equal(instance.CorrelationId, saved.CorrelationId);
+        Assert.Equal(instance.StartIdempotencyKey, saved.StartIdempotencyKey);
+        Assert.Equal(OrchestrationInstanceStatus.Completed, saved.Status);
+    }
+
     [Fact]
     public async Task CachedExecutionStateReusesTrackedTimeoutActivationEntities()
     {
