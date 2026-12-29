@@ -9,6 +9,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine
     /// </summary>
     public class StartIntent
     {
+        internal Dispatching.LinkedOrchestrationCommand ParentCall { get; init; }
+
         /// <summary>Gets whether this operation may wait for a busy instance lease.</summary>
         public bool WaitForInstanceLease { get; init; } = true;
 

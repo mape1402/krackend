@@ -256,7 +256,7 @@ internal sealed class MessagingEngineHarness : IDisposable
         Provider.Dispose();
     }
 
-    private static async Task<Id> SeedArtifactAsync(
+    internal static async Task<Id> SeedArtifactAsync(
         IServiceProvider services,
         OrchestrationArtifact artifact)
     {

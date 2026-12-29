@@ -10,6 +10,11 @@ using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 /// </summary>
 public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifactMigrator
 {
+    private sealed record CommandChannel(SchemaBindingArtifact SchemaBinding) : ITriggerChannelArtifact
+    {
+        public TriggerType TriggerType => TriggerType.Custom;
+    }
+
     /// <inheritdoc />
     public OrchestrationArtifact Migrate(OrchestrationArtifact artifact)
     {
@@ -25,8 +30,19 @@ public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifac
     {
         if (artifact.TriggerPathGraph is { } graph)
         {
-            if (graph.CallableEntries is { Count: > 0 })
-                throw new NotSupportedException("Linked commands require the child lifecycle adapter.");
+            if (graph.CallableEntries is { Count: > 0 } commands)
+            {
+                if (commands.Any(e => e is null || e.Id == default || e.Result is null ||
+                    e.AllowedCallerDefinitions is not { Count: > 0 } || artifact.TriggerBindings.Any(t => t.Id == e.Id)))
+                    throw new ArgumentException("Invalid command-only entry.");
+                graph = graph.WithCommandPaths();
+                artifact = artifact with
+                {
+                    TriggerPathGraph = graph,
+                    TriggerBindings = [.. artifact.TriggerBindings, .. commands.Select(e =>
+                        new TriggerBindingArtifact(e.Id, TriggerType.Custom, new CommandChannel(e.Request), true))]
+                };
+            }
             if (artifact.CompensationPlan is not null)
                 throw new NotSupportedException("A graph requires path-based compensation instead of a linear compensation plan.");
             if (artifact.TriggerEventPlans is not { Count: > 0 } plans)
@@ -46,8 +62,8 @@ public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifac
                     .ToDictionary(p => p.Element, p => path.Tasks[p.Element].Task.Configuration as MessagingTaskConfigurationArtifact
                         ?? throw new NotSupportedException($"No graph payload contract for task {p.Element}."));
                 TriggerPayloadContracts.Validate(graph, plan,
-                    (trigger.TriggerChannel as EventTriggerChannelArtifact)?.SchemaBinding,
-                    tasks, artifact.NormalizationGates ?? [], artifact.SwitchGates ?? []);
+                    trigger.TriggerChannel?.SchemaBinding, tasks, artifact.NormalizationGates ?? [],
+                    artifact.SwitchGates ?? [], graph.CallableEntries?.SingleOrDefault(e => e.Id == plan.Trigger)?.Result);
             }
         }
         else if (artifact.NormalizationGates is { Count: > 0 } || artifact.TriggerEventPlans is { Count: > 0 })

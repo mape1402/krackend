@@ -56,7 +56,7 @@ internal sealed class LinkedOrchestrationExecutor(
         else
         {
             var attempt = await attempts.GetById(new Id(Ulid.Parse(command.TaskExecutionAttemptId)), cancellationToken);
-            if (parent.Status is not (OrchestrationInstanceStatus.Running or OrchestrationInstanceStatus.Waiting) ||
+            if (parent.Status != OrchestrationInstanceStatus.Running ||
                 task.Status is not (TaskExecutionStatus.Running or TaskExecutionStatus.WaitingResponse) ||
                 attempt.TaskExecutionId != task.Id || attempt.AttemptNumber != task.LastAttemptNumber ||
                 attempt.DispatchId?.ToString() != command.DispatchId ||

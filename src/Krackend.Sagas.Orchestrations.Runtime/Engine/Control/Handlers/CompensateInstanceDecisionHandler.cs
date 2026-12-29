@@ -83,6 +83,16 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
         {
             var now = DateTime.UtcNow;
             var instance = await _instanceRepository.GetById(decision.InstanceId, cancellationToken);
+            if (instance.Metadata.ContainsKey("TriggerGraph.Parent") &&
+                !instance.Metadata.ContainsKey("TriggerGraph.CascadeAuthorized") &&
+                !IsCompensationTerminal(instance.Status))
+            {
+                instance.Status = OrchestrationInstanceStatus.Failed;
+                instance.FailedOnUtc ??= now;
+                instance.DispatchCancellationPending = true;
+                await PersistStateAsync(token => _instanceRepository.Update(instance, token), cancellationToken);
+                return;
+            }
             if (IsCompensationTerminal(instance.Status) ||
                 HasCompensationTerminalFailure(instance))
             {

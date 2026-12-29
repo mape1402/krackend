@@ -54,6 +54,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine
                 StartIdempotencyKey = intent.StartIdempotencyKey,
                 PropagationMetadata = intent.PropagationMetadata,
                 Payload = intent.Payload,
+                ParentCall = intent.ParentCall,
                 ProposedInstanceId = proposedInstanceId
             };
 

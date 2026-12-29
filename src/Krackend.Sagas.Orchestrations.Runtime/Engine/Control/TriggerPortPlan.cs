@@ -29,7 +29,7 @@ internal sealed class TriggerPortPlan
         _graph.ValidateAuthoredLeaves();
         _selected = _graph.ToGraph().ReachableFrom(plan.Trigger);
         var trigger = artifact.TriggerBindings.Single(x => x.Id == plan.Trigger && x.IsEnabled);
-        _triggerContract = (trigger.TriggerChannel as EventTriggerChannelArtifact)?.SchemaBinding?.Snapshot;
+        _triggerContract = trigger.TriggerChannel?.SchemaBinding?.Snapshot;
         Stages = artifact.StageDefinitions.Where(s => s.IsEnabled).ToDictionary(s => s.Id);
         Tasks = Stages.Values.SelectMany(s => s.TaskDefinitions.Where(t => t.IsEnabled)
             .Select(t => (Stage: s, Task: t))).ToDictionary(x => x.Task.Id);

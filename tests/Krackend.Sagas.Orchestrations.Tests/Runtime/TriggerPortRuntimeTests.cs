@@ -835,4 +835,92 @@ public sealed class TriggerPortRuntimeTests
         Assert.Equal(defer ? 5 : 4, commands.Count);
         Assert.Equal(OrchestrationInstanceStatus.Compensated, (await harness.GetInstanceAsync(running)).Status);
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(true, "unauthorized")]
+    [InlineData(true, "cancelled")]
+    [InlineData(true, "wrong-payload")]
+    public async Task LocalCommandPromotesRealChildAndReturnsResultOrParentOwnedFailure(bool success, string fault = "")
+    {
+        var parent = Build(false);
+        var trigger = parent.TriggerBindings.Last().Id;
+        var task = parent.StageDefinitions.Single(s => s.Key == "b").TaskDefinitions.Single();
+        var stage = Scope("child-end");
+        var gate = new NormalizationGateArtifact(Id.New(), "normalize", Schema,
+            [new("order", Schema, new TransformationArtifact(EngineType.DSL,
+                new DslTransformationConfigurationArtifact
+                {
+                    Dsl = success ? "target { value: $input.value }" : "target { value: 42 }"
+                }) { IsEnabled = true })]);
+        var entry = new CallableEntryArtifact(Id.New(), gate.Id, Schema, Schema, [fault == "unauthorized" ? Id.New() : parent.OrchestrationDefinitionId]);
+        var graph = new TriggerPathGraphArtifact([gate.Id, stage.Id], [new(gate.Id, stage.Id)], [])
+        {
+            CallableEntries = [entry],
+            Terminals = [new(stage.Id, TriggerPathTerminalOutcome.Success)]
+        };
+        var child = Build(false) with
+        {
+            Key = "child", TriggerBindings = [], TriggerPathGraph = graph, StageDefinitions = [stage],
+            NormalizationGates = [gate],
+            TriggerEventPlans = [TriggerEventGraph.Expand(graph.WithCommandPaths(), entry.Id, [stage.Id], [], [gate.Id]).Freeze()]
+        };
+        var call = new OrchestrationCallArtifact(task.Id, child.OrchestrationDefinitionId, child.OrchestrationVersionId,
+            child.Version, child.Checksum.Value, entry.Id);
+        parent = parent with
+        {
+            TriggerPathGraph = parent.TriggerPathGraph with { Calls = [call] },
+            StageDefinitions = parent.StageDefinitions.Select(s => s with
+            {
+                TaskDefinitions = s.TaskDefinitions.Select(t => t with { OnErrorPolicy = OnErrorPolicy.StopAndCompensate }).ToArray()
+            }).ToArray()
+        };
+        using var harness = await MessagingEngineHarness.CreateAsync(parent, services =>
+            services.AddKrackendOrchestrationsRuntimeButterMorph().AddSingleton<IOrchestrationArtifactMigrator>(new CandidateMigrator()));
+        var childId = await MessagingEngineHarness.SeedArtifactAsync(harness.Services, child);
+        await harness.Engine.StartOrchestrationAsync(new StartIntent
+        {
+            ArtifactId = harness.ArtifactId.ToString(), IngressConfigurationKey = $"trigger:{trigger}",
+            IngressTransport = IngressTransport.Messaging, MessageMetadata = new OrchestrationMessageMetadata(),
+            Payload = new JsonObject { ["value"] = "real" }
+        });
+        var forward = Assert.Single(harness.Dispatcher.Commands);
+        var executor = harness.Services.GetRequiredKeyedService<IRemoteCommandExecutor>(RemoteCommandTransport.LinkedOrchestration);
+        harness.Dispatcher.LinkedExecutor = executor;
+        var instances = harness.Services.GetRequiredService<IOrchestrationInstanceRepository>();
+        var settings = LinkedOrchestrationCommand.Read(forward);
+        if (fault.Length > 0)
+        {
+            if (fault == "unauthorized")
+                await Assert.ThrowsAsync<UnauthorizedAccessException>(() => executor.ExecuteAsync(forward));
+            else if (fault == "cancelled")
+            {
+                var owner = await harness.GetInstanceAsync(forward);
+                owner.Status = OrchestrationInstanceStatus.Compensating;
+                await instances.Update(owner);
+                var endpoint = harness.Services.GetRequiredService<ILinkedOrchestrationEndpoint>();
+                var fence = await endpoint.ExecuteAsync(settings with { Compensate = true }, forward, default);
+                Assert.True(fence.CompensationComplete);
+                await Assert.ThrowsAsync<InvalidOperationException>(() => endpoint.ExecuteAsync(settings, forward, default));
+            }
+            else
+            {
+                forward.Payload = """{"value":"changed"}""";
+                await Assert.ThrowsAsync<InvalidOperationException>(() => executor.ExecuteAsync(forward));
+            }
+            Assert.Null(await instances.TryGetByStartIdempotencyKey(settings.StartKey));
+            return;
+        }
+        await executor.ExecuteAsync(forward);
+        var instance = await harness.GetInstanceAsync(forward);
+        var linked = await instances.TryGetByStartIdempotencyKey(call.StartKey(instance.Id));
+        Assert.Equal(childId, linked.RuntimeOrchestrationArtifactId);
+        Assert.Equal(success ? 1 : 0, (await harness.GetStagesAsync(new RemoteCommand { OrchestrationInstanceId = linked.Id.ToString() })).Count);
+        Assert.Equal(success ? OrchestrationInstanceStatus.Completed : OrchestrationInstanceStatus.Compensated, instance.Status);
+        Assert.Equal(instance.Status, linked.Status);
+        if (success) Assert.Equal("real", TriggerPortState.Payload(instance, task.Id, false)["value"]!.GetValue<string>());
+        else Assert.True(linked.Metadata.ContainsKey("TriggerGraph.CascadeAuthorized"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => executor.ExecuteAsync(forward));
+    }
 }
