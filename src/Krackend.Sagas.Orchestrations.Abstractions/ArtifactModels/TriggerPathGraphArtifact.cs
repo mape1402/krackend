@@ -1,6 +1,7 @@
 namespace Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using System.Text.Json.Serialization;
 
 /// <summary>Serializable trigger entry points and directed stage or task transitions.</summary>
 public sealed record TriggerPathGraphArtifact(
@@ -8,6 +9,34 @@ public sealed record TriggerPathGraphArtifact(
     IReadOnlyList<TriggerPathEdgeArtifact> Edges,
     IReadOnlyList<TriggerPathEntryArtifact> Entries)
 {
+    /// <summary>Explicit outcomes on node completion; null is retained for legacy draft graphs.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TriggerPathTerminalArtifact> Terminals { get; init; }
+
+    /// <summary>Checks declared terminal references and prevents outgoing control-flow edges.</summary>
+    public void ValidateTerminalDeclarations()
+    {
+        _ = ToGraph();
+        var terminals = Terminals ?? Array.Empty<TriggerPathTerminalArtifact>();
+        if (terminals.Any(terminal => terminal is null || !Nodes.Contains(terminal.Node) ||
+            !Enum.IsDefined(terminal.Outcome)))
+            throw new ArgumentException("Terminals must reference existing nodes and specify a valid outcome.");
+        if (terminals.Select(terminal => terminal.Node).Distinct().Count() != terminals.Count)
+            throw new ArgumentException("A node may have only one terminal declaration.");
+        if (terminals.Any(terminal => Edges.Any(edge => edge.From == terminal.Node)))
+            throw new ArgumentException("A terminal cannot have outgoing graph edges.");
+    }
+
+    /// <summary>Checks authored leaves only; composite-stage validation also requires expanded event ports.</summary>
+    public void ValidateAuthoredLeaves()
+    {
+        ValidateTerminalDeclarations();
+        var terminals = Terminals ?? Array.Empty<TriggerPathTerminalArtifact>();
+        if (Nodes.Any(node => !Edges.Any(edge => edge.From == node) &&
+            !terminals.Any(terminal => terminal.Node == node)))
+            throw new ArgumentException("Every graph leaf must declare a terminal outcome.");
+    }
+
     /// <summary>Builds and validates the graph for traversal.</summary>
     public TriggerPathGraph ToGraph() => new(
         Nodes,
@@ -63,3 +92,9 @@ public sealed record TriggerPathEdgeArtifact(Id From, Id To);
 
 /// <summary>The first node to execute for a trigger binding.</summary>
 public sealed record TriggerPathEntryArtifact(Id Trigger, Id Entry);
+
+/// <summary>Outcome produced after a terminal node completes.</summary>
+public enum TriggerPathTerminalOutcome { Success = 1, Failure = 2 }
+
+/// <summary>Declares the completion outcome for a terminal graph node.</summary>
+public sealed record TriggerPathTerminalArtifact(Id Node, TriggerPathTerminalOutcome Outcome);

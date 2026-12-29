@@ -101,7 +101,10 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
         var sourceStage = source.StageDefinitions[0].Id;
         var sourceTask = source.StageDefinitions[0].TaskDefinitions[0].Id;
         source.TriggerPathGraph = new TriggerPathGraphArtifact([sourceStage, sourceTask],
-            [new(sourceStage, sourceTask)], [new(source.TriggerBindings[0].Id, sourceStage)]);
+            [new(sourceStage, sourceTask)], [new(source.TriggerBindings[0].Id, sourceStage)])
+        {
+            Terminals = [new(sourceTask, TriggerPathTerminalOutcome.Success)]
+        };
         fixture.VersionRepository
             .GetLatestByOrchestrationDefinitionId(definitionId, Arg.Any<Id?>(), Arg.Any<CancellationToken>())
             .Returns(previous);
@@ -153,6 +156,9 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
         Assert.Equal(clonedTrigger.Id, Assert.Single(clonedGraph.Entries).Trigger);
         Assert.Equal(inventoryStage.Id, Assert.Single(clonedGraph.Entries).Entry);
         Assert.Equal(reserveTask.Id, Assert.Single(clonedGraph.Edges).To);
+        Assert.Equal(reserveTask.Id, Assert.Single(clonedGraph.Terminals).Node);
+        Assert.Equal(TriggerPathTerminalOutcome.Success, Assert.Single(clonedGraph.Terminals).Outcome);
+        Assert.Equal(sourceTask, Assert.Single(source.TriggerPathGraph.Terminals).Node);
         Assert.Equal(inventoryStage.Id, reserveTask.StageDefinitionId);
         Assert.Equal(paymentStage.Id, chargeTask.StageDefinitionId);
         Assert.Equal(clonedGroup.Id, reserveTask.ParallelGroupId);

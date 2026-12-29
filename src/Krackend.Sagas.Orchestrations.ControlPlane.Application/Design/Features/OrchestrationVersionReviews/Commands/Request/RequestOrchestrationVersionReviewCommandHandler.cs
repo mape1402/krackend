@@ -107,6 +107,7 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
         var unreachable = graph.Nodes.Where(node => !reachable.Contains(node)).ToArray();
         if (unreachable.Length != 0)
             throw new ArgumentException($"Trigger path nodes are unreachable from enabled triggers: {string.Join(", ", unreachable.Select(id => id.ToString()))}.");
+        if (graph.Terminals is not null) graph.ValidateTerminalDeclarations();
         throw new InvalidOperationException("Trigger path Review is unavailable until payload compatibility validation is implemented.");
     }
 

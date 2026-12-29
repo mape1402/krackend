@@ -62,10 +62,32 @@ public sealed class OrchestrationVersionReviewCommandHandlerTests
         var t1 = new TriggerBinding { Id = Id.New(), IsEnabled = true, TriggerChannel = null! };
         var t2 = new TriggerBinding { Id = Id.New(), IsEnabled = true, TriggerChannel = null! };
         fixture.Version.StageDefinitions = [a, b, join]; fixture.Version.TriggerBindings = [t1, t2];
-        fixture.Version.TriggerPathGraph = new TriggerPathGraphArtifact([a.Id, b.Id, join.Id], [new(a.Id, join.Id), new(b.Id, join.Id)], [new(t1.Id, a.Id), new(t2.Id, b.Id)]);
+        fixture.Version.TriggerPathGraph = new TriggerPathGraphArtifact([a.Id, b.Id, join.Id], [new(a.Id, join.Id), new(b.Id, join.Id)], [new(t1.Id, a.Id), new(t2.Id, b.Id)])
+        {
+            Terminals = [new(join.Id, TriggerPathTerminalOutcome.Success)]
+        };
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Request.Handle(
             new RequestOrchestrationVersionReviewCommand(fixture.Version.Id.ToString(), OrchestrationVersionReviewOperation.Deploy, "designer"), CancellationToken.None));
         Assert.Contains("compatibility validation", error.Message, StringComparison.Ordinal);
+        Assert.Equal(OrchestrationVersionStatus.Draft, fixture.Version.Status);
+        Assert.Empty(fixture.CreatedReviews);
+    }
+
+    [Fact]
+    public async Task RequestDeploymentRejectsATerminalWithAnOutgoingEdgeBeforeFreezingDraft()
+    {
+        var fixture = new Fixture(OrchestrationVersionStatus.Draft);
+        var stage = new StageDefinition { Id = Id.New(), Key = "stage", Name = "Stage" };
+        var next = new StageDefinition { Id = Id.New(), Key = "next", Name = "Next" };
+        var trigger = new TriggerBinding { Id = Id.New(), IsEnabled = true, TriggerChannel = null! };
+        fixture.Version.StageDefinitions = [stage, next]; fixture.Version.TriggerBindings = [trigger];
+        fixture.Version.TriggerPathGraph = new TriggerPathGraphArtifact([stage.Id, next.Id], [new(stage.Id, next.Id)], [new(trigger.Id, stage.Id)])
+        {
+            Terminals = [new(stage.Id, TriggerPathTerminalOutcome.Success)]
+        };
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => fixture.Request.Handle(
+            new RequestOrchestrationVersionReviewCommand(fixture.Version.Id.ToString(), OrchestrationVersionReviewOperation.Deploy, "designer"), CancellationToken.None));
+        Assert.Contains("terminal", error.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(OrchestrationVersionStatus.Draft, fixture.Version.Status);
         Assert.Empty(fixture.CreatedReviews);
     }

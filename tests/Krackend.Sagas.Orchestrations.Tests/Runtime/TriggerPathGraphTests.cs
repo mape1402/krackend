@@ -7,6 +7,26 @@ using System.Text.Json;
 public sealed class TriggerPathGraphTests
 {
     [Fact]
+    public void TerminalDeclarationsRoundTripAndValidateEveryLeaf()
+    {
+        var trigger = Id.New(); var root = Id.New(); var left = Id.New(); var right = Id.New();
+        var graph = new TriggerPathGraphArtifact([root, left, right],
+            [new(root, left), new(root, right)], [new(trigger, root)])
+        {
+            Terminals = [new(left, TriggerPathTerminalOutcome.Success), new(right, TriggerPathTerminalOutcome.Failure)]
+        };
+        var json = JsonSerializer.Serialize(graph, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var restored = JsonSerializer.Deserialize<TriggerPathGraphArtifact>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        restored.ValidateAuthoredLeaves();
+        Assert.Equal(TriggerPathTerminalOutcome.Failure, restored.Terminals.Single(x => x.Node == right).Outcome);
+        Assert.Throws<ArgumentException>(() => (graph with { Terminals = [new(left, TriggerPathTerminalOutcome.Success)] }).ValidateAuthoredLeaves());
+        Assert.Throws<ArgumentException>(() => (graph with { Terminals = [new(root, TriggerPathTerminalOutcome.Success), new(left, TriggerPathTerminalOutcome.Success), new(right, TriggerPathTerminalOutcome.Failure)] }).ValidateAuthoredLeaves());
+        Assert.Throws<ArgumentException>(() => (graph with { Terminals = [new(left, TriggerPathTerminalOutcome.Success), new(left, TriggerPathTerminalOutcome.Failure)] }).ValidateAuthoredLeaves());
+        Assert.Throws<ArgumentException>(() => (graph with { Terminals = [new(left, default), new(right, TriggerPathTerminalOutcome.Failure)] }).ValidateAuthoredLeaves());
+        Assert.Throws<ArgumentException>(() => (graph with { Terminals = [new(left, (TriggerPathTerminalOutcome)42), new(right, TriggerPathTerminalOutcome.Failure)] }).ValidateAuthoredLeaves());
+    }
+
+    [Fact]
     public void ReadyNodesRespectConvergenceAndIgnoreOtherTriggerPath()
     {
         var triggerA = Id.New(); var triggerB = Id.New();

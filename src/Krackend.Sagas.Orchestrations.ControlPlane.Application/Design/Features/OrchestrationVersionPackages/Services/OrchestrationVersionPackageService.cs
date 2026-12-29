@@ -293,7 +293,10 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
             target.TriggerPathGraph = new TriggerPathGraphArtifact(
                 graph.Nodes.Select(RemapNode).ToArray(),
                 graph.Edges.Select(edge => new TriggerPathEdgeArtifact(RemapNode(edge.From), RemapNode(edge.To))).ToArray(),
-                graph.Entries.Select(entry => new TriggerPathEntryArtifact(triggerIds[entry.Trigger], RemapNode(entry.Entry))).ToArray());
+                graph.Entries.Select(entry => new TriggerPathEntryArtifact(triggerIds[entry.Trigger], RemapNode(entry.Entry))).ToArray())
+            {
+                Terminals = graph.Terminals?.Select(terminal => new TriggerPathTerminalArtifact(RemapNode(terminal.Node), terminal.Outcome)).ToArray()
+            };
         }
         if (artifact.TriggerPathGraph is not null || artifact.NormalizationGates is not null)
             await _versionRepository.Update(target, cancellationToken);

@@ -149,6 +149,8 @@ public sealed class OrchestrationVersionPackageServiceTests
         var gate = Assert.Single(Assert.Single(createdVersions).NormalizationGates);
         Assert.Equal(gate.Id, graph.Edges[0].To);
         Assert.Equal(Assert.Single(createdTasks).Id, graph.Edges[1].To);
+        Assert.Equal(Assert.Single(createdTasks).Id, Assert.Single(graph.Terminals).Node);
+        Assert.Equal(TriggerPathTerminalOutcome.Success, Assert.Single(graph.Terminals).Outcome);
         Assert.NotEqual(original.NormalizationGates[0].Id, gate.Id);
         Assert.Equal(original.NormalizationGates[0].CanonicalOutput.ContractId, gate.CanonicalOutput.ContractId);
         Assert.Equal(gate.Id, gate.CanonicalOutput.ElementId);
@@ -364,6 +366,9 @@ public sealed class OrchestrationVersionPackageServiceTests
                 TriggerBindings = [trigger],
                 TriggerPathGraph = new TriggerPathGraphArtifact([stage.Id, task.Id],
                     [new(stage.Id, task.Id)], [new(trigger.Id, stage.Id)])
+                {
+                    Terminals = [new(task.Id, TriggerPathTerminalOutcome.Success)]
+                }
             };
         }
         if (includeGates)
@@ -380,7 +385,8 @@ public sealed class OrchestrationVersionPackageServiceTests
                 var gate = artifact.NormalizationGates[0];
                 var oldEdge = graph.Edges[0];
                 artifact = artifact with { TriggerPathGraph = new TriggerPathGraphArtifact(
-                    [.. graph.Nodes, gate.Id], [new(oldEdge.From, gate.Id), new(gate.Id, oldEdge.To)], graph.Entries) };
+                    [.. graph.Nodes, gate.Id], [new(oldEdge.From, gate.Id), new(gate.Id, oldEdge.To)], graph.Entries)
+                    { Terminals = graph.Terminals } };
             }
         }
         if (includeSwitch)
