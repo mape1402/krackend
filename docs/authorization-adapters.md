@@ -1,10 +1,14 @@
 # Optional authorization adapters (EC-143)
 
 Krackend exposes `KrackendAuthorizationService` and the
-`IKrackendAuthorizationAdapter` port in the Control Plane API package. The
+`IKrackendAuthorizationAdapter` port in the Control Plane Application package. The
 service denies unauthenticated requests and denies every request when no
 adapter is registered. It returns only allow/deny, so a denied resource need
-not be revealed. Krackend core has no WolfAuth package dependency.
+not be revealed. Krackend core has no WolfAuth package dependency. Hosts that
+register this service enable the Control Plane API action filter; a missing
+adapter then denies. Existing hosts that do not register it retain their
+legacy named-policy behavior during migration and must not claim the new role
+enforcement. The review-details Razor page uses the same service when present.
 
 ## Host adapter
 
@@ -31,7 +35,14 @@ requested permission. Unresolved subjects and denied WolfAuth evaluations are
 denied. With the currently published WolfAuth 1.0.0 contract, resource-scoped
 requests fail closed; EC-142 will wire typed ownership decisions when its
 WolfAuth resource contract is released. The host registers Krackend permission
-keys with WolfAuth; EC-141 owns the catalog and endpoint/UI action enforcement.
+keys with WolfAuth, for example inside `AddWolfAuth(wolf =>
+wolf.Registry.AddKrackendPermissions())`. `KrackendPermissionCatalog` declares
+view/create/edit/review/approve/reject/deploy/release/push/disable/retire. Role
+templates are viewer, contributor, reviewer, operator and administrator;
+registration does not grant any role. Reviewer includes approve; Contributor
+does not. The API filter checks action permissions before endpoint services,
+and the review-details page hides approval and rejects its POST when denied.
+Remaining UI paths and the final action matrix remain EC-141 work.
 
 ## Explicit development mode
 

@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
@@ -26,6 +27,12 @@ public sealed class DetailsModel : PageModel
     private readonly ICompensationPlanRepository _compensationPlans;
     private readonly IOrchestrationArtifactPayloadFactory _artifactPayloads;
     private readonly ArtifactRoadmapSetBuilder _roadmapSets;
+    private readonly KrackendAuthorizationService _authorization;
+    private readonly KrackendPermissionCatalog _permissions = new();
+    private bool _mayApprove = true;
+    private bool _mayReject = true;
+    private bool _mayDeploy = true;
+    private bool _mayRetire = true;
 
     public DetailsModel(
         IOrchestrationVersionReviewApplicationService reviewService,
@@ -37,7 +44,8 @@ public sealed class DetailsModel : PageModel
         ReviewRoadmapBuilder roadmapBuilder,
         ICompensationPlanRepository compensationPlans = null,
         IOrchestrationArtifactPayloadFactory artifactPayloads = null,
-        ArtifactRoadmapSetBuilder roadmapSets = null)
+        ArtifactRoadmapSetBuilder roadmapSets = null,
+        KrackendAuthorizationService authorization = null)
     {
         _reviewService = reviewService ?? throw new ArgumentNullException(nameof(reviewService));
         _versionService = versionService ?? throw new ArgumentNullException(nameof(versionService));
@@ -49,6 +57,7 @@ public sealed class DetailsModel : PageModel
         _compensationPlans = compensationPlans;
         _artifactPayloads = artifactPayloads;
         _roadmapSets = roadmapSets;
+        _authorization = authorization;
     }
 
     [BindProperty(SupportsGet = true)]
@@ -81,41 +90,54 @@ public sealed class DetailsModel : PageModel
     public bool ReturnToCatalog { get; set; }
 
     public bool CanApprove => Review?.ApprovalStatus == OrchestrationVersionReviewApprovalStatus.Pending
-        && Review.ApplicationStatus == OrchestrationVersionReviewApplicationStatus.Pending;
+        && Review.ApplicationStatus == OrchestrationVersionReviewApplicationStatus.Pending && _mayApprove;
+
+    /// <summary>Gets whether the current user can reject this pending review.</summary>
+    public bool CanReject => Review?.ApprovalStatus == OrchestrationVersionReviewApprovalStatus.Pending
+        && Review.ApplicationStatus == OrchestrationVersionReviewApplicationStatus.Pending && _mayReject;
 
     public bool CanApply => Review?.ApprovalStatus == OrchestrationVersionReviewApprovalStatus.Approved
-        && Review.ApplicationStatus == OrchestrationVersionReviewApplicationStatus.Pending;
+        && Review.ApplicationStatus == OrchestrationVersionReviewApplicationStatus.Pending && _mayDeploy;
 
     public bool CanAbort => Review?.ApplicationStatus == OrchestrationVersionReviewApplicationStatus.Pending
-        && Review.ApprovalStatus != OrchestrationVersionReviewApprovalStatus.Rejected;
+        && Review.ApprovalStatus != OrchestrationVersionReviewApprovalStatus.Rejected && _mayRetire;
 
     public async Task<IActionResult> OnGetAsync(string reviewId, CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync("view", cancellationToken)) return StatusCode(403);
         ReviewId = reviewId ?? string.Empty;
         await LoadAsync(cancellationToken);
+        if (Review is not null && _authorization is not null)
+        {
+            _mayApprove = await MayAsync("approve", cancellationToken);
+            _mayReject = await MayAsync("reject", cancellationToken);
+            _mayDeploy = await MayAsync("deploy", cancellationToken);
+            _mayRetire = await MayAsync("retire", cancellationToken);
+        }
         return Review is null || Version is null ? NotFound() : Page();
     }
 
     public async Task<IActionResult> OnPostApproveAsync(string reviewId, CancellationToken cancellationToken = default)
-        => await ExecuteAsync(
+        => !await MayAsync("approve", cancellationToken) ? StatusCode(403) : await ExecuteAsync(
             reviewId,
             token => _reviewService.Approve(new ApproveOrchestrationVersionReviewCommand(reviewId, Actor), token),
             cancellationToken);
 
     public async Task<IActionResult> OnPostRejectAsync(string reviewId, CancellationToken cancellationToken = default)
-        => await ExecuteAsync(
+        => !await MayAsync("reject", cancellationToken) ? StatusCode(403) : await ExecuteAsync(
             reviewId,
             token => _reviewService.Reject(new RejectOrchestrationVersionReviewCommand(reviewId, Actor, RejectionComment ?? string.Empty), token),
             cancellationToken);
 
     public async Task<IActionResult> OnPostAbortAsync(string reviewId, CancellationToken cancellationToken = default)
-        => await ExecuteAsync(
+        => !await MayAsync("retire", cancellationToken) ? StatusCode(403) : await ExecuteAsync(
             reviewId,
             token => _reviewService.Abort(new AbortOrchestrationVersionReviewCommand(reviewId, Actor, AbortReason ?? string.Empty), token),
             cancellationToken);
 
     public async Task<IActionResult> OnPostApplyAsync(string reviewId, CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync("deploy", cancellationToken)) return StatusCode(403);
         ModelState.Clear();
         if (!string.IsNullOrWhiteSpace(ApplyInput.Version) &&
             !System.Text.RegularExpressions.Regex.IsMatch(ApplyInput.Version, @"^\d+\.\d+\.\d+$"))
@@ -145,6 +167,10 @@ public sealed class DetailsModel : PageModel
                 ApplyInput.Notes ?? string.Empty), token),
             cancellationToken);
     }
+
+    private async ValueTask<bool> MayAsync(string action, CancellationToken cancellationToken)
+        => _authorization is null || await _authorization.CanAsync(
+            new KrackendAuthorizationRequest(User, _permissions.ForAction(action)), cancellationToken);
 
     private async Task<IActionResult> ExecuteAsync(
         string reviewId,

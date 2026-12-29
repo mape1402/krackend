@@ -1,5 +1,6 @@
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
 using Microsoft.AspNetCore.Mvc;
@@ -13,6 +14,30 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneReviewDetailsPageModelTests
 {
+    [Fact]
+    public async Task ContributorCannotSeeOrPostApproveWhenActionAuthorizationIsConfigured()
+    {
+        var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
+        adapter.CanAsync(Arg.Any<KrackendAuthorizationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => ValueTask.FromResult(call.Arg<KrackendAuthorizationRequest>().Permission != "krackend.approve"));
+        var context = CreateContext(authorization: new KrackendAuthorizationService(adapter));
+        context.Page.PageContext = new PageContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(
+                    [new Claim(ClaimTypes.NameIdentifier, "contributor-1")], "test"))
+            }
+        };
+
+        Assert.IsType<PageResult>(await context.Page.OnGetAsync("review-1"));
+        Assert.False(context.Page.CanApprove);
+        Assert.True(context.Page.CanReject);
+        Assert.IsType<StatusCodeResult>(await context.Page.OnPostApproveAsync("review-1"));
+        await context.ReviewService.DidNotReceive().Approve(
+            Arg.Any<ApproveOrchestrationVersionReviewCommand>(), Arg.Any<CancellationToken>());
+    }
+
     [Theory]
     [InlineData("Approve")]
     [InlineData("Reject")]
@@ -376,7 +401,8 @@ public sealed class ControlPlaneReviewDetailsPageModelTests
         Assert.Equal("roadmapBuilder", Assert.Throws<ArgumentNullException>(() => new ReviewDetailsModel(reviews, versions, orchestrations, stages, tasks, triggers, null!)).ParamName);
     }
 
-    private static TestContext CreateContext(OrchestrationVersionReviewOperation operation = OrchestrationVersionReviewOperation.Deploy)
+    private static TestContext CreateContext(OrchestrationVersionReviewOperation operation = OrchestrationVersionReviewOperation.Deploy,
+        KrackendAuthorizationService authorization = null)
     {
         var reviewService = Substitute.For<IOrchestrationVersionReviewApplicationService>();
         var versionService = Substitute.For<IOrchestrationVersionApplicationService>();
@@ -430,7 +456,7 @@ public sealed class ControlPlaneReviewDetailsPageModelTests
             .Returns(Task.FromResult<IEnumerable<TriggerBindingModel>>([]));
 
         return new TestContext(new ReviewDetailsModel(reviewService, versionService, orchestrationService,
-            stageService, taskService, triggerService, new ReviewRoadmapBuilder()), reviewService, versionService,
+            stageService, taskService, triggerService, new ReviewRoadmapBuilder(), authorization: authorization), reviewService, versionService,
             stageService, taskService, review);
     }
 

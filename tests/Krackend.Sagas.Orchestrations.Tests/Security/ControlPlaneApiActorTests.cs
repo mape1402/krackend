@@ -7,6 +7,7 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Api;
 using Krackend.Sagas.Orchestrations.ControlPlane.Api.Auditing;
 using Krackend.Sagas.Orchestrations.ControlPlane.Auditing;
 using Krackend.Sagas.Orchestrations.Abstractions.Distribution;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 using CPDesign = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using CPDistribution = Krackend.Sagas.Orchestrations.ControlPlane.Application.Distribution;
 using CPSecurity = Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
@@ -62,6 +63,61 @@ public sealed class ControlPlaneApiActorTests
             using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             Assert.Equal("operation", Assert.Single(body.RootElement.EnumerateArray()).GetProperty("stream").GetString());
         }
+    }
+
+    [Fact]
+    public async Task ReviewerMayApproveButContributorCannotReachTheService()
+    {
+        var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
+        adapter.CanAsync(Arg.Any<KrackendAuthorizationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => ValueTask.FromResult(call.Arg<KrackendAuthorizationRequest>()
+                .Principal.IsInRole("Reviewer") &&
+                call.Arg<KrackendAuthorizationRequest>().Permission == "krackend.approve"));
+        var contributor = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("oid", "contributor-1"), new Claim(ClaimTypes.Role, "Contributor")], "test"));
+        await using (var host = await BuildHostAsync(contributor, authorizationAdapter: adapter))
+        {
+            using var response = await SendAsync(host.App, "approve", "forged-reviewer");
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            host.AssertNoEffects();
+        }
+
+        var reviewer = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("oid", "reviewer-1"), new Claim(ClaimTypes.Role, "Reviewer")], "test"));
+        await using (var host = await BuildHostAsync(reviewer, authorizationAdapter: adapter))
+        {
+            host.Reviews.Approve(Arg.Any<CPDesign.ApproveOrchestrationVersionReviewCommand>(), Arg.Any<CancellationToken>())
+                .Returns(true);
+            using var response = await SendAsync(host.App, "approve", "forged-reviewer");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            await host.Reviews.Received(1).Approve(Arg.Any<CPDesign.ApproveOrchestrationVersionReviewCommand>(),
+                Arg.Any<CancellationToken>());
+        }
+    }
+
+    [Theory]
+    [InlineData("request", "review")]
+    [InlineData("reject", "reject")]
+    [InlineData("apply", "deploy")]
+    [InlineData("release", "release")]
+    [InlineData("push", "push")]
+    [InlineData("deactivate", "disable")]
+    [InlineData("activate", "edit")]
+    [InlineData("team-status", "disable")]
+    public async Task DeniedApiActionsUseTheDeclaredPermissionBeforeServiceWork(string operation, string action)
+    {
+        var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
+        adapter.CanAsync(Arg.Any<KrackendAuthorizationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(false));
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("oid", "operator-1")], "test"));
+        await using var host = await BuildHostAsync(principal, authorizationAdapter: adapter);
+
+        using var response = await SendAsync(host.App, operation);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        await adapter.Received(1).CanAsync(Arg.Is<KrackendAuthorizationRequest>(request =>
+            request.Permission == $"krackend.{action}"), Arg.Any<CancellationToken>());
+        host.AssertNoEffects();
     }
 
     [Fact]
@@ -424,11 +480,17 @@ public sealed class ControlPlaneApiActorTests
 
     private static async Task<Host> BuildHostAsync(ClaimsPrincipal principal, bool requireAuthentication = true,
         IOperationAuditStore auditStore = null, IOperationAuditResourceReferenceProvider references = null,
-        IIdentityAuditSource identitySource = null, bool allowAuditRead = false)
+        IIdentityAuditSource identitySource = null, bool allowAuditRead = false,
+        IKrackendAuthorizationAdapter authorizationAdapter = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddSingleton(principal);
+        if (authorizationAdapter is not null)
+        {
+            builder.Services.AddKrackendAuthorization();
+            builder.Services.AddSingleton(authorizationAdapter);
+        }
         if (auditStore is not null) builder.Services.AddSingleton(auditStore);
         if (identitySource is not null) builder.Services.AddSingleton(identitySource);
         if (references is not null) builder.Services.AddSingleton(references);

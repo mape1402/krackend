@@ -2,7 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
-namespace Krackend.Sagas.Orchestrations.ControlPlane.Api.Authorization;
+namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 
 /// <summary>Registers host-selectable Krackend authorization services.</summary>
 public static class KrackendAuthorizationServiceCollectionExtensions
