@@ -1,3 +1,4 @@
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TriggerChannels;
 using Krackend.Sagas.Orchestrations.SchemaRegistry;
@@ -43,6 +44,70 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
                 await ResolveCompensationAsync(task.CompensationDefinition, cancellationToken);
             }
         }
+
+        if (version.TriggerPathGraph is not null)
+            await ResolveGraphAsync(version, cancellationToken);
+    }
+
+    private async Task ResolveGraphAsync(OrchestrationVersion version, CancellationToken cancellationToken)
+    {
+        var graph = version.TriggerPathGraph;
+        var gates = version.NormalizationGates?.ToArray();
+        var switches = version.SwitchGates?.ToArray();
+        var joins = graph.Joins?.ToArray();
+        for (var i = 0; i < (gates?.Length ?? 0); i++)
+        {
+            var gate = gates[i] ?? throw new ArgumentException("Missing normalization gate.");
+            gate.Validate();
+            var inputs = gate.Inputs.ToArray();
+            for (var k = 0; k < inputs.Length; k++)
+                inputs[k] = inputs[k] with { InputSchema = await FreezeAsync(inputs[k].InputSchema, cancellationToken) };
+            gates[i] = gate with { Inputs = inputs, CanonicalOutput = await FreezeAsync(gate.CanonicalOutput, cancellationToken) };
+        }
+        for (var i = 0; i < (switches?.Length ?? 0); i++)
+        {
+            var branch = switches[i] ?? throw new ArgumentException("Missing switch gate.");
+            branch.Validate();
+            var options = branch.Options.ToArray();
+            for (var k = 0; k < options.Length; k++)
+                options[k] = options[k] with { PayloadSchema = await FreezeAsync(options[k].PayloadSchema, cancellationToken) };
+            switches[i] = branch with { Options = options };
+        }
+        for (var i = 0; i < (joins?.Length ?? 0); i++)
+        {
+            var join = joins[i] ?? throw new ArgumentException("Missing join.");
+            joins[i] = join with { CanonicalPayload = await FreezeAsync(join.CanonicalPayload, cancellationToken) };
+        }
+
+        // Do not expose a partly resolved graph if a later binding cannot be frozen.
+        version.NormalizationGates = gates;
+        version.SwitchGates = switches;
+        version.TriggerPathGraph = graph with { Joins = joins };
+    }
+
+    private async Task<SchemaBindingArtifact> FreezeAsync(SchemaBindingArtifact binding, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (binding is null) throw new ArgumentException("Missing graph schema binding.");
+        if (binding.Snapshot is null)
+        {
+            var draft = new SchemaBinding
+            {
+                Id = binding.Id, ElementId = binding.ElementId, ElementType = binding.ElementType,
+                ContractId = binding.ContractId, ContractKey = binding.ContractKey, ContractVersion = binding.ContractVersion,
+                ContractKind = binding.ContractKind, RegistryProviderId = binding.RegistryProviderId,
+                RegistryProviderKey = binding.RegistryProviderKey, StrictMode = true, IsValidationEnabled = true
+            };
+            await ResolveBindingAsync(draft, binding.ContractKind, cancellationToken);
+            binding = binding with { Snapshot = OrchestrationArtifactPayloadFactory.MapSchemaBinding(draft, true).Snapshot };
+        }
+        var snapshot = binding.Snapshot;
+        if (!NormalizationGateArtifact.HasIdentity(snapshot) ||
+            !string.Equals(snapshot.ContractKey, binding.ContractKey, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(snapshot.RegistryProviderKey, binding.RegistryProviderKey, StringComparison.OrdinalIgnoreCase) ||
+            snapshot.ContractVersion != binding.ContractVersion.ToString())
+            throw new SchemaRegistryException($"Graph binding {binding.Id} requires a current snapshot of {binding.ContractKey} {binding.ContractVersion}.");
+        return binding;
     }
 
     /// <inheritdoc />

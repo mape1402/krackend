@@ -432,7 +432,7 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             _ => throw new InvalidOperationException($"Timeout behavior policy '{policy.GetType().Name}' is not supported.")
         };
 
-    private static SchemaBindingArtifact MapSchemaBinding(SchemaBinding binding, bool isValidationEnabled)
+    internal static SchemaBindingArtifact MapSchemaBinding(SchemaBinding binding, bool isValidationEnabled)
         => MapSchemaBinding(binding, isValidationEnabled, binding?.ContractKind ?? SchemaContractKind.Unspecified);
 
     private static SchemaBindingArtifact MapSchemaBinding(SchemaBinding binding, bool isValidationEnabled, SchemaContractKind contractKind)
