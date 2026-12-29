@@ -40,13 +40,22 @@ public sealed class ControlPlaneEntityFrameworkDesignRepositoryTests
         var second = Id.New();
         version.TriggerPathGraph = new TriggerPathGraphArtifact([first, second],
             [new(first, second)], [new(trigger, first)]);
+        var inputSchema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, version.Id, Id.New(),
+            "input", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+        version.NormalizationGates = [new NormalizationGateArtifact(Id.New(), "normalize", inputSchema,
+            [new NormalizationInputArtifact("v1", inputSchema, mapping)])];
         await repository.Create(version);
 
         var reloaded = await repository.GetById(version.Id);
         Assert.True(reloaded.TriggerPathGraph.ToGraph().ReachableFrom(trigger).SetEquals([first, second]));
+        Assert.Equal("normalize", Assert.Single(reloaded.NormalizationGates).Key);
+        Assert.Single(reloaded.NormalizationGates).Validate();
         reloaded.TriggerPathGraph = null!;
+        reloaded.NormalizationGates = null!;
         await repository.Update(reloaded);
         Assert.Null((await repository.GetById(version.Id)).TriggerPathGraph);
+        Assert.Null((await repository.GetById(version.Id)).NormalizationGates);
     }
 
     [Fact]

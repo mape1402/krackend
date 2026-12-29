@@ -25,6 +25,7 @@ internal sealed class OrchestrationVersionEntityConfiguration : IEntityTypeConfi
         builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(64).IsRequired();
         builder.Property(x => x.VersionLabel).HasMaxLength(128).IsRequired(false);
         builder.Property(x => x.TriggerPathGraphJson).IsRequired(false);
+        builder.Property(x => x.NormalizationGatesJson).IsRequired(false);
         builder.Property(x => x.Description).HasMaxLength(2000).IsRequired(false);
         builder.Property(x => x.Checksum).HasMaxLength(256).IsRequired();
         builder.Property(x => x.Notes).HasMaxLength(2000).IsRequired(false);

@@ -73,6 +73,9 @@ public sealed class OrchestrationVersion
     /// <summary>Gets or sets optional trigger-specific stage and task paths.</summary>
     public TriggerPathGraphArtifact TriggerPathGraph { get; set; }
 
+    /// <summary>Gets or sets normalization gates for the version's graph.</summary>
+    public IReadOnlyList<NormalizationGateArtifact> NormalizationGates { get; set; }
+
     /// <summary>
     /// Gets or sets variable definitions.
     /// </summary>

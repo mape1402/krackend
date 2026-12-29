@@ -15,6 +15,17 @@ namespace Krackend.Sagas.Orchestrations.Tests.Design;
 public sealed class OrchestrationVersionPackageServiceTests
 {
     [Fact]
+    public async Task PackageWithNormalizationGateIsNotReportedAsImportableUntilSupported()
+    {
+        var service = CreateService();
+        var package = CreatePackageJson(includeGates: true);
+        var inspection = service.Inspect(package);
+        Assert.False(inspection.IsValid);
+        Assert.Contains("not yet supported", inspection.Message);
+        await Assert.ThrowsAsync<NotSupportedException>(() => service.ImportAsync(Id.New().ToString(), package, "operator"));
+    }
+
+    [Fact]
     public void InspectAcceptsACurrentIntegrityProtectedPackage()
     {
         var service = CreateService();
@@ -314,7 +325,7 @@ public sealed class OrchestrationVersionPackageServiceTests
 
     private static PagedResult<OrchestrationVersion> EmptyVersions() => new(1, 1, 0, 1000, []);
 
-    private static string CreatePackageJson(bool includeGraph = false)
+    private static string CreatePackageJson(bool includeGraph = false, bool includeGates = false)
     {
         var task = new TaskArtifact(
             Id.New(), "sales.create", "Create sale", 0, string.Empty, TaskKind.Messaging,
@@ -339,6 +350,14 @@ public sealed class OrchestrationVersionPackageServiceTests
                 TriggerPathGraph = new TriggerPathGraphArtifact([stage.Id, task.Id],
                     [new(stage.Id, task.Id)], [new(trigger.Id, stage.Id)])
             };
+        }
+        if (includeGates)
+        {
+            var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, Id.New(), Id.New(),
+                "input", new SemanticVersion(1, 0, 0), Id.New(), false);
+            var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+            artifact = artifact with { NormalizationGates = [new NormalizationGateArtifact(Id.New(), "normalize", schema,
+                [new NormalizationInputArtifact("v1", schema, mapping)])] };
         }
         var artifactJson = JsonSerializer.Serialize(artifact);
         var package = new OrchestrationVersionPackage

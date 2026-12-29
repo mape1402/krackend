@@ -73,7 +73,8 @@
     @if (Model.SelectedVersion?.TriggerPathGraph is { } triggerGraph)
     {
         string NodeLabel(string id) => Model.Stages.FirstOrDefault(stage => stage.Id == id)?.Name
-            ?? Model.ForwardTasks.FirstOrDefault(task => task.Id == id)?.Name ?? id;
+            ?? Model.ForwardTasks.FirstOrDefault(task => task.Id == id)?.Name
+            ?? Model.SelectedVersion?.NormalizationGates?.FirstOrDefault(gate => gate.Id.ToString() == id)?.Key ?? id;
         string TriggerLabel(string id) => Model.TriggerBindings.FirstOrDefault(trigger => trigger.Id == id)?.Key ?? id;
         <section aria-label="Trigger paths">
             <h2>Trigger paths</h2>
@@ -100,6 +101,7 @@
                 @foreach (var trigger in Model.TriggerBindings) { <li>Trigger @trigger.Key: @trigger.Id</li> }
                 @foreach (var stage in Model.Stages) { <li>Stage @stage.Name: @stage.Id</li> }
                 @foreach (var task in Model.ForwardTasks) { <li>Task @task.Name: @task.Id</li> }
+                @foreach (var gate in Model.SelectedVersion?.NormalizationGates ?? []) { <li>Normalization gate @gate.Key: @gate.Id</li> }
             </ul>
             <form method="post" asp-page-handler="TriggerPaths">
                 <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />

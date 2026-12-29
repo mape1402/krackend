@@ -11,6 +11,8 @@ public sealed class OrchestrationVersionModel
 {
     /// <summary>Gets or sets the optional trigger-specific graph.</summary>
     public TriggerPathGraphArtifact TriggerPathGraph { get; set; }
+    /// <summary>Gets or sets the optional normalization gates.</summary>
+    public IReadOnlyList<NormalizationGateArtifact> NormalizationGates { get; set; }
     /// <summary>
     /// Gets or sets the id.
     /// </summary>

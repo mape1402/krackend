@@ -48,16 +48,18 @@ public sealed class UpdateTriggerPathGraphTests
         var trigger = new TriggerBinding { Id = Id.New(), TriggerChannel = null!, IsEnabled = true };
         version.StageDefinitions = [stage];
         version.TriggerBindings = [trigger, new TriggerBinding { Id = Id.New(), TriggerChannel = null!, IsEnabled = true }];
+        var gate = new NormalizationGateArtifact(Id.New(), "normalize", null!, []);
+        version.NormalizationGates = [gate];
         repository.GetById(version.Id, Arg.Any<CancellationToken>()).Returns(version);
         builder.BuildForGraphEditing(version, Arg.Any<CancellationToken>()).Returns(version);
         var handler = new UpdateOrchestrationVersionCommandHandler(repository, builder);
-        var valid = new TriggerPathGraphArtifact([stage.Id], [], [new(trigger.Id, stage.Id)]);
+        var valid = new TriggerPathGraphArtifact([stage.Id, gate.Id], [new(stage.Id, gate.Id)], [new(trigger.Id, stage.Id)]);
         var command = new UpdateOrchestrationVersionCommand(version.Id.ToString(), "", "", "draft", "", "test")
         { UpdateTriggerPathGraph = true, TriggerPathGraph = valid };
 
         Assert.True(await handler.Handle(command, CancellationToken.None));
         Assert.Same(valid, version.TriggerPathGraph);
-        Assert.Throws<ArgumentException>(() => valid.ValidateReferences([stage.Id],
+        Assert.Throws<ArgumentException>(() => valid.ValidateReferences([stage.Id, gate.Id],
             version.TriggerBindings.Select(binding => (binding.Id, binding.IsEnabled))));
         await repository.Received(1).Update(version, Arg.Any<CancellationToken>());
 

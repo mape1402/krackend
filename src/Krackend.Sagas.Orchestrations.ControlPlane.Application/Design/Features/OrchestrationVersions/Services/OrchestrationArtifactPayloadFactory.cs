@@ -52,12 +52,16 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             IdleDurationSeconds = version.IdleDurationSeconds,
             CompensationPlan = CreateCompensationPlanArtifact(version.CompensationPlan),
             TriggerPathGraph = version.TriggerPathGraph,
+            NormalizationGates = version.NormalizationGates,
             MetadataDescriptors = (version.MetadataDescriptors ?? [])
                 .OrderBy(x => x.Key, StringComparer.Ordinal)
                 .Select(MapMetadataDescriptor)
                 .ToArray()
         };
 
+        if (artifact.NormalizationGates is not null)
+            foreach (var gate in artifact.NormalizationGates)
+                (gate ?? throw new ArgumentException("Normalization gate definitions cannot be null.")).Validate();
         artifact.TriggerPathGraph?.ValidateReferences(artifact);
         return JsonSerializer.Serialize(artifact);
     }

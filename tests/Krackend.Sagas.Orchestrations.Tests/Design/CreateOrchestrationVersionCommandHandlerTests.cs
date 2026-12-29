@@ -14,6 +14,26 @@ namespace Krackend.Sagas.Orchestrations.Tests.Design;
 public sealed class CreateOrchestrationVersionCommandHandlerTests
 {
     [Fact]
+    public async Task CloneRejectsNormalizationGatesUntilTheirIdentityRemappingIsSupported()
+    {
+        var fixture = new Fixture();
+        var definitionId = Id.New();
+        var previous = Version(definitionId, "1.0.0");
+        var source = SourceSnapshot(definitionId);
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, Id.New(), Id.New(),
+            "input", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+        source.NormalizationGates = [new NormalizationGateArtifact(Id.New(), "normalize", schema,
+            [new NormalizationInputArtifact("v1", schema, mapping)])];
+        fixture.VersionRepository.GetLatestByOrchestrationDefinitionId(definitionId, Arg.Any<Id?>(), Arg.Any<CancellationToken>()).Returns(previous);
+        fixture.SnapshotBuilder.Build(previous, Arg.Any<CancellationToken>()).Returns(source);
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => fixture.Handler.Handle(Command(definitionId, "1.1.0"), CancellationToken.None));
+        Assert.Empty(fixture.CreatedStages);
+        Assert.Empty(fixture.CreatedTriggers);
+    }
+
+    [Fact]
     public async Task HandleCreatesVersionWithoutRoadmapWhenThereIsNoPreviousVersion()
     {
         var fixture = new Fixture();
