@@ -8,7 +8,10 @@
     ViewData["Title"] = "Domains";
 }
 
-<div class="od-create-floating js-open-domain-modal" data-mode="create">@await Component.InvokeAsync("ZoorceFloatingActionButton", new ZoorceFloatingActionButtonOptions { Id = "createDomainButton", Label = "Create domain", Icon = "+" })</div>
+@if (Model.CanCreate)
+{
+    <div class="od-create-floating js-open-domain-modal" data-mode="create">@await Component.InvokeAsync("ZoorceFloatingActionButton", new ZoorceFloatingActionButtonOptions { Id = "createDomainButton", Label = "Create domain", Icon = "+" })</div>
+}
 
 <section class="od-catalog" data-catalog="domains" data-label="domains" data-source="@Url.Page(null, "List")">
     <div class="od-catalog-controls" role="group" aria-label="View mode">
@@ -44,15 +47,18 @@
     </form>
 </section>
 
-@await Component.InvokeAsync("ZoorceDialog", new ZoorceDialogOptions
+@if (Model.CanCreate || Model.CanEdit)
 {
-    CloseOnBackdrop = false,
-    Id = "domainModal",
-    Title = "Create domain",
-    Eyebrow = null,
-    Body = await Html.PartialAsync("_DomainForm", Model),
-    Footer = new HtmlString("<button type=\"button\" class=\"z-button z-button-ghost\" data-z-dialog-close>Cancel</button><button type=\"submit\" form=\"domainForm\" class=\"z-button z-button-primary\" id=\"domainModalSubmitButton\">Create</button>")
-})
+    @await Component.InvokeAsync("ZoorceDialog", new ZoorceDialogOptions
+    {
+        CloseOnBackdrop = false,
+        Id = "domainModal",
+        Title = "Create domain",
+        Eyebrow = null,
+        Body = await Html.PartialAsync("_DomainForm", Model),
+        Footer = new HtmlString("<button type=\"button\" class=\"z-button z-button-ghost\" data-z-dialog-close>Cancel</button><button type=\"submit\" form=\"domainForm\" class=\"z-button z-button-primary\" id=\"domainModalSubmitButton\">Create</button>")
+    })
+}
 
 @section Scripts {
 <script>

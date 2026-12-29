@@ -220,6 +220,7 @@
             return group;
         }
         if (kind === 'metadata') {
+            if (!item.canEdit && !item.canRetire) return document.createElement('span');
             const group = document.createElement('div');
             group.className = 'dropdown';
             const toggle = button('bi-three-dots-vertical', `Actions for ${item.displayName}`);
@@ -233,7 +234,7 @@
             design.className = 'dropdown-item js-open-payload-schema-designer';
             design.dataset.id = item.id;
             design.textContent = 'Design schema';
-            designItem.append(design);
+            if (item.canEdit) { designItem.append(design); }
             const deleteItem = document.createElement('li');
             const remove = document.createElement('button');
             remove.type = 'button';
@@ -243,30 +244,37 @@
                 form.elements.metadataDescriptorId.value = item.id;
                 form.requestSubmit();
             });
-            deleteItem.append(remove);
-            menu.append(designItem, deleteItem);
+            if (item.canRetire) { deleteItem.append(remove); }
+            if (item.canEdit) menu.append(designItem);
+            if (item.canRetire) menu.append(deleteItem);
             group.append(toggle, menu);
             return group;
         }
         const group = document.createElement('div');
         group.className = 'od-catalog-actions';
-        const edit = button('bi-pencil', `Edit ${item.displayName}`);
-        edit.classList.add('js-open-domain-modal');
-        Object.assign(edit.dataset, { mode: 'edit', id: item.id, key: item.key,
-            displayName: item.displayName, description: item.description ?? '' });
-        const toggle = button(item.isActive ? 'bi-pause-circle' : 'bi-play-circle',
-            `${item.isActive ? 'Disable' : 'Enable'} ${item.displayName}`);
-        toggle.addEventListener('click', () => {
-            form.elements.domainId.value = item.id;
-            form.elements.isActive.value = String(!item.isActive);
-            form.requestSubmit();
-        });
-        group.append(edit, toggle);
+        if (item.canEdit) {
+            const edit = button('bi-pencil', `Edit ${item.displayName}`);
+            edit.classList.add('js-open-domain-modal');
+            Object.assign(edit.dataset, { mode: 'edit', id: item.id, key: item.key,
+                displayName: item.displayName, description: item.description ?? '' });
+            group.append(edit);
+        }
+        if (item.canChangeStatus) {
+            const toggle = button(item.isActive ? 'bi-pause-circle' : 'bi-play-circle',
+                `${item.isActive ? 'Disable' : 'Enable'} ${item.displayName}`);
+            toggle.addEventListener('click', () => {
+                form.elements.domainId.value = item.id;
+                form.elements.isActive.value = String(!item.isActive);
+                form.requestSubmit();
+            });
+            group.append(toggle);
+        }
         return group;
     };
     const compactActions = item => {
         const group = actions(item);
         if (!['teams', 'domains', 'environments', 'runtime-nodes'].includes(kind)) return group;
+        if (!group.children.length) return group;
         const dropdown = document.createElement('div');
         dropdown.className = 'dropdown';
         const toggle = button('bi-three-dots-vertical', `Actions for ${item.displayName}`);

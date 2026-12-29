@@ -15,6 +15,8 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TransformationConfi
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ValidationConfigurations;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Authorization;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Infrastructure;
 using Krackend.Sagas.Orchestrations.SchemaRegistry;
@@ -25,6 +27,7 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.Orchestr
 /// <summary>
 /// Represents roadmap management for one orchestration version.
 /// </summary>
+[ServiceFilter(typeof(DesignActionAuthorizationFilter))]
 public sealed class DetailsModel : PageModel
 {
     [BindProperty] public string ReturnUrl { get; set; }
@@ -66,6 +69,9 @@ public sealed class DetailsModel : PageModel
     private readonly ReviewRoadmapBuilder _roadmapBuilder;
     private readonly IOrchestrationArtifactPayloadFactory _artifactPayloads;
     private readonly ArtifactRoadmapSetBuilder _roadmapSets;
+    private readonly KrackendAuthorizationService _authorization;
+    private readonly KrackendPermissionCatalog _permissions = new();
+    private bool _mayEdit;
 
     public DetailsModel(
         IOrchestrationApplicationService orchestrationService,
@@ -81,7 +87,8 @@ public sealed class DetailsModel : PageModel
         IOrchestrationArtifactPayloadFactory artifactPayloads = null,
         ArtifactRoadmapSetBuilder roadmapSets = null,
         IBranchRuleApplicationService branchRuleService = null,
-        IParallelGroupApplicationService parallelGroupService = null)
+        IParallelGroupApplicationService parallelGroupService = null,
+        KrackendAuthorizationService authorization = null)
     {
         _orchestrationService = orchestrationService ?? throw new ArgumentNullException(nameof(orchestrationService));
         _versionService = versionService ?? throw new ArgumentNullException(nameof(versionService));
@@ -97,6 +104,8 @@ public sealed class DetailsModel : PageModel
         _roadmapBuilder = roadmapBuilder ?? new ReviewRoadmapBuilder();
         _artifactPayloads = artifactPayloads;
         _roadmapSets = roadmapSets ?? new ArtifactRoadmapSetBuilder();
+        _authorization = authorization;
+        _mayEdit = authorization is null;
     }
 
     [BindProperty(SupportsGet = true)]
@@ -112,7 +121,7 @@ public sealed class DetailsModel : PageModel
 
     public OrchestrationVersionModel SelectedVersion { get; private set; }
 
-    public bool CanEdit => SelectedVersion?.Status == OrchestrationVersionStatus.Draft;
+    public bool CanEdit => SelectedVersion?.Status == OrchestrationVersionStatus.Draft && _mayEdit;
 
     /// <summary>Replaces the normalization gates of a draft version.</summary>
     public async Task<IActionResult> OnPostNormalizationGatesAsync([FromBody] SaveNormalizationGatesRequest request,
@@ -444,6 +453,9 @@ public sealed class DetailsModel : PageModel
 
     public async Task<IActionResult> OnGetAsync(string orchestrationId, string versionId, CancellationToken cancellationToken = default)
     {
+        if (_authorization is not null)
+            _mayEdit = await _authorization.CanAsync(
+                new KrackendAuthorizationRequest(User, _permissions.ForAction("edit")), cancellationToken);
         if (string.IsNullOrWhiteSpace(orchestrationId) || string.IsNullOrWhiteSpace(versionId))
         {
             return RedirectToPage("/Orchestrations/Index", new { area = "OrchestratorDesign" });

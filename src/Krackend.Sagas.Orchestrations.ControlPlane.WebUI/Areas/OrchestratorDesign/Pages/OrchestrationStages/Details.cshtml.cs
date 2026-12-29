@@ -13,6 +13,8 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.TransformationConfi
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ValidationConfigurations;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Authorization;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Infrastructure;
 using Krackend.Sagas.Orchestrations.SchemaRegistry;
@@ -22,6 +24,7 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.Orchestr
 /// <summary>
 /// Represents stage-level task management.
 /// </summary>
+[ServiceFilter(typeof(DesignActionAuthorizationFilter))]
 public sealed class DetailsModel : PageModel
 {
     private readonly IStageApplicationService _stageService;
@@ -32,6 +35,9 @@ public sealed class DetailsModel : PageModel
     private readonly ISchemaContractCatalog _schemaContractCatalog;
     private readonly string _defaultSchemaRegistryProviderKey;
     private readonly ICompensationPlanRepository _compensationPlanRepository;
+    private readonly KrackendAuthorizationService _authorization;
+    private readonly KrackendPermissionCatalog _permissions = new();
+    private bool _mayEdit;
 
     public DetailsModel(
         IStageApplicationService stageService,
@@ -41,7 +47,8 @@ public sealed class DetailsModel : PageModel
         IOrchestrationSchemaContextApplicationService schemaContextService,
         ISchemaContractCatalog schemaContractCatalog,
         IOptions<OrchestratorDesignWebUIOptions> uiOptions,
-        ICompensationPlanRepository compensationPlanRepository = null)
+        ICompensationPlanRepository compensationPlanRepository = null,
+        KrackendAuthorizationService authorization = null)
     {
         _stageService = stageService ?? throw new ArgumentNullException(nameof(stageService));
         _taskService = taskService ?? throw new ArgumentNullException(nameof(taskService));
@@ -51,6 +58,8 @@ public sealed class DetailsModel : PageModel
         _schemaContractCatalog = schemaContractCatalog ?? throw new ArgumentNullException(nameof(schemaContractCatalog));
         _defaultSchemaRegistryProviderKey = NormalizeProviderKey(uiOptions?.Value?.DefaultSchemaRegistryProviderKey);
         _compensationPlanRepository = compensationPlanRepository;
+        _authorization = authorization;
+        _mayEdit = authorization is null;
     }
 
     [BindProperty(SupportsGet = true)]
@@ -69,7 +78,7 @@ public sealed class DetailsModel : PageModel
 
     public OrchestrationVersionModel SelectedVersion { get; private set; }
 
-    public bool CanEdit => SelectedVersion?.Status == OrchestrationVersionStatus.Draft;
+    public bool CanEdit => SelectedVersion?.Status == OrchestrationVersionStatus.Draft && _mayEdit;
 
     public IReadOnlyCollection<TaskDefinitionModel> Tasks { get; private set; } = Array.Empty<TaskDefinitionModel>();
 
@@ -135,6 +144,9 @@ public sealed class DetailsModel : PageModel
 
     public async Task<IActionResult> OnGetAsync(string orchestrationId, string versionId, string stageId, string editTaskId = "", CancellationToken cancellationToken = default)
     {
+        if (_authorization is not null)
+            _mayEdit = await _authorization.CanAsync(
+                new KrackendAuthorizationRequest(User, _permissions.ForAction("edit")), cancellationToken);
         if (string.IsNullOrWhiteSpace(orchestrationId) || string.IsNullOrWhiteSpace(versionId) || string.IsNullOrWhiteSpace(stageId))
         {
             return RedirectToPage("/Orchestrations/Index", new { area = "OrchestratorDesign" });

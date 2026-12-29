@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Domains;
 
@@ -13,15 +14,27 @@ public sealed class IndexModel : PageModel
     private const int PageSize = 25;
 
     private readonly IDomainApplicationService _service;
+    private readonly KrackendAuthorizationService _authorization;
+    private readonly KrackendPermissionCatalog _permissions = new();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="IndexModel"/> class.
     /// </summary>
     /// <param name="service">Domain interaction service.</param>
-    public IndexModel(IDomainApplicationService service)
+    public IndexModel(IDomainApplicationService service, KrackendAuthorizationService authorization = null)
     {
         _service = service ?? throw new ArgumentNullException(nameof(service));
+        _authorization = authorization;
     }
+
+    /// <summary>Gets whether the current user can create a domain.</summary>
+    public bool CanCreate { get; private set; } = true;
+
+    /// <summary>Gets whether the current user can edit a domain.</summary>
+    public bool CanEdit { get; private set; } = true;
+
+    /// <summary>Gets whether the current user can disable a domain.</summary>
+    public bool CanDisable { get; private set; } = true;
 
     /// <summary>
     /// Gets or sets modal input.
@@ -33,19 +46,27 @@ public sealed class IndexModel : PageModel
     /// Handles page get request.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
-    public Task OnGetAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+    public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken = default)
+    {
+        if (!await MayAsync("view", cancellationToken)) return StatusCode(403);
+        await LoadPermissionsAsync(cancellationToken);
+        return Page();
+    }
 
     /// <summary>Loads a filtered page for the grid and cards views.</summary>
     public async Task<IActionResult> OnGetListAsync([FromQuery(Name = "page")] int page = 1, int pageSize = PageSize, string search = null,
         string sort = null, bool descending = false, CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync("view", cancellationToken)) return StatusCode(403);
+        await LoadPermissionsAsync(cancellationToken);
         var result = await GetPageAsync(page, pageSize, search, sort, descending, cancellationToken);
         return new JsonResult(new
         {
             items = result.Rows.Select(row => new
             {
                 id = row.Id, key = row.Key, displayName = row.DisplayName, description = row.Description,
-                isActive = row.IsActive, status = row.IsActive ? "Active" : "Inactive"
+                isActive = row.IsActive, status = row.IsActive ? "Active" : "Inactive",
+                canEdit = CanEdit, canChangeStatus = row.IsActive ? CanDisable : CanEdit
             }),
             totalCount = result.TotalRows,
             hasMore = result.PageNumber < result.TotalPages,
@@ -82,6 +103,9 @@ public sealed class IndexModel : PageModel
     /// <returns>Redirect result.</returns>
     public async Task<IActionResult> OnPostUpsertAsync(CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync(string.IsNullOrWhiteSpace(Input.DomainId) ? "create" : "edit", cancellationToken))
+            return StatusCode(403);
+        await LoadPermissionsAsync(cancellationToken);
         if (!ModelState.IsValid)
         {
             await OnGetAsync(cancellationToken);
@@ -113,9 +137,22 @@ public sealed class IndexModel : PageModel
     /// <returns>Redirect result.</returns>
     public async Task<IActionResult> OnPostSetIsActiveAsync(string domainId, bool isActive, CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync(isActive ? "edit" : "disable", cancellationToken)) return StatusCode(403);
         await _service.SetIsActive(new SetDomainIsActiveCommand(domainId, isActive), cancellationToken);
         return RedirectToPage();
     }
+
+    private async Task LoadPermissionsAsync(CancellationToken cancellationToken)
+    {
+        CanCreate = await MayAsync("create", cancellationToken);
+        CanEdit = await MayAsync("edit", cancellationToken);
+        CanDisable = await MayAsync("disable", cancellationToken);
+    }
+
+    private ValueTask<bool> MayAsync(string action, CancellationToken cancellationToken)
+        => _authorization is null
+            ? ValueTask.FromResult(true)
+            : _authorization.CanAsync(new KrackendAuthorizationRequest(User, _permissions.ForAction(action)), cancellationToken);
 
     /// <summary>
     /// Represents domain modal input values.

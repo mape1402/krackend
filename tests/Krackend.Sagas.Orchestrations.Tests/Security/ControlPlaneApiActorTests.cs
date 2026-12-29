@@ -7,6 +7,7 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Api;
 using Krackend.Sagas.Orchestrations.ControlPlane.Api.Auditing;
 using Krackend.Sagas.Orchestrations.ControlPlane.Auditing;
 using Krackend.Sagas.Orchestrations.Abstractions.Distribution;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 using CPDesign = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using CPDistribution = Krackend.Sagas.Orchestrations.ControlPlane.Application.Distribution;

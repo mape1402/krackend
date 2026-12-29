@@ -1,6 +1,6 @@
 using System.Security.Claims;
 
-namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
+namespace Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 
 /// <summary>Describes one host identity, permission and optional resource authorization request.</summary>
 public sealed record KrackendAuthorizationRequest(

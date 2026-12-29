@@ -1,4 +1,7 @@
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
+using Microsoft.AspNetCore.Http;
+using NSubstitute;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using DomainsIndexModel = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Domains.IndexModel;
@@ -7,6 +10,39 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneDomainsPageModelTests
 {
+    [Fact]
+    public async Task ViewOnlyUserCannotMutateDomains()
+    {
+        var service = new FakeDomainApplicationService();
+        var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
+        adapter.CanAsync(Arg.Any<KrackendAuthorizationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => ValueTask.FromResult(call.Arg<KrackendAuthorizationRequest>().Permission == "krackend.view"));
+        var page = new DomainsIndexModel(service, new KrackendAuthorizationService(adapter));
+        page.PageContext = new PageContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                    [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, "viewer")], "host"))
+            }
+        };
+
+        Assert.IsType<PageResult>(await page.OnGetAsync());
+        Assert.False(page.CanCreate);
+        Assert.False(page.CanEdit);
+        Assert.False(page.CanDisable);
+        var rows = Assert.IsType<JsonResult>(await page.OnGetListAsync());
+        using var json = System.Text.Json.JsonSerializer.SerializeToDocument(rows.Value);
+        var item = json.RootElement.GetProperty("items")[0];
+        Assert.False(item.GetProperty("canEdit").GetBoolean());
+        Assert.False(item.GetProperty("canChangeStatus").GetBoolean());
+
+        Assert.IsType<StatusCodeResult>(await page.OnPostUpsertAsync());
+        Assert.IsType<StatusCodeResult>(await page.OnPostSetIsActiveAsync("domain-1", false));
+        Assert.Equal(string.Empty, service.LastUpsert.Id);
+        Assert.Equal(string.Empty, service.LastSetIsActive.DomainId);
+    }
+
     [Fact]
     public void ConstructorRejectsMissingService()
     {
