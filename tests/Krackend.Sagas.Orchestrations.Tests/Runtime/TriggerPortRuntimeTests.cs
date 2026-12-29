@@ -1,6 +1,15 @@
 namespace Krackend.Sagas.Orchestrations.Tests.Runtime;
 
 using System.Text.Json.Nodes;
+using Krackend.Sagas.Orchestrations.Runtime.ButterMorph.DependencyInjection;
+using Krackend.Sagas.Orchestrations.Runtime.Engine;
+using Krackend.Sagas.Orchestrations.Runtime.Ingress;
+using Krackend.Sagas.Orchestrations.Tests.Runtime.Support;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework;
+using Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.Infrastructure;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Transformations;
 using Krackend.Sagas.Orchestrations.Abstractions;
 using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
@@ -31,7 +40,9 @@ public sealed class TriggerPortRuntimeTests
         RegistryProviderKey = "registry",
         Snapshot = new SchemaContractSnapshotArtifact
         {
-            RegistryProviderKey = "registry", ContractKey = "order", ContractVersion = "1.0.0", ContentHash = "v1"
+            RegistryProviderKey = "registry", ContractKey = "order", ContractVersion = "1.0.0", ContentHash = "v1",
+            SchemaFormat = "JsonSchema",
+            SchemaJson = """{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]}"""
         }
     };
 
@@ -80,7 +91,7 @@ public sealed class TriggerPortRuntimeTests
     [InlineData(true, true, "left")]
     public async Task PromotionThroughCompletionSurvivesRestartAndCallbackReplay(bool parallel, bool reverse, string expected)
     {
-        var artifact = new DefaultRuntimeArtifactSerializer().Deserialize(JsonSerializer.Serialize(Build(parallel)));
+        var artifact = Build(parallel);
         var trigger = artifact.TriggerBindings[!parallel && reverse ? 1 : 0];
         var runtime = new RuntimeOrchestrationArtifact
         {
@@ -88,21 +99,34 @@ public sealed class TriggerPortRuntimeTests
             Version = Version, ArtifactChecksum = artifact.Checksum, ArtifactPayload = JsonSerializer.SerializeToNode(artifact)!,
             Status = RuntimeOrchestrationArtifactStatus.Ready, IsActive = true
         };
-        var artifacts = Substitute.For<IRuntimeArtifactRepository>();
-        artifacts.GetById(runtime.Id, default).Returns(runtime);
-        var resolver = new DefaultRuntimeArtifactResolver(artifacts, new DefaultRuntimeArtifactSerializer());
-        var instances = Substitute.For<IOrchestrationInstanceRepository>();
-        var stages = Substitute.For<IStageExecutionRepository>();
-        var tasks = Substitute.For<ITaskExecutionRepository>();
-        var attempts = Substitute.For<ITaskExecutionAttemptRepository>();
-        var dispatches = Substitute.For<ITaskDispatchRepository>();
-        var transitions = Substitute.For<IExecutionTransitionRepository>();
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var provider = new ServiceCollection().AddLogging()
+            .AddSingleton<IRuntimeHotStateStore, Krackend.Sagas.Orchestrations.Runtime.Storage.NoopRuntimeHotStateStore>()
+            .AddOrchestratorRuntimeStorageEntityFramework(options => options.UseSqlite(connection))
+            .BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<RuntimeDbContext>();
+        await db.Database.EnsureCreatedAsync();
+        db.RuntimeOrchestrationArtifacts.Add(runtime);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var resolver = new DefaultRuntimeArtifactResolver(services.GetRequiredService<IRuntimeArtifactRepository>(),
+            new DefaultRuntimeArtifactSerializer());
+        var instances = services.GetRequiredService<IOrchestrationInstanceRepository>();
+        var stages = services.GetRequiredService<IStageExecutionRepository>();
+        var tasks = services.GetRequiredService<ITaskExecutionRepository>();
+        var attempts = services.GetRequiredService<ITaskExecutionAttemptRepository>();
+        var dispatches = services.GetRequiredService<ITaskDispatchRepository>();
+        var transitions = services.GetRequiredService<IExecutionTransitionRepository>();
+        var transaction = new RuntimeStateTransaction(services.GetRequiredService<IRuntimeStorageUnitOfWork>());
         var validator = Substitute.For<ITriggerPayloadValidator>();
         validator.ValidateAsync(Arg.Any<ResolvedOrchestrationArtifact>(), Arg.Any<JsonNode>(), Arg.Any<string>(), default)
             .Returns(OrchestrationValidationResult.Success());
         var payloads = new DefaultOrchestrationPayloadState();
         var promoter = new Promoter(resolver, instances, transitions, Substitute.For<IResolvedOrchestrationArtifactAccessor>(),
-            payloads, validator);
+            payloads, validator, stateTransaction: transaction);
         var promotion = await promoter.PromoteToInstanceAsync(new PromotionRequest
         {
             ArtifactId = runtime.Id.ToString(), IngressConfigurationKey = $"trigger:{trigger.Id}", Payload = JsonValue.Create("raw")
@@ -110,20 +134,15 @@ public sealed class TriggerPortRuntimeTests
         Assert.True(promotion.Success, promotion.ErrorMessage);
         var instance = promotion.Instance;
         Assert.Equal(parallel ? 2 : 1, instance.TotalTaskCount);
-        var opened = new List<StageExecution>();
         var dispatched = new List<TaskExecution>();
-        instances.GetById(instance.Id, default).Returns(_ => instance);
-        stages.GetByInstanceId(instance.Id, default).Returns(_ => opened.ToArray());
-        tasks.GetByInstanceId(instance.Id, default).Returns(_ => dispatched.ToArray());
-        stages.When(s => s.Create(Arg.Any<StageExecution>(), default)).Do(call => opened.Add(call.Arg<StageExecution>()));
         var conditions = Substitute.For<IOrchestrationConditionEvaluator>();
         conditions.EvaluateAsync(Arg.Any<OrchestrationConditionEvaluationRequest>(), default)
             .Returns(OrchestrationConditionEvaluationResult.Success(true));
         var context = new DefaultOrchestrationPayloadContextFactory();
-        var start = new StartStageDecisionHandler(instances, stages, transitions, conditions, context);
-        var finish = new CompleteStageDecisionHandler(instances, stages, transitions, Substitute.For<IOrchestrationBranchNavigator>());
+        var start = new StartStageDecisionHandler(instances, stages, transitions, conditions, context, transaction);
+        var finish = new CompleteStageDecisionHandler(instances, stages, transitions, Substitute.For<IOrchestrationBranchNavigator>(), transaction);
         var transport = Substitute.For<ITaskAttemptDispatcher>();
-        transport.When(t => t.DispatchAsync(Arg.Any<TaskAttemptDispatchRequest>(), default)).Do(call =>
+        transport.DispatchAsync(Arg.Any<TaskAttemptDispatchRequest>(), default).Returns(call =>
         {
             var request = call.Arg<TaskAttemptDispatchRequest>();
             var task = new TaskExecution
@@ -133,10 +152,15 @@ public sealed class TriggerPortRuntimeTests
             };
             TriggerPortState.Track(instance, task, request.Task.Id);
             dispatched.Add(task);
+            return transaction.ExecuteAsync(async token =>
+            {
+                await tasks.Create(task, token);
+                await instances.Update(request.Instance, token);
+            });
         });
         var dispatch = new DispatchTaskDecisionHandler(instances, tasks, transitions, context, conditions, transport);
         var callback = new CompleteCallbackDecisionHandler(instances, stages, tasks, attempts, dispatches, transitions,
-            payloads, resolver, Substitute.For<IOrchestrationValidationExecutor>());
+            payloads, resolver, Substitute.For<IOrchestrationValidationExecutor>(), transaction);
         var check = Substitute.For<IOrchestrationSchemaSnapshotValidator>();
         check.ValidateAsync(Arg.Any<SchemaBindingArtifact>(), Arg.Any<JsonNode>(), "TriggerJoin", default)
             .Returns(OrchestrationValidationResult.Success());
@@ -145,7 +169,8 @@ public sealed class TriggerPortRuntimeTests
         {
             for (var cycle = 0; cycle < 20; cycle++)
             {
-                instance = JsonSerializer.Deserialize<OrchestrationInstance>(JsonSerializer.Serialize(instance))!;
+                db.ChangeTracker.Clear();
+                instance = await instances.GetById(instance.Id);
                 var control = new DecisionControl(resolver, instances, stages, tasks, attempts, dispatches, payloads,
                     graphValidator: check);
                 var decisions = await control.DecideAsync(new DecisionRequest
@@ -164,7 +189,7 @@ public sealed class TriggerPortRuntimeTests
                         case CompleteStageDecision exit: await finish.HandleAsync(exit); break;
                         case DispatchTaskDecision send: await dispatch.HandleAsync(send); break;
                         case CompleteInstanceDecision done:
-                            await new CompleteInstanceDecisionHandler(instances, transitions).HandleAsync(done);
+                            await new CompleteInstanceDecisionHandler(instances, transitions, transaction).HandleAsync(done);
                             break;
                         default: throw new InvalidOperationException(decision.Kind);
                     }
@@ -175,24 +200,42 @@ public sealed class TriggerPortRuntimeTests
         await Drain();
         Assert.Equal(parallel ? 2 : 1, dispatched.Count);
         Assert.DoesNotContain(dispatched, t => t.TaskKey == "unselected");
+        var opened = await stages.GetByInstanceId(instance.Id);
         Assert.All(opened.Where(s => s.StageKey is "a" or "b"), s => Assert.Equal(StageExecutionStatus.Running, s.Status));
         foreach (var task in dispatched.OrderBy(t => t.TaskKey == "right" ^ reverse).ToArray())
         {
+            opened = await stages.GetByInstanceId(instance.Id);
             Assert.DoesNotContain(opened, stage => stage.StageKey == "end");
             var attempt = new TaskExecutionAttempt { Id = Id.New(), TaskExecutionId = task.Id, Status = TaskExecutionStatus.WaitingResponse };
             var delivery = new TaskDispatch { Id = Id.New(), TaskExecutionAttemptId = attempt.Id, DispatchStatus = "WaitingResponse", DispatchType = "test" };
-            var decision = new CompleteCallbackDecision(instance.Id, task.Id, delivery.Id, JsonSerializer.Serialize(task.TaskKey),
-                new OrchestrationExecutionResultMetadata { Succeeded = true })
+            attempt.DispatchId = delivery.Id;
+            await attempts.Create(attempt);
+            await dispatches.Create(delivery);
+            var signal = new DecisionRequest
             {
-                Instance = instance, TaskExecution = task, Attempt = attempt, Dispatch = delivery,
-                StageExecution = opened.Single(s => s.Id == task.StageExecutionId)
+                ArtifactId = runtime.Id.ToString(), Payload = JsonValue.Create(task.TaskKey),
+                MessageMetadata = new OrchestrationMessageMetadata
+                {
+                    OrchestrationInstanceId = instance.Id.ToString(), TaskExecutionId = task.Id.ToString(),
+                    DispatchId = delivery.Id.ToString()
+                },
+                ExecutionResultMetadata = new OrchestrationExecutionResultMetadata { Succeeded = true }
             };
-            await callback.HandleAsync(decision);
-            await callback.HandleAsync(decision);
+            for (var duplicate = 0; duplicate < 2; duplicate++)
+            {
+                db.ChangeTracker.Clear();
+                var controller = new DecisionControl(resolver, instances, stages, tasks, attempts, dispatches, payloads,
+                    graphValidator: check);
+                var response = await controller.DecideAsync(signal, default);
+                if (duplicate == 1 && response.Count == 0) continue;
+                var decision = Assert.IsType<CompleteCallbackDecision>(Assert.Single(response));
+                Assert.Equal(duplicate == 1, decision.ResumeOnly);
+                await callback.HandleAsync(decision);
+            }
             await Drain();
         }
         Assert.Equal(OrchestrationInstanceStatus.Completed, instance.Status);
-        Assert.Single(opened, stage => stage.StageKey == "end");
+        Assert.Single(await stages.GetByInstanceId(instance.Id), stage => stage.StageKey == "end");
         Assert.Equal(parallel ? 2 : 1, dispatched.Count);
         Assert.Equal("raw", instance.SnapshotPayload["trigger"]!["payload"]!.GetValue<string>());
         var journal = TriggerEventJournalState.Read(instance).Freeze();
@@ -332,5 +375,53 @@ public sealed class TriggerPortRuntimeTests
         await executor.Received(1).ExecuteAsync(Arg.Any<NormalizationGateExecutionRequest>(), default);
         Assert.Equal(succeeds, TriggerEventJournalState.ReadGate(instance, gate.Id) is not null);
         Assert.Equal("raw", instance.SnapshotPayload["trigger"]!["payload"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EngineDispatchesOneCanonicalSuccessorOnlyAfterBothCallbacks(bool reverse)
+    {
+        var artifact = Build(true);
+        var graph = artifact.TriggerPathGraph;
+        var final = Work("publish");
+        var end = artifact.StageDefinitions.Single(s => s.Key == "end");
+        var stages = artifact.StageDefinitions.Select(s => s == end ? s with { TaskDefinitions = [final] } : s).ToArray();
+        graph = graph with
+        {
+            Nodes = [.. graph.Nodes, final.Id],
+            Edges = [.. graph.Edges, new(end.Id, final.Id)],
+            Terminals = [new(final.Id, TriggerPathTerminalOutcome.Success)]
+        };
+        var trigger = artifact.TriggerBindings.Single().Id;
+        artifact = artifact with
+        {
+            TriggerPathGraph = graph, StageDefinitions = stages,
+            TriggerEventPlans = [TriggerEventGraph.Expand(graph, trigger, stages.Select(s => s.Id),
+                stages.SelectMany(s => s.TaskDefinitions.Select(t => (t.Id, s.Id)))).Freeze()]
+        };
+        using var harness = await MessagingEngineHarness.CreateAsync(artifact,
+            services => services.AddKrackendOrchestrationsRuntimeButterMorph());
+        await harness.Engine.StartOrchestrationAsync(new StartIntent
+        {
+            ArtifactId = harness.ArtifactId.ToString(), IngressConfigurationKey = $"trigger:{trigger}",
+            IngressTransport = IngressTransport.Messaging, MessageMetadata = new OrchestrationMessageMetadata(),
+            Payload = JsonValue.Create("raw")
+        });
+        var commands = harness.Dispatcher.Commands;
+        Assert.Equal(2, commands.Count);
+        var first = commands.Single(c => c.TaskKey == (reverse ? "right" : "left"));
+        var second = commands.Single(c => c.TaskKey != first.TaskKey);
+        await harness.ForwardAsync(first, new JsonObject { ["value"] = first.TaskKey }, new() { Succeeded = true });
+        Assert.Equal(2, commands.Count);
+        await harness.ForwardAsync(second, new JsonObject { ["value"] = second.TaskKey }, new() { Succeeded = true });
+        var publish = Assert.Single(commands, c => c.TaskKey == "publish");
+        Assert.Equal("left", JsonNode.Parse(publish.Payload)!["value"]!.GetValue<string>());
+        await harness.ForwardAsync(second, JsonValue.Create("duplicate"), new() { Succeeded = true });
+        Assert.Equal(3, commands.Count);
+        await harness.ForwardAsync(publish, JsonValue.Create("ok"), new() { Succeeded = true });
+        var instance = await harness.GetInstanceAsync(publish);
+        Assert.Equal(OrchestrationInstanceStatus.Completed, instance.Status);
+        Assert.Equal(3, instance.CompletedTaskCount);
     }
 }
