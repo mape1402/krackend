@@ -19,7 +19,11 @@ public sealed class ControlPlaneActionAuthorizationFilter
             return await next(context);
 
         var action = Action(route, http.Request.Method, context.Arguments);
-        var request = new KrackendAuthorizationRequest(http.User, _catalog.ForAction(action));
+        var memberChange = route.Contains("/security/teams/", StringComparison.OrdinalIgnoreCase) &&
+            route.Contains("/members", StringComparison.OrdinalIgnoreCase) &&
+            !HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method);
+        var permission = memberChange ? KrackendPermissionCatalog.OwnershipBypassKey : _catalog.ForAction(action);
+        var request = new KrackendAuthorizationRequest(http.User, permission);
         var service = http.RequestServices.GetRequiredService<KrackendAuthorizationService>();
         return await service.CanAsync(request, http.RequestAborted)
             ? await next(context)

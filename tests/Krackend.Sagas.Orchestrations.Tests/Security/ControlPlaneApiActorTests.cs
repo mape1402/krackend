@@ -122,6 +122,30 @@ public sealed class ControlPlaneApiActorTests
     }
 
     [Fact]
+    public async Task MemberChangesRequireExplicitOwnershipBypassGrant()
+    {
+        var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
+        adapter.CanAsync(Arg.Any<KrackendAuthorizationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => ValueTask.FromResult(
+                call.Arg<KrackendAuthorizationRequest>().Permission != KrackendPermissionCatalog.OwnershipBypassKey));
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("oid", "contributor")], "test"));
+        await using var host = await BuildHostAsync(principal, authorizationAdapter: adapter);
+        using var client = host.App.GetTestClient();
+
+        using var added = await client.PostAsync("/api/control/security/teams/team/members",
+            new StringContent(JsonSerializer.Serialize(new { externalUserId = "contributor", displayName = "Contributor" }),
+                Encoding.UTF8, "application/json"));
+        using var removed = await client.DeleteAsync("/api/control/security/teams/team/members/user-1");
+
+        Assert.Equal(HttpStatusCode.Forbidden, added.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, removed.StatusCode);
+        await host.Teams.DidNotReceive().AddMember(Arg.Any<CPSecurity.AddTeamMemberCommand>(), Arg.Any<CancellationToken>());
+        await host.Teams.DidNotReceive().RemoveMember(Arg.Any<CPSecurity.RemoveTeamMemberCommand>(), Arg.Any<CancellationToken>());
+        await adapter.Received(2).CanAsync(Arg.Is<KrackendAuthorizationRequest>(request =>
+            request.Permission == KrackendPermissionCatalog.OwnershipBypassKey), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task AuthenticatedReleaseCreatesAnOperationAuditEvent()
     {
         var store = Substitute.For<IOperationAuditStore>();

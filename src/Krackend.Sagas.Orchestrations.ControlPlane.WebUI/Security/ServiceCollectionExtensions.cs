@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Security.Navigation;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Security.Authorization;
 using Krackend.Sagas.Orchestrations.WebUI.Shell;
 using Krackend.Sagas.Orchestrations.WebUI.Shell.Navigation;
 
@@ -34,6 +35,7 @@ public static class ServiceCollectionExtensions
         services.AddRazorPages()
             .AddApplicationPart(typeof(ServiceCollectionExtensions).Assembly);
         services.AddOrchestratorWebUIShell();
+        services.TryAddScoped<SecurityMemberAuthorizationFilter>();
         services.Configure(configureOptions);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IConfigureOptions<RazorPagesOptions>, ConfigureSecurityAreaRoutes>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IOrchestratorNavigationContributor, SecurityNavigationContributor>());
