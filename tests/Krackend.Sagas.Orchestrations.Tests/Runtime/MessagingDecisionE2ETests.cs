@@ -53,8 +53,13 @@ public sealed class MessagingDecisionE2ETests
         services.Replace(ServiceDescriptor.Scoped<IOrchestrationClientPublisher, RecordingOrchestrationClientPublisher>());
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
-        var observer = scope.ServiceProvider.GetServices<IConsumeDecisionObserver>()
+        var globalObserver = scope.ServiceProvider.GetServices<IConsumeDecisionObserver>()
             .Single(x => x.GetType().Name == "KrackendPigeonConsumeDecisionObserver");
+        var replayObserverType = globalObserver.GetType().Assembly.GetType(
+            "Krackend.Sagas.Orchestrations.Client.Messaging.Pigeon.KrackendPigeonReplayDecisionObserver", true)!;
+        var observer = (IConsumeDecisionObserver)Activator.CreateInstance(
+            replayObserverType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+            binder: null, args: [globalObserver], culture: null)!;
         var context = new ConsumeContext();
         var field = typeof(ConsumeContext).GetField("_metadata", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var metadata = (ConcurrentDictionary<string, object>)field.GetValue(context)!;
@@ -76,15 +81,20 @@ public sealed class MessagingDecisionE2ETests
             }
         };
 
-        await observer.ObserveAsync(new ConsumeDecisionObservation(context, decision), CancellationToken.None);
-
         var publisher = (RecordingOrchestrationClientPublisher)scope.ServiceProvider.GetRequiredService<IOrchestrationClientPublisher>();
+        var observation = new ConsumeDecisionObservation(context, decision);
+        await globalObserver.ObserveAsync(observation, CancellationToken.None);
+        Assert.Equal(0, publisher.PublishCount);
+        await observer.ObserveAsync(observation, CancellationToken.None);
+
         Assert.Equal(1, publisher.PublishCount);
         Assert.Same(command.MessageMetadata, publisher.MessageMetadata);
         Assert.Same(command.MessageMetadata.ReplyAddress, publisher.Address);
         Assert.True(JsonNode.DeepEquals(originalPayload, Assert.IsAssignableFrom<JsonNode>(publisher.Payload)));
         Assert.Equal(originalResult.CompletedOnUtc, publisher.ResultMetadata!.CompletedOnUtc);
         await harness.ForwardAsync(command, publisher.Payload as JsonNode, publisher.ResultMetadata);
+
+
 
         Assert.Equal(TaskExecutionStatus.Completed, (await harness.GetTaskAsync(command)).Status);
         Assert.Equal(OrchestrationInstanceStatus.Completed, (await harness.GetInstanceAsync(command)).Status);
