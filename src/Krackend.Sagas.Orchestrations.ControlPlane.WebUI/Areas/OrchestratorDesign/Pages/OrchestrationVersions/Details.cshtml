@@ -41,6 +41,10 @@
          data-activate-compensation-url="@Url.Page(null, "ActivateCompensationAnchor")"
          data-stage-page-template="@Url.Page("/OrchestrationStages/Details", new { area = "OrchestratorDesign", orchestrationId = Model.OrchestrationId, versionId = Model.VersionId, stageId = "__stageId__" })">
     <div class="od-designer-canvas">
+        @if (Model.SelectedVersion?.TriggerPathGraph is not null)
+        {
+            <p role="status">The roadmap shows the legacy stage order, not the configured trigger paths. See Trigger paths below for the saved connections.</p>
+        }
         @if (Model.Roadmaps is null)
         {
             <div class="od-designer-load-error">The roadmap could not be projected. @Model.ErrorMessage</div>

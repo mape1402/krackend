@@ -16,4 +16,8 @@ public interface IOrchestrationVersionArtifactSnapshotBuilder
     Task<OrchestrationVersion> Build(
         OrchestrationVersion version,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Loads the references needed for graph editing without requiring a deployable draft.</summary>
+    Task<OrchestrationVersion> BuildForGraphEditing(OrchestrationVersion version, CancellationToken cancellationToken = default)
+        => Build(version, cancellationToken);
 }

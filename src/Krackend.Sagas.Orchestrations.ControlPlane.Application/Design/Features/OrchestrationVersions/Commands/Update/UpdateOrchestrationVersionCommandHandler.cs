@@ -39,10 +39,11 @@ public sealed class UpdateOrchestrationVersionCommandHandler : IRequestHandler<U
             if (request.TriggerPathGraph is not null)
             {
                 var builder = _snapshotBuilder ?? throw new InvalidOperationException("Graph editing requires a complete design snapshot.");
-                var snapshot = await builder.Build(current, cancellationToken);
+                var snapshot = await builder.BuildForGraphEditing(current, cancellationToken);
                 var nodes = snapshot.StageDefinitions.Select(stage => stage.Id)
                     .Concat(snapshot.StageDefinitions.SelectMany(stage => stage.TaskDefinitions).Select(task => task.Id));
-                request.TriggerPathGraph.ValidateReferences(nodes, snapshot.TriggerBindings.Select(trigger => (trigger.Id, trigger.IsEnabled)));
+                request.TriggerPathGraph.ValidateReferences(nodes, snapshot.TriggerBindings.Select(trigger => (trigger.Id, trigger.IsEnabled)),
+                    requireEnabledTriggerEntries: false);
             }
             current.TriggerPathGraph = request.TriggerPathGraph;
         }

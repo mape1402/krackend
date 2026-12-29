@@ -34,7 +34,8 @@ public sealed record TriggerPathGraphArtifact(
     }
 
     /// <summary>Validates references against a design snapshot before an artifact exists.</summary>
-    public void ValidateReferences(IEnumerable<Id> definitionIds, IEnumerable<(Id Id, bool IsEnabled)> triggers)
+    public void ValidateReferences(IEnumerable<Id> definitionIds, IEnumerable<(Id Id, bool IsEnabled)> triggers,
+        bool requireEnabledTriggerEntries = true)
     {
         ArgumentNullException.ThrowIfNull(definitionIds);
         ArgumentNullException.ThrowIfNull(triggers);
@@ -46,7 +47,7 @@ public sealed record TriggerPathGraphArtifact(
         var triggerIds = triggerList.Select(trigger => trigger.Id).ToHashSet();
         var entryIds = Entries.Select(entry => entry.Trigger).ToHashSet();
         if (Entries.Any(entry => !triggerIds.Contains(entry.Trigger)) ||
-            triggerList.Any(trigger => trigger.IsEnabled && !entryIds.Contains(trigger.Id)))
+            (requireEnabledTriggerEntries && triggerList.Any(trigger => trigger.IsEnabled && !entryIds.Contains(trigger.Id))))
             throw new ArgumentException("Every enabled trigger needs an entry and every entry must reference a trigger.");
     }
 }

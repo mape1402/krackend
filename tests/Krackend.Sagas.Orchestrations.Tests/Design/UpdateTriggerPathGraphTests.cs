@@ -10,6 +10,31 @@ using NSubstitute;
 public sealed class UpdateTriggerPathGraphTests
 {
     [Fact]
+    public async Task GraphEditingLoadsIncompleteDraftWithoutDeployValidation()
+    {
+        var triggers = Substitute.For<ITriggerBindingRepository>();
+        var stages = Substitute.For<IStageRepository>();
+        var tasks = Substitute.For<ITaskRepository>();
+        var resolver = Substitute.For<IOrchestrationSchemaBindingSnapshotResolver>();
+        var stage = new StageDefinition { Id = Id.New(), Key = "unfinished", Name = "Unfinished" };
+        var trigger = new TriggerBinding { Id = Id.New(), TriggerChannel = null!, IsEnabled = true };
+        var version = new OrchestrationVersion { Id = Id.New(), CreatedBy = "test", Checksum = new Checksum("draft") };
+        triggers.GetAll(version.Id, Arg.Any<CancellationToken>()).Returns(Task.FromResult<IEnumerable<TriggerBinding>>([trigger]));
+        stages.GetAll(version.Id, Arg.Any<CancellationToken>()).Returns(Task.FromResult<IEnumerable<StageDefinition>>([stage]));
+        tasks.GetAll(stage.Id, Arg.Any<CancellationToken>()).Returns(Task.FromResult<IEnumerable<TaskDefinition>>([]));
+        var builder = new OrchestrationVersionArtifactSnapshotBuilder(triggers,
+            Substitute.For<IVariableDefinitionRepository>(), stages, tasks,
+            Substitute.For<IParallelGroupRepository>(), Substitute.For<IBranchRuleRepository>(), resolver);
+
+        var snapshot = await builder.BuildForGraphEditing(version);
+
+        Assert.Single(snapshot.StageDefinitions);
+        Assert.Empty(snapshot.StageDefinitions[0].TaskDefinitions);
+        Assert.Single(snapshot.TriggerBindings);
+        await resolver.DidNotReceive().ResolveAsync(Arg.Any<OrchestrationVersion>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task UpdateValidatesSnapshotAndStoresGraphOnlyForDraft()
     {
         var repository = Substitute.For<IOrchestrationVersionRepository>();
@@ -22,9 +47,9 @@ public sealed class UpdateTriggerPathGraphTests
         var stage = new StageDefinition { Id = Id.New(), Key = "start", Name = "Start" };
         var trigger = new TriggerBinding { Id = Id.New(), TriggerChannel = null!, IsEnabled = true };
         version.StageDefinitions = [stage];
-        version.TriggerBindings = [trigger];
+        version.TriggerBindings = [trigger, new TriggerBinding { Id = Id.New(), TriggerChannel = null!, IsEnabled = true }];
         repository.GetById(version.Id, Arg.Any<CancellationToken>()).Returns(version);
-        builder.Build(version, Arg.Any<CancellationToken>()).Returns(version);
+        builder.BuildForGraphEditing(version, Arg.Any<CancellationToken>()).Returns(version);
         var handler = new UpdateOrchestrationVersionCommandHandler(repository, builder);
         var valid = new TriggerPathGraphArtifact([stage.Id], [], [new(trigger.Id, stage.Id)]);
         var command = new UpdateOrchestrationVersionCommand(version.Id.ToString(), "", "", "draft", "", "test")
@@ -32,6 +57,8 @@ public sealed class UpdateTriggerPathGraphTests
 
         Assert.True(await handler.Handle(command, CancellationToken.None));
         Assert.Same(valid, version.TriggerPathGraph);
+        Assert.Throws<ArgumentException>(() => valid.ValidateReferences([stage.Id],
+            version.TriggerBindings.Select(binding => (binding.Id, binding.IsEnabled))));
         await repository.Received(1).Update(version, Arg.Any<CancellationToken>());
 
         var unknown = Id.New();

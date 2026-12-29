@@ -92,6 +92,18 @@ public sealed class OrchestrationVersionArtifactSnapshotBuilder : IOrchestration
         return version;
     }
 
+    /// <inheritdoc />
+    public async Task<OrchestrationVersion> BuildForGraphEditing(
+        OrchestrationVersion version, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+        version.TriggerBindings = (await _triggerBindingRepository.GetAll(version.Id, cancellationToken)).ToList();
+        version.StageDefinitions = (await _stageRepository.GetAll(version.Id, cancellationToken)).ToList();
+        foreach (var stage in version.StageDefinitions)
+            stage.TaskDefinitions = (await _taskRepository.GetAll(stage.Id, cancellationToken)).ToList();
+        return version;
+    }
+
     private static void ValidateCompensationPlan(OrchestrationVersion version)
     {
         var plan = version.CompensationPlan;
