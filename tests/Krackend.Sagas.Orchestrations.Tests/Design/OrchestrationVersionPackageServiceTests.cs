@@ -15,14 +15,12 @@ namespace Krackend.Sagas.Orchestrations.Tests.Design;
 public sealed class OrchestrationVersionPackageServiceTests
 {
     [Fact]
-    public async Task PackageWithNormalizationGateIsNotReportedAsImportableUntilSupported()
+    public void PackageWithNormalizationGateIsReportedAsImportable()
     {
         var service = CreateService();
         var package = CreatePackageJson(includeGates: true);
         var inspection = service.Inspect(package);
-        Assert.False(inspection.IsValid);
-        Assert.Contains("not yet supported", inspection.Message);
-        await Assert.ThrowsAsync<NotSupportedException>(() => service.ImportAsync(Id.New().ToString(), package, "operator"));
+        Assert.True(inspection.IsValid);
     }
 
     [Fact]
@@ -129,7 +127,7 @@ public sealed class OrchestrationVersionPackageServiceTests
         tasks.Create(Arg.Do<TaskDefinition>(createdTasks.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
         unitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.ArgAt<Func<CancellationToken, Task>>(0)(call.ArgAt<CancellationToken>(1)));
-        var packageJson = CreatePackageJson(includeGraph: true);
+        var packageJson = CreatePackageJson(includeGraph: true, includeGates: true);
         var original = JsonSerializer.Deserialize<OrchestrationArtifact>(
             JsonSerializer.Deserialize<OrchestrationVersionPackage>(packageJson)!.ArtifactJson)!;
 
@@ -138,7 +136,12 @@ public sealed class OrchestrationVersionPackageServiceTests
 
         var graph = Assert.Single(createdVersions).TriggerPathGraph;
         Assert.Equal(Assert.Single(createdStages).Id, graph.Entries[0].Entry);
-        Assert.Equal(Assert.Single(createdTasks).Id, graph.Edges[0].To);
+        var gate = Assert.Single(Assert.Single(createdVersions).NormalizationGates);
+        Assert.Equal(gate.Id, graph.Edges[0].To);
+        Assert.Equal(Assert.Single(createdTasks).Id, graph.Edges[1].To);
+        Assert.NotEqual(original.NormalizationGates[0].Id, gate.Id);
+        Assert.Equal(original.NormalizationGates[0].CanonicalOutput.ContractId, gate.CanonicalOutput.ContractId);
+        Assert.Equal(gate.Id, gate.CanonicalOutput.ElementId);
         Assert.NotEqual(original.TriggerPathGraph.Entries[0].Trigger, graph.Entries[0].Trigger);
         await versions.Received(1).Update(Arg.Any<OrchestrationVersion>(), Arg.Any<CancellationToken>());
     }
@@ -353,11 +356,19 @@ public sealed class OrchestrationVersionPackageServiceTests
         }
         if (includeGates)
         {
-            var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, Id.New(), Id.New(),
+            var gateId = Id.New();
+            var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(),
                 "input", new SemanticVersion(1, 0, 0), Id.New(), false);
             var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
-            artifact = artifact with { NormalizationGates = [new NormalizationGateArtifact(Id.New(), "normalize", schema,
+            artifact = artifact with { NormalizationGates = [new NormalizationGateArtifact(gateId, "normalize", schema,
                 [new NormalizationInputArtifact("v1", schema, mapping)])] };
+            if (artifact.TriggerPathGraph is { } graph)
+            {
+                var gate = artifact.NormalizationGates[0];
+                var oldEdge = graph.Edges[0];
+                artifact = artifact with { TriggerPathGraph = new TriggerPathGraphArtifact(
+                    [.. graph.Nodes, gate.Id], [new(oldEdge.From, gate.Id), new(gate.Id, oldEdge.To)], graph.Entries) };
+            }
         }
         var artifactJson = JsonSerializer.Serialize(artifact);
         var package = new OrchestrationVersionPackage

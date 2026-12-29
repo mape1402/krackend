@@ -103,8 +103,6 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
         {
             var package = Parse(packageJson);
             var artifact = DeserializeArtifact(package);
-            if (artifact.NormalizationGates is { Count: > 0 })
-                return new(false, "Importing normalization gates is not yet supported.");
             var taskCount = artifact.StageDefinitions.Sum(x => x.TaskDefinitions?.Count ?? 0);
             return new(true, "Package is valid and can be imported as a Draft in the selected orchestration.", artifact.Key,
                 artifact.TriggerBindings?.Count ?? 0, artifact.StageDefinitions?.Count ?? 0, taskCount,
@@ -137,8 +135,6 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
 
         var package = Parse(packageJson);
         var artifact = DeserializeArtifact(package);
-        if (artifact.NormalizationGates is { Count: > 0 })
-            throw new NotSupportedException("Importing normalization gates is not yet supported.");
         var definitionId = PrimitiveParser.ParseId(orchestrationDefinitionId);
         var definition = await _definitionRepository.GetById(definitionId, cancellationToken)
             ?? throw new InvalidOperationException("The destination orchestration was not found.");
@@ -273,18 +269,30 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
             }
         }
 
+        var localIds = new Dictionary<Id, Id>
+        {
+            [artifact.OrchestrationVersionId] = target.Id,
+            [artifact.OrchestrationDefinitionId] = target.OrchestrationDefinitionId
+        };
+        foreach (var pair in triggerIds) localIds[pair.Key] = pair.Value;
+        foreach (var pair in stageIds) localIds[pair.Key] = pair.Value;
+        foreach (var pair in taskIds) localIds[pair.Key] = pair.Value;
+        var (gates, gateIds) = NormalizationGateRemapper.Copy(artifact.NormalizationGates, localIds);
+        if (artifact.NormalizationGates is not null) target.NormalizationGates = gates;
         if (artifact.TriggerPathGraph is { } graph)
         {
             graph.ValidateReferences(artifact);
             Id RemapNode(Id id) => stageIds.TryGetValue(id, out var stage) ? stage
                 : taskIds.TryGetValue(id, out var task) ? task
-                : throw new InvalidOperationException("Trigger graph references an unknown stage or task.");
+                : gateIds.TryGetValue(id, out var gate) ? gate
+                : throw new InvalidOperationException("Trigger graph references an unknown stage, task or gate.");
             target.TriggerPathGraph = new TriggerPathGraphArtifact(
                 graph.Nodes.Select(RemapNode).ToArray(),
                 graph.Edges.Select(edge => new TriggerPathEdgeArtifact(RemapNode(edge.From), RemapNode(edge.To))).ToArray(),
                 graph.Entries.Select(entry => new TriggerPathEntryArtifact(triggerIds[entry.Trigger], RemapNode(entry.Entry))).ToArray());
-            await _versionRepository.Update(target, cancellationToken);
         }
+        if (artifact.TriggerPathGraph is not null || artifact.NormalizationGates is not null)
+            await _versionRepository.Update(target, cancellationToken);
 
         foreach (var stage in artifact.StageDefinitions)
         {

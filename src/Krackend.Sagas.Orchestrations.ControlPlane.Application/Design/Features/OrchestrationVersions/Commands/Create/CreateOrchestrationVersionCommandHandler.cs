@@ -97,9 +97,6 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
             return;
         }
 
-        if (source.NormalizationGates is { Count: > 0 })
-            throw new NotSupportedException("Cloning normalization gates is not yet supported.");
-
         targetVersion.MaxInstanceDurationSeconds = source.MaxInstanceDurationSeconds;
         targetVersion.IdleDurationSeconds = source.IdleDurationSeconds;
         await _repository.Update(targetVersion, cancellationToken);
@@ -107,11 +104,18 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
         var triggerIdMap = await CloneTriggers(targetVersion.Id, source, cancellationToken);
         await CloneVariables(targetVersion.Id, source, cancellationToken);
         var idMaps = await CloneStagesGroupsAndTasks(targetVersion.Id, source, cancellationToken);
+        var localIds = new Dictionary<Id, Id> { [source.Id] = targetVersion.Id };
+        foreach (var pair in triggerIdMap) localIds[pair.Key] = pair.Value;
+        foreach (var pair in idMaps.StageIds) localIds[pair.Key] = pair.Value;
+        foreach (var pair in idMaps.TaskIds) localIds[pair.Key] = pair.Value;
+        var (gates, gateIds) = NormalizationGateRemapper.Copy(source.NormalizationGates, localIds);
+        if (source.NormalizationGates is not null) targetVersion.NormalizationGates = gates;
         if (source.TriggerPathGraph is not null)
         {
             Id RemapNode(Id id) => idMaps.StageIds.TryGetValue(id, out var stage) ? stage
                 : idMaps.TaskIds.TryGetValue(id, out var task) ? task
-                : throw new InvalidOperationException("Trigger graph references an unknown stage or task.");
+                : gateIds.TryGetValue(id, out var gate) ? gate
+                : throw new InvalidOperationException("Trigger graph references an unknown stage, task or gate.");
             Id RemapTrigger(Id id) => triggerIdMap.TryGetValue(id, out var trigger) ? trigger
                 : throw new InvalidOperationException("Trigger graph references an unknown trigger.");
             var graph = source.TriggerPathGraph;
@@ -119,8 +123,9 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
                 graph.Nodes.Select(RemapNode).ToArray(),
                 graph.Edges.Select(edge => new TriggerPathEdgeArtifact(RemapNode(edge.From), RemapNode(edge.To))).ToArray(),
                 graph.Entries.Select(entry => new TriggerPathEntryArtifact(RemapTrigger(entry.Trigger), RemapNode(entry.Entry))).ToArray());
-            await _repository.Update(targetVersion, cancellationToken);
         }
+        if (source.TriggerPathGraph is not null || source.NormalizationGates is not null)
+            await _repository.Update(targetVersion, cancellationToken);
         await CloneBranchRules(source, idMaps, cancellationToken);
         await CloneCompensationPlan(targetVersion.Id, source, triggerIdMap, idMaps, cancellationToken);
     }

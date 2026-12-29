@@ -14,23 +14,33 @@ namespace Krackend.Sagas.Orchestrations.Tests.Design;
 public sealed class CreateOrchestrationVersionCommandHandlerTests
 {
     [Fact]
-    public async Task CloneRejectsNormalizationGatesUntilTheirIdentityRemappingIsSupported()
+    public async Task CloneRemapsNormalizationGatesAndTheirGraphReferences()
     {
         var fixture = new Fixture();
         var definitionId = Id.New();
         var previous = Version(definitionId, "1.0.0");
         var source = SourceSnapshot(definitionId);
-        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, Id.New(), Id.New(),
+        var gateId = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(),
             "input", new SemanticVersion(1, 0, 0), Id.New(), false);
         var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
-        source.NormalizationGates = [new NormalizationGateArtifact(Id.New(), "normalize", schema,
+        source.NormalizationGates = [new NormalizationGateArtifact(gateId, "normalize", schema,
             [new NormalizationInputArtifact("v1", schema, mapping)])];
+        var sourceStage = source.StageDefinitions[0].Id;
+        source.TriggerPathGraph = new TriggerPathGraphArtifact([gateId, sourceStage], [new(gateId, sourceStage)],
+            [new(source.TriggerBindings[0].Id, gateId)]);
         fixture.VersionRepository.GetLatestByOrchestrationDefinitionId(definitionId, Arg.Any<Id?>(), Arg.Any<CancellationToken>()).Returns(previous);
         fixture.SnapshotBuilder.Build(previous, Arg.Any<CancellationToken>()).Returns(source);
 
-        await Assert.ThrowsAsync<NotSupportedException>(() => fixture.Handler.Handle(Command(definitionId, "1.1.0"), CancellationToken.None));
-        Assert.Empty(fixture.CreatedStages);
-        Assert.Empty(fixture.CreatedTriggers);
+        await fixture.Handler.Handle(Command(definitionId, "1.1.0"), CancellationToken.None);
+        var cloned = Assert.Single(fixture.CreatedVersions);
+        var gate = Assert.Single(cloned.NormalizationGates);
+        Assert.NotEqual(gateId, gate.Id);
+        Assert.NotEqual(schema.Id, gate.CanonicalOutput.Id);
+        Assert.Equal(gate.Id, gate.CanonicalOutput.ElementId);
+        Assert.Equal(schema.ContractId, gate.CanonicalOutput.ContractId);
+        Assert.Equal(gate.Id, Assert.Single(cloned.TriggerPathGraph.Entries).Entry);
+        Assert.Contains(gate.Id, cloned.TriggerPathGraph.Nodes);
     }
 
     [Fact]
