@@ -34,4 +34,32 @@ public sealed class TriggerPathFormTests
         Assert.Throws<ArgumentException>(() => TriggerPathForm.Apply(graph, first, [binding], "",
             $"{target},StageEntered,AllActive,{binding.Id},{target}"));
     }
+
+    [Fact]
+    public void CommandPathsShareConvergenceWithoutCreatingAnEventBinding()
+    {
+        var trigger = Id.New();
+        var command = Id.New();
+        var left = Id.New();
+        var right = Id.New();
+        var target = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Stage, target, Id.New(), "order",
+            new SemanticVersion(1, 0, 0), Id.New(), true);
+        var graph = new TriggerPathGraphArtifact([left, right, target], [new(left, target), new(right, target)],
+            [new(trigger, left)]);
+        var original = graph with
+        {
+            CallableEntries = [new(command, right, schema, schema, [Id.New()])],
+            Calls = [new(right, Id.New(), Id.New(), new SemanticVersion(2, 0, 0), "pin", Id.New())]
+        };
+        var saved = TriggerPathForm.Apply(graph, original, [schema], $"{target},Success",
+            $"{target},StageEntered,Exclusive,{schema.Id}");
+        Assert.Equal(original.Calls, saved.Calls);
+        Assert.Equal(original.CallableEntries, saved.CallableEntries);
+        var paths = TriggerPathSummary.Build(saved);
+        Assert.Equal(2, paths.Count);
+        Assert.All(paths, path => Assert.Equal(target, Assert.Single(path.SharedNodes)));
+        Assert.Equal(right, paths.Single(p => p.Trigger == command).Entry);
+        Assert.Equal(trigger, Assert.Single(saved.Entries).Trigger);
+    }
 }

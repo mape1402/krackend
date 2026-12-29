@@ -45,7 +45,7 @@
     <div class="od-designer-canvas">
         @if (Model.SelectedVersion?.TriggerPathGraph is not null)
         {
-            <p role="status">The roadmap shows the legacy stage order, not the configured trigger paths. See Trigger paths below for the saved connections.</p>
+            <p role="status">The roadmap shows the legacy stage order. See Trigger paths below for the saved connections.</p>
         }
         @if (Model.Roadmaps is null)
         {
@@ -81,11 +81,19 @@
         string TriggerLabel(string id) => Model.TriggerBindings.FirstOrDefault(trigger => trigger.Id == id)?.Key ?? id;
         <section aria-label="Trigger paths">
             <h2>Trigger paths</h2>
-            <p>Configured paths and shared nodes; these do not indicate runtime execution.</p>
+            <p>Configured paths and shared nodes for this version.</p>
             @foreach (var path in TriggerPathSummary.Build(triggerGraph))
             {
-                <section aria-label="Path for @TriggerLabel(path.Trigger.ToString())">
-                    <h3>@TriggerLabel(path.Trigger.ToString())</h3>
+                var command = triggerGraph.CallableEntries?.SingleOrDefault(e => e.Id == path.Trigger);
+                var title = command is null ? TriggerLabel(path.Trigger.ToString()) : $"Command {command.Id}";
+                <section aria-label="Path for @title">
+                    <h3>@title</h3>
+                    @if (command is not null)
+                    {
+                        <p>Request @command.Request.ContractKey @command.Request.ContractVersion →
+                            result @command.Result.ContractKey @command.Result.ContractVersion</p>
+                        <p>Allowed callers · @string.Join(", ", command.AllowedCallerDefinitions)</p>
+                    }
                     <p>Entry: @NodeLabel(path.Entry.ToString())</p>
                     <ul>
                         @foreach (var node in path.Nodes)
@@ -101,6 +109,18 @@
                     </ul>
                 </section>
             }
+            @foreach (var call in triggerGraph.Calls ?? [])
+            {
+                <h3>Child call at @NodeLabel(call.Task.ToString())</h3>
+                <dl>
+                    <dt>Child definition</dt><dd>@call.ChildDefinition</dd>
+                    <dt>Pinned version</dt><dd>@call.Version · @call.ChildVersion</dd>
+                    <dt>Checksum</dt><dd><code>@call.Checksum</code></dd>
+                    <dt>Command entry</dt><dd>@call.Entry</dd>
+                    <dt>Completion</dt><dd>@(call.WaitForCompletion ? "Wait for child" : $"Detached · {call.DetachedPolicy}")</dd>
+                    <dt>Execution</dt><dd>@(call.AllowCrossNode ? "Cross-node allowed" : "Local only")</dd>
+                </dl>
+            }
             @foreach (var join in triggerGraph.Joins ?? [])
             {
                 <h3>Join at @NodeLabel(join.Target.Element.ToString())</h3>
@@ -113,6 +133,10 @@
             }
             <h3>All configured connections</h3>
             <ul>
+                @foreach (var command in triggerGraph.CallableEntries ?? [])
+                {
+                    <li>Command @command.Id → @NodeLabel(command.EntryNode.ToString())</li>
+                }
                 @foreach (var entry in triggerGraph.Entries)
                 {
                     <li>Trigger @TriggerLabel(entry.Trigger.ToString()) → @NodeLabel(entry.Entry.ToString())</li>

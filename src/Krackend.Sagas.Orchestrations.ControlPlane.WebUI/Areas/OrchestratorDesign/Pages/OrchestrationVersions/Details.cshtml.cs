@@ -356,7 +356,11 @@ public sealed class DetailsModel : PageModel
                     ? TriggerPathForm.Apply(graph, current.TriggerPathGraph,
                         TriggerPathForm.Bindings(current.TriggerPathGraph, current.NormalizationGates, current.SwitchGates),
                         terminals, joins)
-                    : graph with { Terminals = current.TriggerPathGraph?.Terminals, Joins = current.TriggerPathGraph?.Joins };
+                    : graph with
+                    {
+                        Terminals = current.TriggerPathGraph?.Terminals, Joins = current.TriggerPathGraph?.Joins,
+                        Calls = current.TriggerPathGraph?.Calls, CallableEntries = current.TriggerPathGraph?.CallableEntries
+                    };
             }
             else if (!string.IsNullOrWhiteSpace(terminals) || !string.IsNullOrWhiteSpace(joins))
                 throw new ArgumentException("Clear terminals and joins when removing the graph.");

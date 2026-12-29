@@ -11,6 +11,7 @@ public sealed record TriggerPathSummary(Id Trigger, Id Entry, IReadOnlyList<Id> 
     public static IReadOnlyList<TriggerPathSummary> Build(TriggerPathGraphArtifact artifact)
     {
         ArgumentNullException.ThrowIfNull(artifact);
+        artifact = artifact.WithCommandPaths();
         var graph = artifact.ToGraph();
         var reachable = artifact.Entries.Select(entry => graph.ReachableFrom(entry.Trigger)).ToArray();
         return artifact.Entries.Select((entry, index) => new TriggerPathSummary(
