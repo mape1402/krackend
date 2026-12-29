@@ -15,6 +15,10 @@ public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifac
     {
         ArgumentNullException.ThrowIfNull(artifact);
 
+        // Never silently execute an explicit graph using the legacy linear scheduler.
+        if (artifact.TriggerPathGraph is not null)
+            throw new NotSupportedException("Trigger-specific graph execution is not yet supported by the runtime.");
+
         var migratedStages = (artifact.StageDefinitions ?? Array.Empty<StageArtifact>())
             .Select(MigrateStage)
             .ToArray();

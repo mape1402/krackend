@@ -15,6 +15,23 @@ public sealed class OrchestrationArtifactMigratorTests
     private static readonly SemanticVersion Version = new(1, 0, 0);
 
     [Fact]
+    public void LegacyArtifactOmitsGraphAndRuntimeRejectsUnimplementedGraph()
+    {
+        var legacy = CreateArtifact();
+        var serialized = JsonSerializer.SerializeToNode(legacy, SerializerOptions)!.AsObject();
+        Assert.False(serialized.ContainsKey("triggerPathGraph"));
+
+        var node = Id.New();
+        var graphArtifact = legacy with
+        {
+            TriggerPathGraph = new TriggerPathGraphArtifact([node], [], [new(Id.New(), node)])
+        };
+        var error = Assert.Throws<NotSupportedException>(() =>
+            new DefaultOrchestrationArtifactMigrator().Migrate(graphArtifact));
+        Assert.Contains("not yet supported", error.Message);
+    }
+
+    [Fact]
     public void SerializerMigratesLegacyArtifactsToExtensionReadySchema()
     {
         var payload = JsonSerializer.SerializeToNode(CreateArtifact(), SerializerOptions)!;

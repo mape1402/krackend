@@ -2,9 +2,25 @@ namespace Krackend.Sagas.Orchestrations.Tests.Runtime;
 
 using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using System.Text.Json;
 
 public sealed class TriggerPathGraphTests
 {
+    [Fact]
+    public void SerializableArtifactCanRecreateTriggerGraph()
+    {
+        var trigger = Id.New();
+        var first = Id.New();
+        var second = Id.New();
+        var artifact = new TriggerPathGraphArtifact([first, second],
+            [new(first, second)], [new(trigger, first)]);
+        var json = JsonSerializer.Serialize(artifact, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var restored = JsonSerializer.Deserialize<TriggerPathGraphArtifact>(json,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+
+        Assert.True(restored.ToGraph().ReachableFrom(trigger).SetEquals([first, second]));
+    }
+
     [Fact]
     public void TriggerPathsReachTheirOwnNodesAndSharedConvergence()
     {

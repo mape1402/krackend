@@ -3,6 +3,7 @@ namespace Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.Abstractions.Execution;
 using Krackend.Sagas.Orchestrations.Abstractions.Extensions;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using System.Text.Json.Serialization;
 
 /// <summary>
 /// Defines orchestration artifact schema versions.
@@ -85,4 +86,8 @@ public sealed record OrchestrationArtifact(
     /// Gets the optional first-class compensation plan. Null preserves the legacy attached-compensation behavior.
     /// </summary>
     public CompensationPlanArtifact CompensationPlan { get; init; }
+
+    /// <summary>Optional trigger-specific graph; absent for existing linear artifacts.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TriggerPathGraphArtifact TriggerPathGraph { get; init; }
 }
