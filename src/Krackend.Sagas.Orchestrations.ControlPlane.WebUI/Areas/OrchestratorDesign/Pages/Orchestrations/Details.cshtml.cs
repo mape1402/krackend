@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Infrastructure;
 using DesignPagedSettings = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design.ApplicationPagedSettings;
@@ -26,6 +27,10 @@ public sealed class DetailsModel : PageModel
     private readonly IStageApplicationService _stageService;
     private readonly ITaskApplicationService _taskService;
     private readonly ITriggerBindingApplicationService _triggerBindingService;
+    private readonly KrackendAuthorizationService _authorization;
+    private readonly KrackendPermissionCatalog _permissions = new();
+    private bool _canReview = true;
+    private bool _canRetire = true;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DetailsModel"/> class.
@@ -37,7 +42,8 @@ public sealed class DetailsModel : PageModel
         IOrchestrationVersionPackageService packageService,
         IStageApplicationService stageService,
         ITaskApplicationService taskService,
-        ITriggerBindingApplicationService triggerBindingService)
+        ITriggerBindingApplicationService triggerBindingService,
+        KrackendAuthorizationService authorization = null)
     {
         _orchestrationService = orchestrationService ?? throw new ArgumentNullException(nameof(orchestrationService));
         _versionService = versionService ?? throw new ArgumentNullException(nameof(versionService));
@@ -46,7 +52,17 @@ public sealed class DetailsModel : PageModel
         _stageService = stageService ?? throw new ArgumentNullException(nameof(stageService));
         _taskService = taskService ?? throw new ArgumentNullException(nameof(taskService));
         _triggerBindingService = triggerBindingService ?? throw new ArgumentNullException(nameof(triggerBindingService));
+        _authorization = authorization;
     }
+
+    /// <summary>Gets whether the current user can create or import a draft.</summary>
+    public bool CanCreate { get; private set; } = true;
+
+    /// <summary>Gets whether the current user can edit draft properties or enable an orchestration.</summary>
+    public bool CanEdit { get; private set; } = true;
+
+    /// <summary>Gets whether the current user can disable an orchestration.</summary>
+    public bool CanDisable { get; private set; } = true;
 
     /// <summary>
     /// Gets or sets the orchestration identifier.
@@ -83,6 +99,7 @@ public sealed class DetailsModel : PageModel
     /// </summary>
     public async Task<IActionResult> OnGetAsync(string orchestrationId, CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync("view", cancellationToken)) return StatusCode(403);
         if (string.IsNullOrWhiteSpace(orchestrationId))
         {
             return RedirectToPage("/Orchestrations/Index", new { area = "OrchestratorDesign" });
@@ -97,6 +114,8 @@ public sealed class DetailsModel : PageModel
     /// <summary>Returns a database-filtered page of versions for the selected orchestration.</summary>
     public async Task<IActionResult> OnGetVersionsAsync(string orchestrationId, [FromQuery(Name = "page")] int page = 1, int pageSize = 25, string search = "", CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync("view", cancellationToken)) return StatusCode(403);
+        await LoadPermissionsAsync(cancellationToken);
         if (string.IsNullOrWhiteSpace(orchestrationId)) return BadRequest();
         var term = search?.Trim() ?? string.Empty;
         var settings = new DesignPagedSettings
@@ -122,6 +141,7 @@ public sealed class DetailsModel : PageModel
         string versionId,
         CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync("view", cancellationToken)) return StatusCode(403);
         if (string.IsNullOrWhiteSpace(orchestrationId) || string.IsNullOrWhiteSpace(versionId))
             return BadRequest();
 
@@ -169,6 +189,7 @@ public sealed class DetailsModel : PageModel
         [FromBody] SaveVersionPropertiesRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync("edit", cancellationToken)) return StatusCode(403);
         if (request is null || string.IsNullOrWhiteSpace(request.OrchestrationId) ||
             string.IsNullOrWhiteSpace(request.VersionId)) return BadRequest();
         var current = await _versionService.GetById(
@@ -200,6 +221,7 @@ public sealed class DetailsModel : PageModel
     /// </summary>
     public async Task<IActionResult> OnPostToggleActiveAsync(string orchestrationId, CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync("view", cancellationToken)) return StatusCode(403);
         string actor;
         try { actor = User.GetOrchestratorActor(); }
         catch (InvalidOperationException) { return StatusCode(403); }
@@ -210,6 +232,8 @@ public sealed class DetailsModel : PageModel
             {
                 return RedirectToPage("/Orchestrations/Index", new { area = "OrchestratorDesign" });
             }
+
+            if (!await MayAsync(orchestration.IsActive ? "disable" : "edit", cancellationToken)) return StatusCode(403);
 
             if (orchestration.IsActive)
             {
@@ -240,6 +264,7 @@ public sealed class DetailsModel : PageModel
     /// </summary>
     public async Task<IActionResult> OnPostCreateVersionAsync(string orchestrationId, CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync("create", cancellationToken)) return StatusCode(403);
         try
         {
             if (!ModelState.IsValid)
@@ -277,6 +302,15 @@ public sealed class DetailsModel : PageModel
     /// </summary>
     public async Task<IActionResult> OnPostVersionActionAsync(string orchestrationId, string versionId, string action, CancellationToken cancellationToken = default)
     {
+        var permission = action switch
+        {
+            "RequestDeployment" or "RequestDeprecation" or "RequestArchive" => "review",
+            "OpenReview" => "view",
+            "Abandon" => "retire",
+            _ => null
+        };
+        if (permission is null) return BadRequest();
+        if (!await MayAsync(permission, cancellationToken)) return StatusCode(403);
         var actor = User.GetOrchestratorActor();
         ModelState.Clear();
 
@@ -329,6 +363,7 @@ public sealed class DetailsModel : PageModel
     /// <summary>Downloads a non-abandoned version as an integrity-protected portable package.</summary>
     public async Task<IActionResult> OnPostExportVersionAsync(string orchestrationId, string versionId, CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync("view", cancellationToken)) return StatusCode(403);
         var version = await _versionService.GetById(new GetOrchestrationVersionByIdQuery(versionId), cancellationToken);
         if (version is null || !string.Equals(version.OrchestrationDefinitionId, orchestrationId, StringComparison.Ordinal))
         {
@@ -344,6 +379,7 @@ public sealed class DetailsModel : PageModel
     /// <summary>Validates a package without changing the orchestration.</summary>
     public async Task<IActionResult> OnPostInspectImportAsync(IFormFile importPackage, CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync("create", cancellationToken)) return StatusCode(403);
         try
         {
             return new JsonResult(_packageService.Inspect(await ReadPackageAsync(importPackage, cancellationToken)));
@@ -360,6 +396,7 @@ public sealed class DetailsModel : PageModel
         IFormFile importPackage,
         CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync("create", cancellationToken)) return StatusCode(403);
         try
         {
             var packageJson = await ReadPackageAsync(importPackage, cancellationToken);
@@ -394,8 +431,27 @@ public sealed class DetailsModel : PageModel
             OrchestrationVersionStatus.Deprecated => ["RequestArchive"],
             _ => []
         });
-        return actions;
+        return actions.Where(action => action switch
+        {
+            "RequestDeployment" or "RequestDeprecation" or "RequestArchive" => _canReview,
+            "Abandon" => _canRetire,
+            _ => true
+        });
     }
+
+    private async Task LoadPermissionsAsync(CancellationToken cancellationToken)
+    {
+        CanCreate = await MayAsync("create", cancellationToken);
+        CanEdit = await MayAsync("edit", cancellationToken);
+        CanDisable = await MayAsync("disable", cancellationToken);
+        _canReview = await MayAsync("review", cancellationToken);
+        _canRetire = await MayAsync("retire", cancellationToken);
+    }
+
+    private ValueTask<bool> MayAsync(string action, CancellationToken cancellationToken)
+        => _authorization is null
+            ? ValueTask.FromResult(true)
+            : _authorization.CanAsync(new KrackendAuthorizationRequest(User, _permissions.ForAction(action)), cancellationToken);
 
     private static OrchestrationVersionReviewOperation ToReviewOperation(string action)
         => action switch
@@ -408,6 +464,7 @@ public sealed class DetailsModel : PageModel
 
     private async Task LoadDataAsync(CancellationToken cancellationToken)
     {
+        await LoadPermissionsAsync(cancellationToken);
         try
         {
             Orchestration = await _orchestrationService.GetById(new GetOrchestrationDefinitionByIdQuery(OrchestrationId), cancellationToken);

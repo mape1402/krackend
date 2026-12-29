@@ -17,6 +17,8 @@
         </dl>
     </section>
 }
+@if (Model.CanCreate)
+{
 <div class="od-roadmap-dial">
     @await Component.InvokeAsync("ZoorceSpeedDial", new ZoorceSpeedDialOptions {
         Id = "version-actions-dial", Label = "Draft actions",
@@ -27,8 +29,9 @@
 <form id="createDraftForm" method="post" asp-page-handler="CreateVersion" data-orchestrator-busy="true" data-busy-title="Creating draft" data-busy-message="Design is creating the orchestration draft.">
     <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
 </form>
+}
 
-<section class="od-catalog" data-version-catalog data-source="@Url.Page(null, "Versions", new { orchestrationId = Model.OrchestrationId })"
+<section class="od-catalog" data-version-catalog data-can-edit="@Model.CanEdit.ToString().ToLowerInvariant()" data-source="@Url.Page(null, "Versions", new { orchestrationId = Model.OrchestrationId })"
          data-action-url="@Url.Page(null, "VersionAction")" data-orchestration-id="@Model.OrchestrationId"
          data-properties-url="@Url.Page(null, "SaveVersionProperties")"
          data-version-properties-url="@Url.Page(null, "VersionProperties")"
@@ -65,12 +68,15 @@
     <div class="od-element-editor-body" data-version-properties-body></div>
 </aside>
 
+@if (Model.CanCreate)
+{
 @await Component.InvokeAsync("ZoorceDialog", new ZoorceDialogOptions {
     CloseOnBackdrop = false,
     Id = "importDraftModal", Title = "Import draft", Eyebrow = "Portable orchestration version", Size = "medium",
     Body = await Html.PartialAsync("_ImportDraft", Model),
     Footer = new HtmlString("<button type=\"button\" class=\"z-button z-button-ghost\" data-z-dialog-close>Cancel</button><button type=\"submit\" form=\"importDraftForm\" class=\"z-button z-button-primary\" id=\"importDraftSubmit\" disabled>Import draft</button>")
 })
+}
 
 @section Scripts {
 <script src="~/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestrator-versions.js" asp-append-version="true"></script>

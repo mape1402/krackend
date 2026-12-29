@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 using DesignPagedSettings = Krackend.Sagas.Orchestrations.ControlPlane.Application.Design.ApplicationPagedSettings;
 using SecurityPagedSettings = Krackend.Sagas.Orchestrations.ControlPlane.Application.Security.ApplicationPagedSettings;
 using Krackend.Sagas.Orchestrations.WebUI.Shell.Authentication;
@@ -19,6 +20,8 @@ public sealed class IndexModel : PageModel
     private readonly IOrchestrationApplicationService _orchestrationService;
     private readonly IDomainApplicationService _domainService;
     private readonly ITeamApplicationService _teamService;
+    private readonly KrackendAuthorizationService _authorization;
+    private readonly KrackendPermissionCatalog _permissions = new();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="IndexModel"/> class.
@@ -27,12 +30,23 @@ public sealed class IndexModel : PageModel
     public IndexModel(
         IOrchestrationApplicationService orchestrationService,
         IDomainApplicationService domainService,
-        ITeamApplicationService teamService)
+        ITeamApplicationService teamService,
+        KrackendAuthorizationService authorization = null)
     {
         _orchestrationService = orchestrationService ?? throw new ArgumentNullException(nameof(orchestrationService));
         _domainService = domainService ?? throw new ArgumentNullException(nameof(domainService));
         _teamService = teamService ?? throw new ArgumentNullException(nameof(teamService));
+        _authorization = authorization;
     }
+
+    /// <summary>Gets whether the current user can create an orchestration.</summary>
+    public bool CanCreate { get; private set; } = true;
+
+    /// <summary>Gets whether the current user can edit an orchestration.</summary>
+    public bool CanEdit { get; private set; } = true;
+
+    /// <summary>Gets whether the current user can disable an orchestration.</summary>
+    public bool CanDisable { get; private set; } = true;
 
     /// <summary>
     /// Gets the rows returned for the current page.
@@ -75,12 +89,19 @@ public sealed class IndexModel : PageModel
     /// </summary>
     /// <param name="pageNumber">Requested page number.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    public Task OnGetAsync(int pageNumber = 1, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    public async Task<IActionResult> OnGetAsync(int pageNumber = 1, CancellationToken cancellationToken = default)
+    {
+        if (!await MayAsync("view", cancellationToken)) return StatusCode(403);
+        await LoadPermissionsAsync(cancellationToken);
+        return Page();
+    }
 
     /// <summary>Loads an ordered page for the orchestration catalog.</summary>
     public async Task<IActionResult> OnGetListAsync([FromQuery(Name = "page")] int page = 1, int pageSize = OrchestrationPageSize,
         string search = null, string sort = null, bool descending = false, CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync("view", cancellationToken)) return StatusCode(403);
+        await LoadPermissionsAsync(cancellationToken);
         var field = sort switch
         {
             "key" => "key",
@@ -105,6 +126,8 @@ public sealed class IndexModel : PageModel
                 domainId = item.DomainId, domain = string.IsNullOrWhiteSpace(item.DomainDisplayName) ? item.Domain : item.DomainDisplayName,
                 ownerTeamId = item.OwnerTeamId, ownerTeam = string.IsNullOrWhiteSpace(item.OwnerTeamDisplayName) ? item.OwnerTeam : item.OwnerTeamDisplayName,
                 tags = item.Tags,
+                canEdit = CanEdit,
+                canChangeStatus = item.IsActive ? CanDisable : CanEdit,
                 openUrl = Url.Page("/Orchestrations/Details", new { area = "OrchestratorDesign", orchestrationId = item.Id })
             }),
             totalCount = result.TotalRows, hasMore = result.PageNumber < result.TotalPages,
@@ -119,6 +142,9 @@ public sealed class IndexModel : PageModel
     /// <returns>Redirect result.</returns>
     public async Task<IActionResult> OnPostUpsertAsync(CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync(IsValidUlid(NewOrchestration.OrchestrationId) ? "edit" : "create", cancellationToken))
+            return StatusCode(403);
+        await LoadPermissionsAsync(cancellationToken);
         await ResolveTypedKeys(cancellationToken);
         if (!ModelState.IsValid)
         {
@@ -199,6 +225,7 @@ public sealed class IndexModel : PageModel
     /// <returns>Redirect result.</returns>
     public async Task<IActionResult> OnPostSetActiveAsync(string orchestrationId, CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync("edit", cancellationToken)) return StatusCode(403);
         string actor;
         try { actor = User.GetOrchestratorActor(); }
         catch (InvalidOperationException) { return StatusCode(403); }
@@ -215,6 +242,7 @@ public sealed class IndexModel : PageModel
     /// <returns>Redirect result.</returns>
     public async Task<IActionResult> OnPostSetInactiveAsync(string orchestrationId, CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync("disable", cancellationToken)) return StatusCode(403);
         string actor;
         try { actor = User.GetOrchestratorActor(); }
         catch (InvalidOperationException) { return StatusCode(403); }
@@ -231,6 +259,7 @@ public sealed class IndexModel : PageModel
     /// <returns>Json suggestions list.</returns>
     public async Task<IActionResult> OnGetDomainSuggestionsAsync(string term = "", CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync("view", cancellationToken)) return StatusCode(403);
         var rows = (await _domainService.GetAll(
             new GetDomainsQuery(
                 new DesignPagedSettings { PageNumber = 1, PageSize = 20, Sorts = [new ApplicationSort("displayName", false), new ApplicationSort("key", false)] },
@@ -255,6 +284,7 @@ public sealed class IndexModel : PageModel
     /// <returns>Json suggestions list.</returns>
     public async Task<IActionResult> OnGetTeamSuggestionsAsync(string term = "", CancellationToken cancellationToken = default)
     {
+        if (!await MayAsync("view", cancellationToken)) return StatusCode(403);
         var rows = (await _teamService.GetAll(
                 new GetTeamsQuery(
                     new SecurityPagedSettings { PageNumber = 1, PageSize = 20 },
@@ -270,6 +300,18 @@ public sealed class IndexModel : PageModel
 
         return new JsonResult(rows);
     }
+
+    private async Task LoadPermissionsAsync(CancellationToken cancellationToken)
+    {
+        CanCreate = await MayAsync("create", cancellationToken);
+        CanEdit = await MayAsync("edit", cancellationToken);
+        CanDisable = await MayAsync("disable", cancellationToken);
+    }
+
+    private ValueTask<bool> MayAsync(string action, CancellationToken cancellationToken)
+        => _authorization is null
+            ? ValueTask.FromResult(true)
+            : _authorization.CanAsync(new KrackendAuthorizationRequest(User, _permissions.ForAction(action)), cancellationToken);
 
     private static IEnumerable<string> ParseTags(string tags)
     {

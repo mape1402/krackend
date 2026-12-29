@@ -3,6 +3,7 @@ using System.Text;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -21,6 +22,66 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneOrchestrationsPageModelTests
 {
+    [Fact]
+    public async Task CatalogHidesActionsWithoutPermissionAndRejectsDirectPosts()
+    {
+        var fixture = new Fixture();
+        var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
+        adapter.CanAsync(Arg.Any<KrackendAuthorizationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => ValueTask.FromResult(call.Arg<KrackendAuthorizationRequest>().Permission == "krackend.view"));
+        var page = new OrchestrationsIndexPageModel(
+            fixture.OrchestrationService, fixture.DomainService, fixture.TeamService,
+            new KrackendAuthorizationService(adapter));
+        page.PageContext = new PageContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                    [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, "viewer")], "host"))
+            }
+        };
+
+        Assert.IsType<PageResult>(await page.OnGetAsync());
+        Assert.False(page.CanCreate);
+        Assert.False(page.CanEdit);
+        Assert.False(page.CanDisable);
+        Assert.IsType<StatusCodeResult>(await page.OnPostUpsertAsync());
+        Assert.IsType<StatusCodeResult>(await page.OnPostSetInactiveAsync("orch-1"));
+        await fixture.OrchestrationService.DidNotReceive().Create(
+            Arg.Any<CreateOrchestrationDefinitionCommand>(), Arg.Any<CancellationToken>());
+        await fixture.OrchestrationService.DidNotReceive().Deactivate(
+            Arg.Any<DeactivateOrchestrationDefinitionCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task VersionCatalogHidesReviewAndCreateWithoutPermission()
+    {
+        var fixture = new Fixture();
+        var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
+        adapter.CanAsync(Arg.Any<KrackendAuthorizationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => ValueTask.FromResult(call.Arg<KrackendAuthorizationRequest>().Permission == "krackend.view"));
+        var page = new OrchestrationDetailsPageModel(
+            fixture.OrchestrationService, fixture.VersionService, fixture.ReviewService, fixture.PackageService,
+            fixture.StageService, fixture.TaskService, fixture.TriggerService, new KrackendAuthorizationService(adapter));
+        page.PageContext = new PageContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                    [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, "viewer")], "host"))
+            }
+        };
+
+        Assert.IsType<PageResult>(await page.OnGetAsync("orch-1"));
+        Assert.False(page.CanCreate);
+        Assert.False(page.CanEdit);
+        Assert.Equal(["ExportVersion"], page.GetAllowedActions(OrchestrationVersionStatus.Draft));
+        Assert.IsType<StatusCodeResult>(await page.OnPostCreateVersionAsync("orch-1"));
+        Assert.IsType<StatusCodeResult>(await page.OnPostVersionActionAsync("orch-1", "version-1", "RequestDeployment"));
+        await fixture.VersionService.DidNotReceive().Create(Arg.Any<CreateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>());
+        await fixture.ReviewService.DidNotReceive().Request(Arg.Any<RequestOrchestrationVersionReviewCommand>(), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task CreatePageIgnoresSubmittedActorWhenAuthenticated()
     {

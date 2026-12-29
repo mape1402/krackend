@@ -55,7 +55,7 @@
         const response = await fetch(propertiesUrl, { credentials: 'same-origin', cache: 'no-store' });
         if (!response.ok) throw new Error((await response.text()) || 'The version properties could not be loaded.');
         item = await response.json();
-        const editable = item.status === 'Draft';
+        const editable = item.status === 'Draft' && root.dataset.canEdit === 'true';
         propertiesTitle.textContent = item.version || 'Draft';
         const form = make('div', 'od-element-editor-form');
         const identity = make('section', 'od-element-editor-section');
