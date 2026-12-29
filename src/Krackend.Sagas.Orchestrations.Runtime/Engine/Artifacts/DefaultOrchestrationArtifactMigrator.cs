@@ -25,6 +25,8 @@ public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifac
     {
         if (artifact.TriggerPathGraph is { } graph)
         {
+            if (artifact.CompensationPlan is not null)
+                throw new NotSupportedException("A graph requires path-based compensation instead of a linear compensation plan.");
             if (artifact.TriggerEventPlans is not { Count: > 0 } plans)
                 throw new NotSupportedException("Graph execution requires complete event plans.");
             graph.ValidateReferences(artifact);

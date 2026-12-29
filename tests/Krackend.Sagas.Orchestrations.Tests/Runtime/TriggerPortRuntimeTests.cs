@@ -261,6 +261,18 @@ public sealed class TriggerPortRuntimeTests
             await Drain();
             Assert.DoesNotContain(await stages.GetByInstanceId(instance.Id), stage => stage.StageKey == "end");
             Assert.Equal(2, dispatched.Count);
+            var resolved = await resolver.ResolveAsync(runtime.Id.ToString(), default);
+            var rows = (await tasks.GetByInstanceId(instance.Id)).ToArray();
+            var scopes = await stages.GetByInstanceId(instance.Id);
+            foreach (var row in rows) row.CompletedOnUtc = DateTime.UnixEpoch;
+            var path = TriggerCompensationPath.Restore(instance, resolved, rows, scopes);
+            Assert.Equal(reverse ? new[] { "left", "right" } : new[] { "right", "left" },
+                path.Tasks.Select(t => t.TaskKey).ToArray());
+            Assert.Throws<InvalidOperationException>(() => TriggerCompensationPath.Restore(instance, resolved, rows.Skip(1), scopes));
+            Assert.Throws<InvalidOperationException>(() => TriggerCompensationPath.Restore(instance, resolved, rows.Append(rows[0]), scopes));
+            Assert.Throws<InvalidOperationException>(() => TriggerCompensationPath.Restore(instance, resolved, rows, []));
+            instance.Metadata["TriggerBindingId"] = JsonValue.Create(Id.New().ToString());
+            Assert.Throws<InvalidOperationException>(() => TriggerCompensationPath.Restore(instance, resolved, rows, scopes));
             return;
         }
         Assert.Equal(OrchestrationInstanceStatus.Completed, instance.Status);
@@ -631,5 +643,93 @@ public sealed class TriggerPortRuntimeTests
         var plan = TriggerEventGraph.Expand(graph, entry.Trigger, stages.Select(s => s.Id).Append(alternate),
             stages.SelectMany(s => s.TaskDefinitions.Select(t => (t.Id, s.Id))), [gate]).Freeze();
         TriggerJoinArtifact.Validate(graph, plan, _ => Schema.Snapshot, graph, new HashSet<Id> { gate });
+    }
+
+    private static CompensationArtifact Undo(string key) => new(TaskKind.Messaging, null!, null!,
+        new MessagingTaskConfigurationArtifact("undo-" + key, Version, Schema), null!, null!,
+        TaskDispatchType.FireAndForget);
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task FailureUndoesOnlyReceiptedTasksThenOriginalBinding(bool parallel, bool reverse)
+    {
+        var artifact = Build(parallel);
+        var graph = artifact.TriggerPathGraph;
+        var trigger = artifact.TriggerBindings.Last().Id;
+        artifact = artifact with
+        {
+            TriggerBindings = artifact.TriggerBindings.Select(t => t with { Compensation = Undo(t.Id.ToString()) }).ToArray(),
+            StageDefinitions = artifact.StageDefinitions.Select(s => s with
+            {
+                TaskDefinitions = s.TaskDefinitions.Select(t => t with { Compensation = Undo(t.Key) }).ToArray()
+            }).ToArray(),
+            TriggerPathGraph = graph with
+            {
+                Terminals = [new(graph.Terminals.Single().Node, TriggerPathTerminalOutcome.Failure)]
+            }
+        };
+        using var harness = await MessagingEngineHarness.CreateAsync(artifact, services =>
+            services.AddKrackendOrchestrationsRuntimeButterMorph().AddSingleton<IOrchestrationArtifactMigrator>(new CandidateMigrator()));
+        await harness.Engine.StartOrchestrationAsync(new StartIntent
+        {
+            ArtifactId = harness.ArtifactId.ToString(), IngressConfigurationKey = $"trigger:{trigger}",
+            IngressTransport = IngressTransport.Messaging, MessageMetadata = new OrchestrationMessageMetadata(),
+            Payload = new JsonObject { ["value"] = "original" }
+        });
+        var commands = harness.Dispatcher.Commands;
+        var forward = commands.OrderBy(c => c.TaskKey == "right" ^ reverse).ToArray();
+        Assert.Equal(parallel ? 2 : 1, forward.Length);
+        foreach (var command in forward)
+            await harness.ForwardAsync(command, new JsonObject { ["value"] = command.TaskKey }, new() { Succeeded = true });
+        var instance = await harness.GetInstanceAsync(forward[0]);
+        Assert.Equal(OrchestrationInstanceStatus.Compensated, instance.Status);
+        var undo = commands.Skip(forward.Length).ToArray();
+        Assert.Equal(forward.Reverse().Select(c => c.TaskKey).Append($"trigger:{trigger}"), undo.Select(c => c.TaskKey));
+        foreach (var command in undo.SkipLast(1))
+            Assert.Equal(command.TaskKey, JsonNode.Parse(command.Payload)!["value"]!.GetValue<string>());
+        Assert.Equal("original", JsonNode.Parse(undo.Last().Payload)!["value"]!.GetValue<string>());
+        Assert.Equal(undo.Length, (await harness.GetCompensationsAsync(forward[0])).Count);
+        await harness.ForwardAsync(forward.Last(), new JsonObject { ["value"] = "duplicate" }, new() { Succeeded = true });
+        Assert.Equal(forward.Length + undo.Length, commands.Count);
+    }
+
+    [Fact]
+    public async Task FailedNormalizationCompensatesOnlyTheInitiatingTriggerBeforeAnyTask()
+    {
+        var trigger = Id.New();
+        var gate = new NormalizationGateArtifact(Id.New(), "normalize", Schema,
+            [new("order", Schema, new TransformationArtifact(EngineType.DSL,
+                new DslTransformationConfigurationArtifact { Dsl = "target { value: 42 }" }) { IsEnabled = true })]);
+        var stage = Scope("end");
+        var graph = new TriggerPathGraphArtifact([gate.Id, stage.Id], [new(gate.Id, stage.Id)], [new(trigger, gate.Id)])
+        {
+            Terminals = [new(stage.Id, TriggerPathTerminalOutcome.Success)]
+        };
+        var artifact = Build(false) with
+        {
+            TriggerPathGraph = graph, StageDefinitions = [stage], NormalizationGates = [gate],
+            TriggerEventPlans = [TriggerEventGraph.Expand(graph, trigger, [stage.Id], [], [gate.Id]).Freeze()],
+            TriggerBindings = [new TriggerBindingArtifact(trigger, TriggerType.Event,
+                new EventTriggerChannelArtifact(Schema, "orders", Version), true, Compensation: Undo("entry"))]
+        };
+        using var harness = await MessagingEngineHarness.CreateAsync(artifact, services =>
+            services.AddKrackendOrchestrationsRuntimeButterMorph().AddSingleton<IOrchestrationArtifactMigrator>(new CandidateMigrator()));
+        await harness.Engine.StartOrchestrationAsync(new StartIntent
+        {
+            ArtifactId = harness.ArtifactId.ToString(), IngressConfigurationKey = $"trigger:{trigger}",
+            IngressTransport = IngressTransport.Messaging, MessageMetadata = new OrchestrationMessageMetadata(),
+            Payload = new JsonObject { ["value"] = "original" }
+        });
+        var undo = Assert.Single(harness.Dispatcher.Commands);
+        Assert.Equal($"trigger:{trigger}", undo.TaskKey);
+        Assert.Equal("original", JsonNode.Parse(undo.Payload)!["value"]!.GetValue<string>());
+        var instance = await harness.GetInstanceAsync(undo);
+        Assert.Equal(OrchestrationInstanceStatus.Compensated, instance.Status);
+        Assert.NotNull(instance.FailedOnUtc);
+        Assert.NotNull(instance.CompensationStartedOnUtc);
+        Assert.Empty(await harness.GetTasksAsync(undo));
+        Assert.Empty(await harness.GetStagesAsync(undo));
     }
 }

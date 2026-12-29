@@ -91,6 +91,8 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
     {
         var graph = snapshot.TriggerPathGraph;
         if (graph is null) return; // Existing linear orchestrations remain unchanged.
+        if (snapshot.CompensationPlan is not null)
+            throw new ArgumentException("A graph requires path-based compensation instead of a linear compensation plan.");
         var gates = snapshot.NormalizationGates ?? [];
         foreach (var gate in gates)
             (gate ?? throw new ArgumentException("Normalization gate definitions cannot be null.")).Validate();

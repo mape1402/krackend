@@ -28,10 +28,15 @@ internal static class TriggerPortState
     public static void CompleteTask(OrchestrationInstance instance, TaskExecution task, JsonNode response)
     {
         if (TriggerEventJournalState.Read(instance) is null) return;
+        Put(instance, Outputs, new(DefinitionId(task), TriggerEventPortKind.TaskCompleted),
+            new JsonObject { ["payload"] = response?.DeepClone() });
+    }
+
+    internal static Id DefinitionId(TaskExecution task)
+    {
         if (!task.Metadata.TryGetValue(TaskId, out var value) || !Ulid.TryParse(value.GetValue<string>(), out var id))
             throw new InvalidOperationException("Missing graph task identity.");
-        Put(instance, Outputs, new(new Id(id), TriggerEventPortKind.TaskCompleted),
-            new JsonObject { ["payload"] = response?.DeepClone() });
+        return new Id(id);
     }
 
     private static void Put(OrchestrationInstance instance, string collection, TriggerEventPort port, JsonObject token)
