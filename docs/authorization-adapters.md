@@ -44,9 +44,9 @@ registration does not grant any role. Reviewer includes approve; Contributor
 does not. The API filters check action permissions before endpoint services.
 The review-details, orchestration, domain and metadata pages hide denied
 actions and reject direct posts. Version and stage editors hide edit controls
-and use a page filter for their handlers. Remaining UI paths, including
-ButterMorph-managed metadata operations, and the final action matrix remain
-EC-141 work.
+and use a page filter for their handlers. The ButterMorph metadata host checks
+create/view/edit before loading or saving a descriptor. Remaining Runtime WebUI
+paths and the final action matrix remain EC-141 work.
 
 ## Explicit development mode
 

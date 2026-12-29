@@ -8,6 +8,8 @@ using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
+using Microsoft.AspNetCore.Http;
 
 /// <summary>
 /// Provides ButterMorph payload schema designer integration for orchestration metadata descriptors.
@@ -34,6 +36,9 @@ public sealed class MetadataDescriptorButterMorphSchemaDesignerHost : IButterMor
     private readonly IMetadataDescriptorApplicationService _service;
     private readonly IPayloadSchemaDefinitionHydrator _payloadSchemaDefinitionHydrator;
     private readonly IPayloadSchemaBuilder _payloadSchemaBuilder;
+    private readonly KrackendAuthorizationService _authorization;
+    private readonly IHttpContextAccessor _httpContextAccessor;
+    private readonly KrackendPermissionCatalog _permissions = new();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MetadataDescriptorButterMorphSchemaDesignerHost"/> class.
@@ -46,12 +51,16 @@ public sealed class MetadataDescriptorButterMorphSchemaDesignerHost : IButterMor
         IMetadataDescriptorRepository repository,
         IMetadataDescriptorApplicationService service,
         IPayloadSchemaDefinitionHydrator payloadSchemaDefinitionHydrator,
-        IPayloadSchemaBuilder payloadSchemaBuilder)
+        IPayloadSchemaBuilder payloadSchemaBuilder,
+        KrackendAuthorizationService authorization = null,
+        IHttpContextAccessor httpContextAccessor = null)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _service = service ?? throw new ArgumentNullException(nameof(service));
         _payloadSchemaDefinitionHydrator = payloadSchemaDefinitionHydrator ?? throw new ArgumentNullException(nameof(payloadSchemaDefinitionHydrator));
         _payloadSchemaBuilder = payloadSchemaBuilder ?? throw new ArgumentNullException(nameof(payloadSchemaBuilder));
+        _authorization = authorization;
+        _httpContextAccessor = httpContextAccessor;
     }
 
     /// <inheritdoc />
@@ -61,6 +70,8 @@ public sealed class MetadataDescriptorButterMorphSchemaDesignerHost : IButterMor
         {
             return CreateLoadFailure("Metadata descriptor context is invalid.");
         }
+
+        if (!await MayAsync(isNew ? "create" : "view")) return CreateLoadFailure("Not authorized.");
 
         if (isNew)
         {
@@ -110,6 +121,8 @@ public sealed class MetadataDescriptorButterMorphSchemaDesignerHost : IButterMor
         {
             return CreateSaveFailure("Metadata descriptor context is invalid.");
         }
+
+        if (!await MayAsync(isNew ? "create" : "edit")) return CreateSaveFailure("Not authorized.");
 
         if (request?.Definition is null)
         {
@@ -175,6 +188,16 @@ public sealed class MetadataDescriptorButterMorphSchemaDesignerHost : IButterMor
             Succeeded = true,
             Message = "Metadata schema saved."
         };
+    }
+
+    private ValueTask<bool> MayAsync(string action)
+    {
+        if (_authorization is null) return ValueTask.FromResult(true);
+        var http = _httpContextAccessor?.HttpContext;
+        return http is null
+            ? ValueTask.FromResult(false)
+            : _authorization.CanAsync(new KrackendAuthorizationRequest(http.User, _permissions.ForAction(action)),
+                http.RequestAborted);
     }
 
     private string BuildJsonSchema(PayloadSchemaDefinition definition, out string message)

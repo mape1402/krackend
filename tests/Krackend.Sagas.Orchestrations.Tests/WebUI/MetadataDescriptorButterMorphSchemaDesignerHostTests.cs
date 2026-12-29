@@ -3,6 +3,8 @@ using global::ButterMorph.Abstractions;
 using global::ButterMorph.SchemaDesign;
 using global::ButterMorph.Web.Razor;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
+using Microsoft.AspNetCore.Http;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
@@ -13,6 +15,39 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class MetadataDescriptorButterMorphSchemaDesignerHostTests
 {
+    [Fact]
+    public async Task DeniedDesignerAccessDoesNotReadOrSaveMetadata()
+    {
+        var service = new CapturingMetadataDescriptorApplicationService();
+        var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
+        adapter.CanAsync(Arg.Any<KrackendAuthorizationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(false));
+        var accessor = new HttpContextAccessor
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                    [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, "viewer")], "host"))
+            }
+        };
+        var host = new MetadataDescriptorButterMorphSchemaDesignerHost(
+            new EmptyMetadataDescriptorRepository(), service,
+            new PayloadSchemaDefinitionHydrator(), new PayloadSchemaBuilder(),
+            new KrackendAuthorizationService(adapter), accessor);
+
+        var load = await host.Load(new ButterMorphPayloadSchemaDesignerLoadRequest { ContextKey = "metadata:new" });
+        var save = await host.Save(new ButterMorphPayloadSchemaDesignerSaveRequest
+        {
+            ContextKey = "metadata:new",
+            Definition = new PayloadSchemaDefinition { Key = "audit_metadata", Type = "object" }
+        });
+
+        Assert.Equal("Not authorized.", load.Message);
+        Assert.False(save.Succeeded);
+        Assert.Equal("Not authorized.", save.Message);
+        Assert.Null(service.LastUpsert);
+    }
+
     [Fact]
     public void ConstructorRejectsNullDependencies()
     {

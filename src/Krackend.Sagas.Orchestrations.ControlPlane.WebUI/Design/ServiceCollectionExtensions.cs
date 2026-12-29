@@ -33,6 +33,7 @@ public static class ServiceCollectionExtensions
 
         services.AddRazorPages()
             .AddApplicationPart(typeof(ServiceCollectionExtensions).Assembly);
+        services.AddHttpContextAccessor();
         services.AddOrchestratorWebUIShell();
         services.Configure(configureOptions);
         services.AddButterMorph();
