@@ -20,6 +20,50 @@ public sealed record NormalizationGateArtifact(
         if (Inputs.Select(input => input.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count() != Inputs.Count)
             throw new ArgumentException("Normalization input keys must be unique.");
     }
+
+    /// <summary>Selects the only input matching the incoming frozen contract identity.</summary>
+    /// <remarks>Binding IDs identify locations, not contracts. Missing snapshots fail closed.</remarks>
+    public NormalizationInputArtifact SelectInput(SchemaContractSnapshotArtifact incoming)
+    {
+        Validate();
+        if (!HasIdentity(incoming))
+            throw new InvalidOperationException($"Normalization gate '{Key}' received an incomplete contract snapshot.");
+        foreach (var input in Inputs)
+        {
+            var binding = input.InputSchema;
+            var snapshot = binding.Snapshot;
+            if (!HasIdentity(snapshot) ||
+                !string.Equals(binding.ContractKey, snapshot.ContractKey, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(binding.RegistryProviderKey, snapshot.RegistryProviderKey, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(binding.ContractVersion.ToString(), snapshot.ContractVersion, StringComparison.Ordinal))
+                throw new InvalidOperationException($"Normalization gate '{Key}' input '{input.Key}' has a missing or stale contract snapshot.");
+        }
+
+        var matches = Inputs.Where(input => SameIdentity(input.InputSchema.Snapshot, incoming)).ToArray();
+        return matches.Length switch
+        {
+            1 => matches[0],
+            0 => throw new InvalidOperationException($"Normalization gate '{Key}' has no input for the incoming contract."),
+            _ => throw new InvalidOperationException($"Normalization gate '{Key}' has ambiguous inputs for the incoming contract.")
+        };
+    }
+
+    private static bool HasIdentity(SchemaContractSnapshotArtifact snapshot) => snapshot is not null &&
+        (!string.IsNullOrWhiteSpace(snapshot.RegistryProviderId) || !string.IsNullOrWhiteSpace(snapshot.RegistryProviderKey)) &&
+        (!string.IsNullOrWhiteSpace(snapshot.ContractId) || !string.IsNullOrWhiteSpace(snapshot.ContractKey)) &&
+        !string.IsNullOrWhiteSpace(snapshot.ContractVersion) && !string.IsNullOrWhiteSpace(snapshot.ContentHash) &&
+        !string.IsNullOrWhiteSpace(snapshot.SchemaFormat) && !string.IsNullOrWhiteSpace(snapshot.SchemaJson);
+
+    private static bool SameIdentity(SchemaContractSnapshotArtifact left, SchemaContractSnapshotArtifact right) =>
+        string.Equals(left.RegistryProviderId, right.RegistryProviderId, StringComparison.Ordinal) &&
+        string.Equals(left.RegistryProviderKey, right.RegistryProviderKey, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(left.ContractId, right.ContractId, StringComparison.Ordinal) &&
+        string.Equals(left.ContractKey, right.ContractKey, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(left.ContractVersion, right.ContractVersion, StringComparison.Ordinal) &&
+        string.Equals(left.SourceArtifactId, right.SourceArtifactId, StringComparison.Ordinal) &&
+        string.Equals(left.SchemaFormat, right.SchemaFormat, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(left.ContentHash, right.ContentHash, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(left.SchemaJson, right.SchemaJson, StringComparison.Ordinal);
 }
 
 /// <summary>Maps one input schema variant to its gate's canonical output.</summary>
