@@ -19,9 +19,12 @@ public sealed class GetAllOrchestrationVersionReviewsQueryHandler
         CancellationToken cancellationToken)
     {
         var settings = PrimitiveParser.ToStoragePagedSettings(request.Settings);
-        var reviews = string.IsNullOrWhiteSpace(request.SearchText) && string.IsNullOrWhiteSpace(request.SortField)
-            ? await _repository.GetAll(settings, cancellationToken)
-            : await _repository.Search(settings, request.SearchText, request.SortField, request.Descending, cancellationToken);
+        var reviews = request.VisibleOwnerTeamIds is not null
+            ? await _repository.SearchVisible(settings, request.SearchText, request.SortField,
+                request.Descending, request.VisibleOwnerTeamIds, cancellationToken)
+            : string.IsNullOrWhiteSpace(request.SearchText) && string.IsNullOrWhiteSpace(request.SortField)
+                ? await _repository.GetAll(settings, cancellationToken)
+                : await _repository.Search(settings, request.SearchText, request.SortField, request.Descending, cancellationToken);
 
         return new ApplicationPagedResult<OrchestrationVersionReviewModel>(
             reviews.PageNumber,

@@ -71,6 +71,7 @@
     const displayNameInput = document.getElementById('teamDisplayNameInput');
     const descriptionInput = document.getElementById('teamDescriptionInput');
 
+    const canManageMembers = @Model.CanManageMembers.ToString().ToLowerInvariant();
     const membersModalElement = document.getElementById('membersModal');
     const membersLabel = document.getElementById('membersModal-title');
     const membersList = document.getElementById('membersList');
@@ -137,12 +138,12 @@
                     <div class="text-muted small">${escapeHtml(x.externalUserId || '')}</div>
                     <div class="text-muted small" data-member-identity-status="${escapeHtml(x.identityStatus || 'ExternalUnverified')}">${escapeHtml(x.identityStatusLabel || 'External / unverified')}</div>
                 </div>
-                <form method="post" action="${window.location.pathname}?handler=RemoveMember" data-confirm="true" data-confirm-title="Remove member" data-confirm-message="Remove this member from the team?" data-confirm-accept="Remove" data-confirm-type="warning" data-orchestrator-busy="true" data-busy-title="Removing member" data-busy-message="Security is removing the team member.">
+                ${canManageMembers ? `<form method="post" action="${window.location.pathname}?handler=RemoveMember" data-confirm="true" data-confirm-title="Remove member" data-confirm-message="Remove this member from the team?" data-confirm-accept="Remove" data-confirm-type="warning" data-orchestrator-busy="true" data-busy-title="Removing member" data-busy-message="Security is removing the team member.">
                     <input type="hidden" name="__RequestVerificationToken" value="${escapeHtml(document.querySelector('#team-status-form input[name="__RequestVerificationToken"]')?.value || '')}" />
                     <input type="hidden" name="teamId" value="${escapeHtml(x.teamId || '')}" />
                     <input type="hidden" name="externalUserId" value="${escapeHtml(x.externalUserId || '')}" />
                     <button type="submit" class="btn btn-sm btn-outline-danger">Remove</button>
-                </form>
+                </form>` : ''}
             </div>`).join(''));
             membersHasMore = result.hasMore;
             membersPage++;

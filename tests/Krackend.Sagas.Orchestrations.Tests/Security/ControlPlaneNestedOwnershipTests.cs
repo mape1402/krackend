@@ -26,9 +26,11 @@ namespace Krackend.Sagas.Orchestrations.Tests.Security;
 public sealed class ControlPlaneNestedOwnershipTests
 {
     [Theory]
-    [InlineData(true, HttpStatusCode.OK)]
-    [InlineData(false, HttpStatusCode.NotFound)]
-    public async Task TransferRouteRequiresCurrentOwnerAndUsesAuthenticatedActor(bool isOwner, HttpStatusCode expected)
+    [InlineData(true, false, HttpStatusCode.OK)]
+    [InlineData(false, false, HttpStatusCode.NotFound)]
+    [InlineData(false, true, HttpStatusCode.OK)]
+    public async Task TransferRouteRequiresCurrentOwnerAndUsesAuthenticatedActor(
+        bool isOwner, bool hasBypass, HttpStatusCode expected)
     {
         var orchestrationId = Id.New();
         var currentTeam = Id.New();
@@ -45,11 +47,14 @@ public sealed class ControlPlaneNestedOwnershipTests
 
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddSingleton(new ClaimsPrincipal(new ClaimsIdentity([
-            new Claim(ClaimTypes.NameIdentifier, "subject"), new Claim("permission", "krackend.edit")], "test")));
+        var claims = new List<Claim> { new(ClaimTypes.NameIdentifier, "subject"), new("permission", "krackend.edit") };
+        if (hasBypass) claims.Add(new Claim("permission", KrackendPermissionCatalog.OwnershipBypassKey));
+        builder.Services.AddSingleton(new ClaimsPrincipal(new ClaimsIdentity(claims, "test")));
         builder.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, PrincipalHandler>("test", _ => { });
         builder.Services.AddAuthorization();
-        builder.Services.AddKrackendAuthorization();
+        builder.Services.AddKrackendControlPlaneOwnership();
+        builder.Services.AddSingleton(Substitute.For<Krackend.Sagas.Orchestrations.ControlPlane.Auditing.IOperationAuditStore>());
+        builder.Services.AddSingleton(Substitute.For<Krackend.Sagas.Orchestrations.ControlPlane.Auditing.IOperationAuditResourceReferenceProvider>());
         builder.Services.AddSingleton<IKrackendAuthorizationAdapter, ClaimGrantAdapter>();
         builder.Services.AddSingleton(definitions);
         builder.Services.AddSingleton(members);
@@ -68,13 +73,57 @@ public sealed class ControlPlaneNestedOwnershipTests
             $"/api/v1/control-plane/design/orchestrations/{orchestrationId}/owner-team", content);
 
         Assert.Equal(expected, response.StatusCode);
-        if (isOwner)
+        if (isOwner || hasBypass)
             await service.Received(1).TransferOwnership(
                 Arg.Is<TransferOrchestrationOwnershipCommand>(command => command.Id == orchestrationId.ToString() &&
                     command.OwnerTeamId == nextTeam.ToString() && command.Actor == "subject"), Arg.Any<CancellationToken>());
         else
             await service.DidNotReceive().TransferOwnership(
                 Arg.Any<TransferOrchestrationOwnershipCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task TransferFailsClosedWhenOwnershipOrAuditIsMissing(bool includeOwnership, bool includeAudit)
+    {
+        var service = Substitute.For<IOrchestrationApplicationService>();
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, "subject")], "test")));
+        builder.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, PrincipalHandler>("test", _ => { });
+        builder.Services.AddAuthorization(options => options.AddPolicy("writers", policy => policy.RequireAuthenticatedUser()));
+        if (includeAudit)
+        {
+            builder.Services.AddSingleton(Substitute.For<Krackend.Sagas.Orchestrations.ControlPlane.Auditing.IOperationAuditStore>());
+            builder.Services.AddSingleton(Substitute.For<Krackend.Sagas.Orchestrations.ControlPlane.Auditing.IOperationAuditResourceReferenceProvider>());
+        }
+        if (includeOwnership)
+        {
+            builder.Services.AddKrackendControlPlaneOwnership();
+            var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
+            adapter.CanAsync(Arg.Any<KrackendAuthorizationRequest>(), Arg.Any<CancellationToken>())
+                .Returns(ValueTask.FromResult(true));
+            builder.Services.AddSingleton(adapter);
+            builder.Services.AddSingleton(Substitute.For<IOrchestrationDefinitionRepository>());
+            builder.Services.AddSingleton(Substitute.For<ITeamMemberRepository>());
+        }
+        builder.Services.AddSingleton(service);
+        await using var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapKrackendOrchestrationsControlPlaneApi(options => options.AuthorizationPolicy = "writers");
+        await app.StartAsync();
+
+        using var content = new StringContent(JsonSerializer.Serialize(new { ownerTeamId = Id.New().ToString() }),
+            Encoding.UTF8, "application/json");
+        using var response = await app.GetTestClient().PostAsync(
+            $"/api/v1/control-plane/design/orchestrations/{Id.New()}/owner-team", content);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        await service.DidNotReceive().TransferOwnership(Arg.Any<TransferOrchestrationOwnershipCommand>(),
+            Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -105,7 +154,7 @@ public sealed class ControlPlaneNestedOwnershipTests
             new Claim(ClaimTypes.NameIdentifier, "subject"), new Claim("permission", "krackend.view")], "test")));
         builder.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, PrincipalHandler>("test", _ => { });
         builder.Services.AddAuthorization();
-        builder.Services.AddKrackendAuthorization();
+        builder.Services.AddKrackendControlPlaneOwnership();
         builder.Services.AddSingleton<IKrackendAuthorizationAdapter, ClaimGrantAdapter>();
         builder.Services.AddSingleton(versions);
         builder.Services.AddSingleton(definitions);

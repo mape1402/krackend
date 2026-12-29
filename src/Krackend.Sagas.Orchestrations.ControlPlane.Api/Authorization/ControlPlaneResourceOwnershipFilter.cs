@@ -16,7 +16,7 @@ public sealed class ControlPlaneResourceOwnershipFilter
         if (http.Request.Path.Value?.Contains("/design/", StringComparison.OrdinalIgnoreCase) != true)
             return await next(context);
         var ownership = http.RequestServices.GetService<KrackendOrchestrationOwnershipService>();
-        if (ownership is null) return await next(context);
+        if (ownership is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 
         foreach (var resource in new[] { "orchestrationId", "versionId", "reviewId", "stageId", "triggerId", "taskId" })
         {

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Authorization;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Reviews;
 
@@ -13,16 +14,19 @@ public sealed class IndexModel : PageModel
     private readonly IOrchestrationVersionReviewApplicationService _reviewService;
     private readonly IOrchestrationVersionApplicationService _versionService;
     private readonly IOrchestrationApplicationService _orchestrationService;
+    private readonly KrackendOrchestrationOwnershipService _ownership;
 
     /// <summary>Initializes a new instance.</summary>
     public IndexModel(
         IOrchestrationVersionReviewApplicationService reviewService,
         IOrchestrationVersionApplicationService versionService,
-        IOrchestrationApplicationService orchestrationService)
+        IOrchestrationApplicationService orchestrationService,
+        KrackendOrchestrationOwnershipService ownership = null)
     {
         _reviewService = reviewService ?? throw new ArgumentNullException(nameof(reviewService));
         _versionService = versionService ?? throw new ArgumentNullException(nameof(versionService));
         _orchestrationService = orchestrationService ?? throw new ArgumentNullException(nameof(orchestrationService));
+        _ownership = ownership;
     }
 
     /// <summary>Displays the review catalog; records are loaded on demand.</summary>
@@ -34,10 +38,13 @@ public sealed class IndexModel : PageModel
     {
         try
         {
+            var visibleOwnerTeamIds = _ownership is null ? null
+                : await _ownership.VisibleOwnerTeamsAsync(User, cancellationToken);
             var result = await _reviewService.GetAll(new GetAllOrchestrationVersionReviewsQuery(new ApplicationPagedSettings
             {
                 PageNumber = Math.Max(1, page), PageSize = Math.Clamp(pageSize, 1, 100)
-            }) { SearchText = search?.Trim(), SortField = sort, Descending = descending }, cancellationToken);
+            }) { SearchText = search?.Trim(), SortField = sort, Descending = descending,
+                VisibleOwnerTeamIds = visibleOwnerTeamIds }, cancellationToken);
             var items = new List<object>();
             foreach (var review in result.Rows)
             {
