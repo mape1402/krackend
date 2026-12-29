@@ -24,6 +24,10 @@ public sealed record UpdateOrchestrationVersionCommand(
     public bool UpdateTriggerPathGraph { get; init; }
     /// <summary>Replacement graph, or null to restore legacy linear execution.</summary>
     public TriggerPathGraphArtifact TriggerPathGraph { get; init; }
+    /// <summary>Indicates whether to replace or clear the normalization gates.</summary>
+    public bool UpdateNormalizationGates { get; init; }
+    /// <summary>Replacement gates, or null to remove them.</summary>
+    public IReadOnlyList<NormalizationGateArtifact> NormalizationGates { get; init; }
 }
 
 

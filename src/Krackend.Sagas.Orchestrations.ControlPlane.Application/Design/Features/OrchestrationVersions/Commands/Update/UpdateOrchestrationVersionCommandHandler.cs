@@ -32,21 +32,33 @@ public sealed class UpdateOrchestrationVersionCommandHandler : IRequestHandler<U
     {
         global::Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.OrchestrationVersion current = await _repository.GetById(PrimitiveParser.ParseId(request.Id), cancellationToken);
 
-        if (request.UpdateTriggerPathGraph)
+        if (request.UpdateTriggerPathGraph || request.UpdateNormalizationGates)
         {
             if (current.Status != OrchestrationVersionStatus.Draft)
-                throw new InvalidOperationException("Only a draft version can have its trigger paths edited.");
-            if (request.TriggerPathGraph is not null)
+                throw new InvalidOperationException("Only a draft version can have its trigger paths or normalization gates edited.");
+            var gates = request.UpdateNormalizationGates ? request.NormalizationGates : current.NormalizationGates;
+            if (request.UpdateNormalizationGates && gates is not null)
+            {
+                if (gates.Any(gate => gate is null))
+                    throw new ArgumentException("A normalization gate cannot be null.");
+                foreach (var gate in gates) gate.Validate();
+                if (gates.Select(gate => gate.Id).Distinct().Count() != gates.Count ||
+                    gates.Select(gate => gate.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count() != gates.Count)
+                    throw new ArgumentException("Normalization gate IDs and keys must be unique.");
+            }
+            var graph = request.UpdateTriggerPathGraph ? request.TriggerPathGraph : current.TriggerPathGraph;
+            if (graph is not null)
             {
                 var builder = _snapshotBuilder ?? throw new InvalidOperationException("Graph editing requires a complete design snapshot.");
                 var snapshot = await builder.BuildForGraphEditing(current, cancellationToken);
                 var nodes = snapshot.StageDefinitions.Select(stage => stage.Id)
                     .Concat(snapshot.StageDefinitions.SelectMany(stage => stage.TaskDefinitions).Select(task => task.Id))
-                    .Concat((snapshot.NormalizationGates ?? []).Select(gate => gate.Id));
-                request.TriggerPathGraph.ValidateReferences(nodes, snapshot.TriggerBindings.Select(trigger => (trigger.Id, trigger.IsEnabled)),
+                    .Concat((gates ?? []).Select(gate => gate.Id));
+                graph.ValidateReferences(nodes, snapshot.TriggerBindings.Select(trigger => (trigger.Id, trigger.IsEnabled)),
                     requireEnabledTriggerEntries: false);
             }
-            current.TriggerPathGraph = request.TriggerPathGraph;
+            if (request.UpdateTriggerPathGraph) current.TriggerPathGraph = graph;
+            if (request.UpdateNormalizationGates) current.NormalizationGates = gates;
         }
 
         current.VersionLabel = request.VersionLabel;

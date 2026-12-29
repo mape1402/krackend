@@ -10,6 +10,38 @@ using NSubstitute;
 public sealed class UpdateTriggerPathGraphTests
 {
     [Fact]
+    public async Task GateEditingValidatesAndPreventsRemovingNodesUsedByTheGraph()
+    {
+        var repository = Substitute.For<IOrchestrationVersionRepository>();
+        var builder = Substitute.For<IOrchestrationVersionArtifactSnapshotBuilder>();
+        var version = new OrchestrationVersion { Id = Id.New(), Status = OrchestrationVersionStatus.Draft, Checksum = new Checksum("draft"), CreatedBy = "test" };
+        var gateId = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(), "input", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+        var gate = new NormalizationGateArtifact(gateId, "normalize", schema, [new NormalizationInputArtifact("v1", schema, mapping)]);
+        var trigger = new TriggerBinding { Id = Id.New(), TriggerChannel = null!, IsEnabled = true };
+        version.StageDefinitions = [];
+        version.TriggerBindings = [trigger];
+        repository.GetById(version.Id, Arg.Any<CancellationToken>()).Returns(version);
+        builder.BuildForGraphEditing(version, Arg.Any<CancellationToken>()).Returns(version);
+        var handler = new UpdateOrchestrationVersionCommandHandler(repository, builder);
+        var command = new UpdateOrchestrationVersionCommand(version.Id.ToString(), "", "", "draft", "", "test")
+        {
+            UpdateNormalizationGates = true, NormalizationGates = [gate], UpdateTriggerPathGraph = true,
+            TriggerPathGraph = new TriggerPathGraphArtifact([gateId], [], [new(trigger.Id, gateId)])
+        };
+
+        Assert.True(await handler.Handle(command, CancellationToken.None));
+        Assert.Single(version.NormalizationGates);
+        await Assert.ThrowsAsync<ArgumentException>(() => handler.Handle(command with { UpdateTriggerPathGraph = false, NormalizationGates = [] }, CancellationToken.None));
+        Assert.Single(version.NormalizationGates);
+        await Assert.ThrowsAsync<ArgumentException>(() => handler.Handle(command with { NormalizationGates = [gate, gate] }, CancellationToken.None));
+        version.Status = OrchestrationVersionStatus.Deployed;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => handler.Handle(command, CancellationToken.None));
+        await repository.Received(1).Update(version, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task GraphEditingLoadsIncompleteDraftWithoutDeployValidation()
     {
         var triggers = Substitute.For<ITriggerBindingRepository>();
