@@ -324,7 +324,8 @@ public sealed class DetailsModel : PageModel
 
     /// <summary>Saves trigger entry points and directed stage/task edges for an editable version.</summary>
     public async Task<IActionResult> OnPostTriggerPathsAsync(string orchestrationId, string versionId,
-        string nodes, string edges, string entries, CancellationToken cancellationToken = default)
+        string nodes, string edges, string entries, CancellationToken cancellationToken = default,
+        string terminals = null, string joins = null, bool editOutcomes = false)
     {
         var current = await _versionService.GetById(new GetOrchestrationVersionByIdQuery(versionId), cancellationToken);
         if (current is null || !string.Equals(current.OrchestrationDefinitionId, orchestrationId, StringComparison.Ordinal))
@@ -349,6 +350,16 @@ public sealed class DetailsModel : PageModel
                 nodeLines.Select(GraphId).ToArray(),
                 edgeLines.Select(line => { var (from, to) = Pair(line); return new TriggerPathEdgeArtifact(from, to); }).ToArray(),
                 entryLines.Select(line => { var (trigger, entry) = Pair(line); return new TriggerPathEntryArtifact(trigger, entry); }).ToArray());
+            if (graph is not null)
+            {
+                graph = editOutcomes
+                    ? TriggerPathForm.Apply(graph, current.TriggerPathGraph,
+                        TriggerPathForm.Bindings(current.TriggerPathGraph, current.NormalizationGates, current.SwitchGates),
+                        terminals, joins)
+                    : graph with { Terminals = current.TriggerPathGraph?.Terminals, Joins = current.TriggerPathGraph?.Joins };
+            }
+            else if (!string.IsNullOrWhiteSpace(terminals) || !string.IsNullOrWhiteSpace(joins))
+                throw new ArgumentException("Clear terminals and joins when removing the graph.");
             await _versionService.Update(new UpdateOrchestrationVersionCommand(
                 versionId, current.VersionLabel, current.Description, current.Checksum, current.Notes, "web-ui")
             { UpdateTriggerPathGraph = true, TriggerPathGraph = graph }, cancellationToken);

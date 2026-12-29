@@ -76,7 +76,8 @@
     {
         string NodeLabel(string id) => Model.Stages.FirstOrDefault(stage => stage.Id == id)?.Name
             ?? Model.ForwardTasks.FirstOrDefault(task => task.Id == id)?.Name
-            ?? Model.SelectedVersion?.NormalizationGates?.FirstOrDefault(gate => gate.Id.ToString() == id)?.Key ?? id;
+            ?? Model.SelectedVersion?.NormalizationGates?.FirstOrDefault(gate => gate.Id.ToString() == id)?.Key
+            ?? Model.SelectedVersion?.SwitchGates?.FirstOrDefault(gate => gate.Id.ToString() == id)?.Key ?? id;
         string TriggerLabel(string id) => Model.TriggerBindings.FirstOrDefault(trigger => trigger.Id == id)?.Key ?? id;
         <section aria-label="Trigger paths">
             <h2>Trigger paths</h2>
@@ -99,6 +100,16 @@
                         }
                     </ul>
                 </section>
+            }
+            @foreach (var join in triggerGraph.Joins ?? [])
+            {
+                <h3>Join at @NodeLabel(join.Target.Element.ToString())</h3>
+                <p>@join.Mode · @join.Target.Kind · @join.CanonicalPayload.ContractKey @join.CanonicalPayload.ContractVersion</p>
+                <p>Payload from @(join.PayloadSource is { } source ? NodeLabel(source.ToString()) : "the selected alternative")</p>
+            }
+            @foreach (var terminal in triggerGraph.Terminals ?? [])
+            {
+                <p>@NodeLabel(terminal.Node.ToString()) → @terminal.Outcome</p>
             }
             <h3>All configured connections</h3>
             <ul>
@@ -223,19 +234,41 @@
         </details>
         <details>
             <summary>Edit trigger paths</summary>
-            <p>Use one node ID per line. Enter each connection as from ID,to ID and each entry as trigger ID,node ID. Leave all three fields empty for the linear path.</p>
+            <p>Use one node ID per line. Enter each connection as from ID,to ID and each entry as trigger ID,node ID. Clear all five fields to return to a linear path.</p>
             <ul>
                 @foreach (var trigger in Model.TriggerBindings) { <li>Trigger @trigger.Key: @trigger.Id</li> }
                 @foreach (var stage in Model.Stages) { <li>Stage @stage.Name: @stage.Id</li> }
                 @foreach (var task in Model.ForwardTasks) { <li>Task @task.Name: @task.Id</li> }
                 @foreach (var gate in Model.SelectedVersion?.NormalizationGates ?? []) { <li>Normalization gate @gate.Key: @gate.Id</li> }
             </ul>
+            @foreach (var branch in Model.SelectedVersion?.SwitchGates ?? [])
+            {
+                <p>Switch @branch.Key · @branch.Id</p>
+                <ul>
+                    @foreach (var option in branch.Options) { <li>@option.Key → @option.Target</li> }
+                </ul>
+            }
+            <p>Canonical bindings available for joins</p>
+            <ul>
+                @foreach (var binding in TriggerPathForm.Bindings(editableGraph, Model.SelectedVersion?.NormalizationGates, Model.SelectedVersion?.SwitchGates))
+                {
+                    <li>@binding.ContractKey @binding.ContractVersion · @binding.Id</li>
+                }
+            </ul>
             <form method="post" asp-page-handler="TriggerPaths">
+                <input type="hidden" name="editOutcomes" value="true" />
                 <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
                 <input type="hidden" name="versionId" value="@Model.VersionId" />
-                <label>Stage and task node IDs<textarea name="nodes">@(editableGraph is null ? "" : string.Join("\n", editableGraph.Nodes))</textarea></label>
+                <label>Stage, task and gate IDs<textarea name="nodes">@(editableGraph is null ? "" : string.Join("\n", editableGraph.Nodes))</textarea></label>
                 <label>Connections<textarea name="edges">@(editableGraph is null ? "" : string.Join("\n", editableGraph.Edges.Select(edge => $"{edge.From},{edge.To}")))</textarea></label>
                 <label>Trigger entries<textarea name="entries">@(editableGraph is null ? "" : string.Join("\n", editableGraph.Entries.Select(entry => $"{entry.Trigger},{entry.Entry}")))</textarea></label>
+                <label>Terminals (node ID, Success or Failure)
+                    <textarea name="terminals">@(string.Join("\n", (editableGraph?.Terminals ?? []).Select(t => $"{t.Node},{t.Outcome}")))</textarea>
+                </label>
+                <p>For each join enter the target ID, entry port (StageEntered, TaskStarted or GateStarted), mode (Exclusive or AllActive) and binding ID. Separate fields with commas. For AllActive, append the incoming node ID that supplies the payload.</p>
+                <label>Joins
+                    <textarea name="joins">@(string.Join("\n", (editableGraph?.Joins ?? []).Select(j => $"{j.Target.Element},{j.Target.Kind},{j.Mode},{j.CanonicalPayload.Id}" + (j.PayloadSource is { } input ? $",{input}" : ""))))</textarea>
+                </label>
                 <button type="submit">Save trigger paths</button>
             </form>
         </details>
