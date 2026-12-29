@@ -32,9 +32,11 @@ public sealed record TriggerPathGraphArtifact(
     {
         ValidateTerminalDeclarations();
         var terminals = Terminals ?? Array.Empty<TriggerPathTerminalArtifact>();
-        if (Nodes.Any(node => !Edges.Any(edge => edge.From == node) &&
-            !terminals.Any(terminal => terminal.Node == node)))
-            throw new ArgumentException("Every graph leaf must declare a terminal outcome.");
+        var successors = Edges.Select(edge => edge.From).ToHashSet();
+        var declared = terminals.Select(terminal => terminal.Node).ToHashSet();
+        foreach (var node in Nodes)
+            if (!successors.Contains(node) && !declared.Contains(node))
+                throw new ArgumentException($"Every graph leaf must declare a terminal outcome. Missing node: {node}.");
     }
 
     /// <summary>Builds and validates the graph for traversal.</summary>

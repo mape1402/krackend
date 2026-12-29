@@ -117,4 +117,21 @@ public sealed class TriggerEventGraphTests
         Assert.Throws<NotSupportedException>(() => TriggerEventGraph.Expand(unknown, trigger, [stage], []));
         Assert.Throws<ArgumentException>(() => TriggerEventGraph.Expand(unknown, trigger, [stage], [(task, Id.New())]));
     }
+
+    [Fact]
+    public void EveryAlternativeNeedsAnExplicitOutcomeEvenWhenAnotherPathTerminates()
+    {
+        var entry = Id.New();
+        var left = Id.New();
+        var right = Id.New();
+        var graph = new TriggerPathGraphArtifact([entry, left, right],
+            [new(entry, left), new(entry, right)], [new(Id.New(), entry)])
+        {
+            Terminals = [new(left, TriggerPathTerminalOutcome.Success)]
+        };
+        var error = Assert.Throws<ArgumentException>(() => graph.ValidateAuthoredLeaves());
+        Assert.Contains(right.ToString(), error.Message, StringComparison.Ordinal);
+        (graph with { Terminals = [new(left, TriggerPathTerminalOutcome.Success),
+            new(right, TriggerPathTerminalOutcome.Failure)] }).ValidateAuthoredLeaves();
+    }
 }

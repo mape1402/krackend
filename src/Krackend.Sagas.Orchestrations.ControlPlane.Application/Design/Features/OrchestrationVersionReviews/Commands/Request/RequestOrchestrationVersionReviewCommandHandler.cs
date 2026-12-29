@@ -108,7 +108,6 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
         var unreachable = graph.Nodes.Where(node => !reachable.Contains(node)).ToArray();
         if (unreachable.Length != 0)
             throw new ArgumentException($"Trigger path nodes are unreachable from enabled triggers: {string.Join(", ", unreachable.Select(id => id.ToString()))}.");
-        if (graph.Terminals is not null) graph.ValidateTerminalDeclarations();
         if (switches.Count == 0)
         {
             var stages = snapshot.StageDefinitions.Select(stage => stage.Id).ToArray();
@@ -116,6 +115,8 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
             foreach (var entry in graph.Entries.Where(entry => enabled.Contains(entry.Trigger)))
                 _ = TriggerEventGraph.Expand(graph, entry.Trigger, stages, owners, gates.Select(gate => gate.Id));
         }
+        // The authored graph is acyclic, so every alternative must eventually reach a declared leaf.
+        graph.ValidateAuthoredLeaves();
         throw new InvalidOperationException("Trigger path Review is unavailable until payload compatibility validation is implemented.");
     }
 

@@ -74,6 +74,22 @@ public sealed class OrchestrationVersionReviewCommandHandlerTests
     }
 
     [Fact]
+    public async Task RequestDeploymentRejectsAnUndeclaredLeafBeforeFreezingDraft()
+    {
+        var fixture = new Fixture(OrchestrationVersionStatus.Draft);
+        var stage = new StageDefinition { Id = Id.New(), Key = "stage", Name = "Stage" };
+        var next = new StageDefinition { Id = Id.New(), Key = "next", Name = "Next" };
+        var trigger = new TriggerBinding { Id = Id.New(), IsEnabled = true, TriggerChannel = null! };
+        fixture.Version.StageDefinitions = [stage, next]; fixture.Version.TriggerBindings = [trigger];
+        fixture.Version.TriggerPathGraph = new TriggerPathGraphArtifact([stage.Id, next.Id], [new(stage.Id, next.Id)], [new(trigger.Id, stage.Id)]);
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => fixture.Request.Handle(
+            new RequestOrchestrationVersionReviewCommand(fixture.Version.Id.ToString(), OrchestrationVersionReviewOperation.Deploy, "designer"), CancellationToken.None));
+        Assert.Contains(next.Id.ToString(), error.Message, StringComparison.Ordinal);
+        Assert.Equal(OrchestrationVersionStatus.Draft, fixture.Version.Status);
+        Assert.Empty(fixture.CreatedReviews);
+    }
+
+    [Fact]
     public async Task RequestDeploymentRejectsATerminalWithAnOutgoingEdgeBeforeFreezingDraft()
     {
         var fixture = new Fixture(OrchestrationVersionStatus.Draft);
