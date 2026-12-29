@@ -55,6 +55,7 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
         if (request.Operation == OrchestrationVersionReviewOperation.Deploy)
         {
             var snapshot = await _snapshotBuilder.Build(version, cancellationToken);
+            ValidateTriggerPaths(snapshot);
             _dslValidationService.Validate(snapshot);
         }
 
@@ -81,6 +82,27 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
         }, cancellationToken);
 
         return review.Id.ToString();
+    }
+
+    private static void ValidateTriggerPaths(OrchestrationVersion snapshot)
+    {
+        var graph = snapshot.TriggerPathGraph;
+        if (graph is null) return; // Existing linear orchestrations remain unchanged.
+        var gates = snapshot.NormalizationGates ?? [];
+        foreach (var gate in gates)
+            (gate ?? throw new ArgumentException("Normalization gate definitions cannot be null.")).Validate();
+        var definitions = snapshot.StageDefinitions.Select(stage => stage.Id)
+            .Concat(snapshot.StageDefinitions.SelectMany(stage => stage.TaskDefinitions).Select(task => task.Id))
+            .Concat(gates.Select(gate => gate.Id));
+        graph.ValidateReferences(definitions, snapshot.TriggerBindings.Select(trigger => (trigger.Id, trigger.IsEnabled)));
+        var enabled = snapshot.TriggerBindings.Where(trigger => trigger.IsEnabled).Select(trigger => trigger.Id).ToHashSet();
+        var paths = graph.ToGraph();
+        var reachable = graph.Entries.Where(entry => enabled.Contains(entry.Trigger))
+            .SelectMany(entry => paths.ReachableFrom(entry.Trigger)).ToHashSet();
+        var unreachable = graph.Nodes.Where(node => !reachable.Contains(node)).ToArray();
+        if (unreachable.Length != 0)
+            throw new ArgumentException($"Trigger path nodes are unreachable from enabled triggers: {string.Join(", ", unreachable.Select(id => id.ToString()))}.");
+        throw new InvalidOperationException("Trigger path Review is unavailable until payload compatibility validation is implemented.");
     }
 
     internal static (OrchestrationVersionStatus From, OrchestrationVersionStatus Pending, OrchestrationVersionStatus Target) ResolveTransition(
