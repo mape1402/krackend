@@ -37,6 +37,17 @@ public sealed class SwitchGateEvaluatorTests
     }
 
     [Fact]
+    public void SwitchOptionsMustHaveExplicitGraphConnections()
+    {
+        var gate = Gate();
+        var graph = new TriggerPathGraphArtifact([gate.Id, gate.Options[0].Target, gate.Options[1].Target],
+            [new(gate.Id, gate.Options[0].Target)], []);
+        var error = Assert.Throws<ArgumentException>(() => gate.ValidateConnections(graph));
+        Assert.Contains(gate.Options[1].Id.ToString(), error.Message, StringComparison.Ordinal);
+        (gate with { Options = [gate.Options[0]] }).ValidateConnections(graph);
+    }
+
+    [Fact]
     public void RequiresContractsAndRejectsExecutionUntilRuntimeSupportsSwitches()
     {
         var gate = Gate();

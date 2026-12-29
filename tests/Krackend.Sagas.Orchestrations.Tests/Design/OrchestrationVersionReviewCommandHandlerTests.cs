@@ -15,6 +15,26 @@ namespace Krackend.Sagas.Orchestrations.Tests.Design;
 public sealed class OrchestrationVersionReviewCommandHandlerTests
 {
     [Fact]
+    public async Task RequestDeploymentReportsSwitchOptionWithoutGraphConnection()
+    {
+        var fixture = new Fixture(OrchestrationVersionStatus.Draft);
+        var target = new StageDefinition { Id = Id.New(), Key = "target", Name = "Target" };
+        var trigger = new TriggerBinding { Id = Id.New(), IsEnabled = true, TriggerChannel = null! };
+        var gateId = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(), "payload", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var condition = new ExecutionConditionArtifact(EngineType.DSL, new DslConditionConfigurationArtifact(new Expression("true"))) { IsEnabled = true };
+        var option = new SwitchOptionArtifact(Id.New(), "option", condition, target.Id, schema);
+        fixture.Version.StageDefinitions = [target]; fixture.Version.TriggerBindings = [trigger];
+        fixture.Version.SwitchGates = [new SwitchGateArtifact(gateId, "switch", [option])];
+        fixture.Version.TriggerPathGraph = new TriggerPathGraphArtifact([gateId, target.Id], [], [new(trigger.Id, gateId)]);
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => fixture.Request.Handle(
+            new RequestOrchestrationVersionReviewCommand(fixture.Version.Id.ToString(), OrchestrationVersionReviewOperation.Deploy, "designer"), CancellationToken.None));
+        Assert.Contains(option.Id.ToString(), error.Message, StringComparison.Ordinal);
+        Assert.Equal(OrchestrationVersionStatus.Draft, fixture.Version.Status);
+        Assert.Empty(fixture.CreatedReviews);
+    }
+
+    [Fact]
     public async Task RequestDeploymentRejectsUnreachableGraphNodeBeforeFreezingDraft()
     {
         var fixture = new Fixture(OrchestrationVersionStatus.Draft);

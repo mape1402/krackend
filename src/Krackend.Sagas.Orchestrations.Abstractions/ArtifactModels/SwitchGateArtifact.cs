@@ -17,6 +17,19 @@ public sealed record SwitchGateArtifact(Id Id, string Key, IReadOnlyList<SwitchO
             Options.Select(option => option.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count() != Options.Count)
             throw new ArgumentException("Switch option IDs and keys must be unique.");
     }
+
+    /// <summary>Checks that each option maps to an explicit connection in the graph.</summary>
+    public void ValidateConnections(TriggerPathGraphArtifact graph)
+    {
+        ArgumentNullException.ThrowIfNull(graph);
+        Validate();
+        if (!graph.Nodes.Contains(Id)) throw new ArgumentException($"Switch gate '{Id}' is not a graph node.");
+        foreach (var option in Options)
+        {
+            if (!graph.Nodes.Contains(option.Target) || !graph.Edges.Any(edge => edge.From == Id && edge.To == option.Target))
+                throw new ArgumentException($"Switch gate '{Id}' option '{option.Id}' does not have a graph connection to '{option.Target}'.");
+        }
+    }
 }
 
 /// <summary>A conditional option and its destination and payload contract.</summary>

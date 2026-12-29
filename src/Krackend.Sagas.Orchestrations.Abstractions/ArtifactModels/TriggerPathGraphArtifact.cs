@@ -28,9 +28,7 @@ public sealed record TriggerPathGraphArtifact(
         foreach (var gate in switches)
         {
             if (gate is null) throw new ArgumentException("Switch gate definitions cannot be null.");
-            gate.Validate();
-            if (gate.Options.Any(option => !Nodes.Contains(option.Target)))
-                throw new ArgumentException($"Switch gate '{gate.Id}' has an option targeting a node outside the graph.");
+            gate.ValidateConnections(this);
         }
         var stages = artifact.StageDefinitions ?? Array.Empty<StageArtifact>();
         var definitions = stages.Select(stage => stage.Id)

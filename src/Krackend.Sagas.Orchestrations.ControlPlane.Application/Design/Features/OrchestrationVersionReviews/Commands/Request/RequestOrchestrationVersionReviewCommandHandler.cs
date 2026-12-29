@@ -94,9 +94,7 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
         var switches = snapshot.SwitchGates ?? [];
         foreach (var gate in switches)
         {
-            (gate ?? throw new ArgumentException("Switch gate definitions cannot be null.")).Validate();
-            if (gate.Options.Any(option => !graph.Nodes.Contains(option.Target)))
-                throw new ArgumentException($"Switch gate '{gate.Id}' has an option targeting a node outside the graph.");
+            (gate ?? throw new ArgumentException("Switch gate definitions cannot be null.")).ValidateConnections(graph);
         }
         var definitions = snapshot.StageDefinitions.Select(stage => stage.Id)
             .Concat(snapshot.StageDefinitions.SelectMany(stage => stage.TaskDefinitions).Select(task => task.Id))
