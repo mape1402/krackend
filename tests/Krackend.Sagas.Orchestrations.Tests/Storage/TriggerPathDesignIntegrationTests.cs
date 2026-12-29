@@ -18,6 +18,57 @@ using NSubstitute;
 public sealed class TriggerPathDesignIntegrationTests
 {
     [Fact]
+    public async Task GateUpdatePersistsAndRejectsRemovingAReferencedGate()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var services = new ServiceCollection();
+        services.AddOptions();
+        services.Configure<Sieve.Models.SieveOptions>(_ => { });
+        services.AddOrchestratorControlPlaneStorageEntityFramework(options => options.UseSqlite(connection));
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var sp = scope.ServiceProvider;
+        await sp.GetRequiredService<ControlPlaneDbContext>().Database.EnsureCreatedAsync();
+        var versions = sp.GetRequiredService<IOrchestrationVersionRepository>();
+        var triggers = sp.GetRequiredService<ITriggerBindingRepository>();
+        var version = new OrchestrationVersion
+        {
+            Id = Id.New(), OrchestrationDefinitionId = Id.New(), Version = new SemanticVersion(1, 0, 0),
+            Status = OrchestrationVersionStatus.Draft, VersionLabel = "1", Description = "", Notes = "",
+            Checksum = new Checksum("draft"), CreatedBy = "test", CreatedOnUtc = DateTime.UtcNow
+        };
+        await versions.Create(version);
+        var trigger = new TriggerBinding { Id = Id.New(), OrchestrationVersionId = version.Id, Key = "event", IsEnabled = true,
+            TriggerType = TriggerType.Event, TriggerChannel = new EventTriggerChannel { Topic = "event", Version = new SemanticVersion(1, 0, 0) } };
+        await triggers.Create(trigger);
+        var builder = new OrchestrationVersionArtifactSnapshotBuilder(triggers,
+            sp.GetRequiredService<IVariableDefinitionRepository>(), sp.GetRequiredService<IStageRepository>(), sp.GetRequiredService<ITaskRepository>(),
+            sp.GetRequiredService<IParallelGroupRepository>(), sp.GetRequiredService<IBranchRuleRepository>(),
+            Substitute.For<IOrchestrationSchemaBindingSnapshotResolver>());
+        var gateId = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(), "payload", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+        var gate = new NormalizationGateArtifact(gateId, "normalize", schema, [new NormalizationInputArtifact("v1", schema, mapping)]);
+        var command = new UpdateOrchestrationVersionCommand(version.Id.ToString(), "1", "", "draft", "", "test")
+        {
+            UpdateNormalizationGates = true, NormalizationGates = [gate], UpdateTriggerPathGraph = true,
+            TriggerPathGraph = new TriggerPathGraphArtifact([gateId], [], [new(trigger.Id, gateId)])
+        };
+        var handler = new UpdateOrchestrationVersionCommandHandler(versions, builder);
+        await handler.Handle(command, CancellationToken.None);
+        var loaded = await versions.GetById(version.Id);
+        var storedGate = Assert.Single(loaded.NormalizationGates);
+        Assert.Equal(gateId, storedGate.Id);
+        Assert.Equal(schema.ContractId, storedGate.CanonicalOutput.ContractId);
+        Assert.Equal("{}", Assert.IsType<DslTransformationConfigurationArtifact>(Assert.Single(storedGate.Inputs).Mapping.Configuration).Dsl);
+        await Assert.ThrowsAsync<ArgumentException>(() => handler.Handle(command with { UpdateTriggerPathGraph = false, NormalizationGates = [] }, CancellationToken.None));
+        var afterRejection = await versions.GetById(version.Id);
+        Assert.Equal(gateId, Assert.Single(afterRejection.NormalizationGates).Id);
+        Assert.Equal(gateId, Assert.Single(afterRejection.TriggerPathGraph.Nodes));
+    }
+
+    [Fact]
     public async Task SavedPathsSurviveRelationalReloadAndArtifactProjection()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
