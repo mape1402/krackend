@@ -167,7 +167,7 @@ public sealed class ControlPlaneLifecycleCommandHandlerTests
             CreatedBy = "tests"
         };
         var domain = new Domain { Id = Id.New(), Key = "sales", DisplayName = "Sales", IsActive = true };
-        var team = new Team { Id = Id.New(), Key = "team", DisplayName = "Team", IsActive = true };
+        var team = new Team { Id = definition.OwnerTeamId.Value, Key = "team", DisplayName = "Team", IsActive = true };
         var definitionRepository = Substitute.For<IOrchestrationDefinitionRepository>();
         definitionRepository.GetById(definition.Id, Arg.Any<CancellationToken>()).Returns(definition);
         var domainRepository = Substitute.For<IDomainRepository>();

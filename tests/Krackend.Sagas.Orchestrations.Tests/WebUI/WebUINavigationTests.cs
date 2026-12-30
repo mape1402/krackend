@@ -553,7 +553,8 @@ public sealed class WebUINavigationTests
         using var provider = services.BuildServiceProvider();
         var options = provider.GetRequiredService<IOptions<RazorPagesOptions>>().Value;
 
-        Assert.Equal(32, options.Conventions.Count);
+        Assert.Equal(32, options.Conventions
+            .OfType<Microsoft.AspNetCore.Mvc.ApplicationModels.IPageRouteModelConvention>().Count());
     }
 
     [Fact]
