@@ -15,7 +15,8 @@ using Pelican.Mediator;
 /// <summary>
 /// Applies an approved review, atomically producing the correct deployed artifact and final version state.
 /// </summary>
-public sealed class ApplyOrchestrationVersionReviewCommandHandler : IRequestHandler<ApplyOrchestrationVersionReviewCommand, bool>
+public sealed class ApplyOrchestrationVersionReviewCommandHandler : IRequestHandler<ApplyOrchestrationVersionReviewCommand, bool>,
+    IRequestHandler<ApplyOrchestrationVersionReviewWithDiagnosticsCommand, OrchestrationVersionReviewResult<bool>>
 {
     private readonly IOrchestrationVersionReviewRepository _reviewRepository;
     private readonly IOrchestrationVersionRepository _versionRepository;
@@ -58,7 +59,22 @@ public sealed class ApplyOrchestrationVersionReviewCommandHandler : IRequestHand
 
     /// <inheritdoc />
     public async Task<bool> Handle(ApplyOrchestrationVersionReviewCommand request, CancellationToken cancellationToken)
+        => (await Execute(request, false, cancellationToken)).Value;
+
+    /// <inheritdoc />
+    Task<OrchestrationVersionReviewResult<bool>>
+        IRequestHandler<ApplyOrchestrationVersionReviewWithDiagnosticsCommand, OrchestrationVersionReviewResult<bool>>.Handle(
+        ApplyOrchestrationVersionReviewWithDiagnosticsCommand request, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Command);
+        return Execute(request.Command, true, cancellationToken);
+    }
+
+    private async Task<OrchestrationVersionReviewResult<bool>> Execute(
+        ApplyOrchestrationVersionReviewCommand request, bool includeDiagnostics, CancellationToken cancellationToken)
+    {
+        OrchestrationReviewSnapshotPreparation preparation = null;
         var review = await _reviewRepository.GetById(PrimitiveParser.ParseId(request.ReviewId), cancellationToken);
         if (review.ApprovalStatus != OrchestrationVersionReviewApprovalStatus.Approved ||
             review.ApplicationStatus != OrchestrationVersionReviewApplicationStatus.Pending)
@@ -102,7 +118,9 @@ public sealed class ApplyOrchestrationVersionReviewCommandHandler : IRequestHand
         Checksum artifactChecksum;
         if (review.Operation == OrchestrationVersionReviewOperation.Deploy)
         {
-            var snapshot = await _snapshotBuilder.Build(version, cancellationToken);
+            var snapshot = includeDiagnostics
+                ? (preparation = await OrchestrationReviewSnapshotPreparation.Prepare(_snapshotBuilder, version, cancellationToken)).Snapshot
+                : await _snapshotBuilder.Build(version, cancellationToken);
             _dslValidationService.Validate(snapshot);
             payload = _payloadFactory.CreatePayloadJson(definition, snapshot);
             version.Checksum = CreateChecksum(payload);
@@ -139,7 +157,9 @@ public sealed class ApplyOrchestrationVersionReviewCommandHandler : IRequestHand
             await _reviewRepository.Update(review, token);
         }, cancellationToken);
 
-        return true;
+        return new(true, preparation?.Diagnostics ?? [],
+            preparation?.SnapshotPreparationPerformed ?? false,
+            preparation?.SchemaLookupDiagnosticsAvailable ?? false);
     }
 
     private Task Publish(

@@ -21,6 +21,9 @@ namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.Orchestr
 /// </summary>
 public sealed class DetailsModel : PageModel
 {
+    [TempData(Key = ReviewOperationNotice.TempDataKey)]
+    public string ReviewDiagnostics { get; set; }
+
     [BindProperty] public string ReturnUrl { get; set; }
     private readonly IOrchestrationApplicationService _orchestrationService;
     private readonly IOrchestrationVersionApplicationService _versionService;
@@ -343,6 +346,7 @@ public sealed class DetailsModel : PageModel
         };
         if (permission is null) return BadRequest();
         if (!await MayAsync(permission, cancellationToken)) return StatusCode(403);
+        ReviewDiagnostics = null;
         var actor = User.GetOrchestratorActor();
         ModelState.Clear();
 
@@ -361,9 +365,12 @@ public sealed class DetailsModel : PageModel
                 case "RequestDeployment":
                 case "RequestDeprecation":
                 case "RequestArchive":
-                    var reviewId = await _reviewService.Request(
+                    var outcome = await new ReviewOperationClient(_reviewService).Request(
                         new RequestOrchestrationVersionReviewCommand(versionId, ToReviewOperation(action), actor),
                         cancellationToken);
+                    var reviewId = outcome.Value;
+                    ReviewDiagnostics = ReviewOperationNotice.Encode(reviewId, outcome,
+                        ToReviewOperation(action) == OrchestrationVersionReviewOperation.Deploy);
                     return RedirectToPage("/Reviews/Details", new { area = "OrchestratorDesign", reviewId, returnUrl = ReturnUrl });
                 case "OpenReview":
                     var pendingReview = await _reviewService.GetPending(

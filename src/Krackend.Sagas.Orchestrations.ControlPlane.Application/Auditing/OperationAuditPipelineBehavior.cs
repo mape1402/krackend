@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Auditing;
 using Krackend.Sagas.Orchestrations.ControlPlane.Storage;
 using Microsoft.AspNetCore.Http;
@@ -33,11 +34,17 @@ public sealed class OperationAuditPipelineBehavior<TRequest, TResponse> : IPipel
             !request.GetType().Name.EndsWith("Command", StringComparison.Ordinal))
             return await next(cancellationToken);
 
-        var actor = ResolveActor(request, http);
+        object auditRequest = request switch
+        {
+            RequestOrchestrationVersionReviewWithDiagnosticsCommand { Command: { } command } => command,
+            ApplyOrchestrationVersionReviewWithDiagnosticsCommand { Command: { } command } => command,
+            _ => request
+        };
+        var actor = ResolveActor(auditRequest, http);
         if (string.IsNullOrWhiteSpace(actor))
             throw new InvalidOperationException("An authenticated actor is required for an audited command.");
 
-        var typeName = request.GetType().Name;
+        var typeName = auditRequest.GetType().Name;
         var action = typeName.StartsWith("Create", StringComparison.Ordinal) ? "create"
             : typeName.StartsWith("Update", StringComparison.Ordinal) ? "edit"
             : typeName.StartsWith("Approve", StringComparison.Ordinal) ? "approve"
@@ -53,9 +60,9 @@ public sealed class OperationAuditPipelineBehavior<TRequest, TResponse> : IPipel
             : typeName.StartsWith("Deactivate", StringComparison.Ordinal) ? "disable"
             : "change";
         var resource = typeName.Replace("Command", string.Empty, StringComparison.Ordinal);
-        var resourceId = Property(request, "Id", "ReviewId", "OrchestrationVersionId", "OrchestrationDefinitionId", "TeamId");
-        var version = Property(request, "Version", "VersionId", "OrchestrationVersionId");
-        var artifact = Property(request, "ArtifactId");
+        var resourceId = Property(auditRequest, "Id", "ReviewId", "OrchestrationVersionId", "OrchestrationDefinitionId", "TeamId");
+        var version = Property(auditRequest, "Version", "VersionId", "OrchestrationVersionId");
+        var artifact = Property(auditRequest, "ArtifactId");
         var correlationId = new OperationAuditCorrelation().Resolve(http);
 
         TResponse response = default;
@@ -83,7 +90,13 @@ public sealed class OperationAuditPipelineBehavior<TRequest, TResponse> : IPipel
                 before = await _references.ReadAsync(resource, resourceId, token);
             response = await next(token);
             nextReturned = true;
-            var createdId = response is string id ? id : null;
+            object auditResponse = response switch
+            {
+                OrchestrationVersionReviewResult<string> result => result.Value,
+                OrchestrationVersionReviewResult<bool> result => result.Value,
+                _ => response
+            };
+            var createdId = auditResponse is string id ? id : null;
             var auditedResourceId = (action is "create" or "submit") && createdId is not null ? createdId
                 : resourceId ?? createdId ?? "unknown";
             var after = _references is not null && auditedResourceId != "unknown"
@@ -94,11 +107,11 @@ public sealed class OperationAuditPipelineBehavior<TRequest, TResponse> : IPipel
             await _store.AppendAsync(new OperationAuditEvent(actor, action, resource, auditedResourceId,
                 before?.Fingerprint ?? (action is "create" or "submit" ? null : resourceId),
                 after?.Fingerprint ?? auditedResourceId, resolvedVersion, artifact ?? after?.ArtifactId ?? before?.ArtifactId,
-                response is false ? "failed" : "succeeded", correlationId, DateTime.UtcNow), token);
+                auditResponse is false ? "failed" : "succeeded", correlationId, DateTime.UtcNow), token);
         }
     }
 
-    private static string ResolveActor(TRequest request, HttpContext http)
+    private static string ResolveActor(object request, HttpContext http)
     {
         var identity = http?.User.Identities.FirstOrDefault(value => value.IsAuthenticated);
         var actor = identity is not null
@@ -110,7 +123,7 @@ public sealed class OperationAuditPipelineBehavior<TRequest, TResponse> : IPipel
             actor is "web-ui" or "api" ? null : actor;
     }
 
-    private static string Property(TRequest request, params string[] names)
+    private static string Property(object request, params string[] names)
     {
         foreach (var name in names)
         {

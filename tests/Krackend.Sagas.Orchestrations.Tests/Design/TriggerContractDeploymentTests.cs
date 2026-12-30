@@ -72,11 +72,15 @@ public sealed class TriggerContractDeploymentTests
     }
 
     [Theory]
-    [InlineData("parallel", false)]
-    [InlineData("independent-switch", false)]
-    [InlineData("switch", true)]
-    [InlineData("converged", true)]
-    public async Task CallableResultsRejectSimultaneousLeavesAndPreserveExclusiveAlternatives(string mode, bool accepted)
+    [InlineData("parallel", false, false)]
+    [InlineData("independent-switch", false, false)]
+    [InlineData("switch", true, false)]
+    [InlineData("converged", true, false)]
+    [InlineData("parallel", false, true)]
+    [InlineData("independent-switch", false, true)]
+    [InlineData("switch", true, true)]
+    [InlineData("converged", true, true)]
+    public async Task CallableResultsRejectSimultaneousLeavesAndPreserveExclusiveAlternatives(string mode, bool accepted, bool prepareDiagnostics)
     {
         var schema = Binding("""{"type":"object"}""");
         var frozen = OrchestrationArtifactPayloadFactory.MapSchemaBinding(schema, true);
@@ -137,7 +141,7 @@ public sealed class TriggerContractDeploymentTests
         };
         var draft = Draft(graph, mode == "converged" ? [.. stages, end] : stages.ToArray(), []);
         draft.SwitchGates = switches;
-        var error = await Record.ExceptionAsync(() => Review(draft));
+        var error = await Record.ExceptionAsync(() => Review(draft, prepareDiagnostics));
         if (accepted)
         {
             Assert.Null(error);
@@ -175,12 +179,32 @@ public sealed class TriggerContractDeploymentTests
         new OrchestrationArtifactPayloadFactory().CreatePayloadJson(new OrchestrationDefinition
         { Id = draft.OrchestrationDefinitionId, Key = "contract-test", Name = "Contract test", Domain = "test", CreatedBy = "designer" }, draft))!;
 
-    private static async Task Review(OrchestrationVersion draft)
+    private static async Task Review(OrchestrationVersion draft, bool prepareDiagnostics = false)
     {
         var versions = Substitute.For<IOrchestrationVersionRepository>();
         versions.GetById(draft.Id, default).Returns(draft);
-        var snapshots = Substitute.For<IOrchestrationVersionArtifactSnapshotBuilder>();
+        IOrchestrationVersionArtifactSnapshotBuilder snapshots = Substitute.For<IOrchestrationVersionArtifactSnapshotBuilder>();
         snapshots.Build(draft, default).Returns(draft);
+        if (prepareDiagnostics)
+        {
+            // Exercise owned snapshot preparation and the diagnostic Request path
+            // with the existing graph contracts; registry I/O stays substituted.
+            var triggers = Substitute.For<ITriggerBindingRepository>();
+            triggers.GetAll(draft.Id, default).Returns(draft.TriggerBindings);
+            var stages = Substitute.For<IStageRepository>();
+            stages.GetAll(draft.Id, default).Returns(draft.StageDefinitions);
+            var tasks = Substitute.For<ITaskRepository>();
+            foreach (var stage in draft.StageDefinitions)
+                tasks.GetAll(stage.Id, default).Returns(stage.TaskDefinitions);
+            var variables = Substitute.For<IVariableDefinitionRepository>();
+            variables.GetAll(draft.Id, default).Returns(Array.Empty<VariableDefinition>());
+            var groups = Substitute.For<IParallelGroupRepository>();
+            groups.GetAll(Arg.Any<Id>(), default).Returns(Array.Empty<ParallelGroupDefinition>());
+            var branches = Substitute.For<IBranchRuleRepository>();
+            branches.GetAll(Arg.Any<Id>(), default).Returns(Array.Empty<BranchRuleDefinition>());
+            snapshots = new OrchestrationVersionArtifactSnapshotBuilder(triggers, variables, stages,
+                tasks, groups, branches, Substitute.For<IOrchestrationSchemaBindingSnapshotResolver>());
+        }
         var reviews = Substitute.For<IOrchestrationVersionReviewRepository>();
         reviews.GetPendingForVersion(draft.Id, default).Returns((OrchestrationVersionReview)null!);
         var unit = Substitute.For<IControlPlaneUnitOfWork>();
@@ -192,7 +216,14 @@ public sealed class TriggerContractDeploymentTests
         var handler = new RequestOrchestrationVersionReviewCommandHandler(versions, reviews,
             new OrchestrationVersionTransitionPolicy(), snapshots,
             scope.ServiceProvider.GetRequiredService<OrchestrationArtifactDslValidationService>(), unit);
-        await handler.Handle(new RequestOrchestrationVersionReviewCommand(draft.Id.ToString(),
-            OrchestrationVersionReviewOperation.Deploy, "designer"), default);
+        var command = new RequestOrchestrationVersionReviewCommand(draft.Id.ToString(),
+            OrchestrationVersionReviewOperation.Deploy, "designer");
+        if (prepareDiagnostics)
+        {
+            var outcome = await ((Pelican.Mediator.IRequestHandler<RequestOrchestrationVersionReviewWithDiagnosticsCommand,
+                OrchestrationVersionReviewResult<string>>)handler).Handle(new(command), default);
+            Assert.True(outcome.SnapshotPreparationPerformed);
+        }
+        else await handler.Handle(command, default);
     }
 }

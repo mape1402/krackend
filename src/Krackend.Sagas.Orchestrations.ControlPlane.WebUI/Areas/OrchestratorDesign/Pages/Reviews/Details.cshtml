@@ -74,9 +74,15 @@
             </div>
 
             <div class="od-review-preflight">
-                <i class="bi bi-check-circle-fill" aria-hidden="true"></i>
-                <div><strong>Preflight passed</strong><span>@(isDeployment ? "The submitted roadmap is deployable." : "The immutable artifact is ready.")</span></div>
+                <i class="bi bi-info-circle" aria-hidden="true"></i>
+                <div><strong>Binding checks</strong><span>Check destination and schema references before activation.</span></div>
             </div>
+
+            @{ var operationNotice = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.ReviewOperationNotice.Decode(Model.ReviewDiagnostics, Model.ReviewId); }
+            @if (operationNotice is not null)
+            {
+                @await Html.PartialAsync("_ReviewOperationDiagnostics", operationNotice)
+            }
 
             <dl class="od-review-metadata">
                 <div><dt>Version state</dt><dd>@Model.Version?.Status</dd></div>

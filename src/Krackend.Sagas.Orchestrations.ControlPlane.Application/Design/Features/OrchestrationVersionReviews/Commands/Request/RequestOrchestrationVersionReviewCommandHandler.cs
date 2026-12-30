@@ -10,7 +10,8 @@ using Pelican.Mediator;
 /// <summary>
 /// Creates a review request and freezes the version in its corresponding pending state.
 /// </summary>
-public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHandler<RequestOrchestrationVersionReviewCommand, string>
+public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHandler<RequestOrchestrationVersionReviewCommand, string>,
+    IRequestHandler<RequestOrchestrationVersionReviewWithDiagnosticsCommand, OrchestrationVersionReviewResult<string>>
 {
     private readonly IOrchestrationVersionRepository _versionRepository;
     private readonly IOrchestrationVersionReviewRepository _reviewRepository;
@@ -41,7 +42,22 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
 
     /// <inheritdoc />
     public async Task<string> Handle(RequestOrchestrationVersionReviewCommand request, CancellationToken cancellationToken)
+        => (await Execute(request, false, cancellationToken)).Value;
+
+    /// <inheritdoc />
+    Task<OrchestrationVersionReviewResult<string>>
+        IRequestHandler<RequestOrchestrationVersionReviewWithDiagnosticsCommand, OrchestrationVersionReviewResult<string>>.Handle(
+        RequestOrchestrationVersionReviewWithDiagnosticsCommand request, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Command);
+        return Execute(request.Command, true, cancellationToken);
+    }
+
+    private async Task<OrchestrationVersionReviewResult<string>> Execute(
+        RequestOrchestrationVersionReviewCommand request, bool includeDiagnostics, CancellationToken cancellationToken)
+    {
+        OrchestrationReviewSnapshotPreparation preparation = null;
         var version = await _versionRepository.GetById(PrimitiveParser.ParseId(request.OrchestrationVersionId), cancellationToken);
         var existing = await _reviewRepository.GetPendingForVersion(version.Id, cancellationToken);
         if (existing is not null)
@@ -58,7 +74,9 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
         _transitionPolicy.EnsureCanTransition(version.Status, transition.Pending);
         if (request.Operation == OrchestrationVersionReviewOperation.Deploy)
         {
-            var snapshot = await _snapshotBuilder.Build(version, cancellationToken);
+            var snapshot = includeDiagnostics
+                ? (preparation = await OrchestrationReviewSnapshotPreparation.Prepare(_snapshotBuilder, version, cancellationToken)).Snapshot
+                : await _snapshotBuilder.Build(version, cancellationToken);
             ValidateTriggerPaths(snapshot);
             await OrchestrationCallReview.ValidateAsync(snapshot, request.RequestedBy, _versionRepository, _snapshotBuilder, _callPolicy, cancellationToken);
             _dslValidationService.Validate(snapshot);
@@ -86,7 +104,9 @@ public sealed class RequestOrchestrationVersionReviewCommandHandler : IRequestHa
             await _reviewRepository.Create(review, token);
         }, cancellationToken);
 
-        return review.Id.ToString();
+        return new(review.Id.ToString(), preparation?.Diagnostics ?? [],
+            preparation?.SnapshotPreparationPerformed ?? false,
+            preparation?.SchemaLookupDiagnosticsAvailable ?? false);
     }
 
     private static void ValidateTriggerPaths(OrchestrationVersion snapshot)

@@ -1,0 +1,32 @@
+@model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.ReviewOperationNotice
+@if (Model is not null)
+{
+    <section class="alert alert-warning" role="status" aria-live="polite" data-review-diagnostics>
+        <strong>Binding warnings</strong>
+        @if (Model.ContextKnown)
+        {
+            <p>@(Model.Applied ? "Reported when applying this review." : "Reported when requesting this review.")</p>
+        }
+        @if (Model.ToCatalog && !string.IsNullOrWhiteSpace(Model.ReviewLabel))
+        {
+            <p class="text-break">Review <code>@Model.ReviewLabel</code></p>
+        }
+        @if (!Model.SnapshotPreparationPerformed || !Model.SchemaLookupDiagnosticsAvailable)
+        {
+            <p>Some references could not be verified. Check them before activating the artifact.</p>
+        }
+        <ul class="mb-0 ps-3">
+            @foreach (var diagnostic in Model.Diagnostics)
+            {
+                <li class="text-break" data-binding-diagnostic>
+                    <code>@diagnostic.FieldPath</code>: <span>@diagnostic.Message</span>
+                    <small>(@diagnostic.Code)</small>
+                </li>
+            }
+        </ul>
+        @if (Model.Truncated)
+        {
+            <p>Additional warning details were omitted. Review the binding fields before activation.</p>
+        }
+    </section>
+}
