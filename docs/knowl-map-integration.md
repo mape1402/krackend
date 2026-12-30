@@ -20,6 +20,8 @@ Draft storage, artifact export and package import preserve links. Removing a gra
 
 The snapshot builder reloads ownership for every linked schema, including cached graph schemas and both sides of a messaging command. Identity or ownership drift requires relinking. A linked schema snapshot must match its configured key, version, payload role and provider. A failed graph lookup leaves the graph's previously published collections intact.
 
+Linked HTTP tasks and HTTP compensations freeze the API operation's declared request command, even when runtime payload validation is disabled. A missing contract, another version or an incorrect payload role prevents publication. HTTP tasks without inventory links retain their existing behavior.
+
 Child call validation requires matching inventory links in the parent command and the child's callable contract. The existing child version, checksum, schema and caller authorization checks also apply.
 
 Graph Review runs the production snapshot builder, inventory revalidation, graph payload compatibility checks and child call policy before creating a pending deployment. Missing inventory, ambiguous providers, ownership or version drift, incorrect payload roles and mismatched child links reject the request before a review is stored. The integration branch follows the EC-207 graph implementation and must be integrated after that prerequisite.

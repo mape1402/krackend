@@ -157,8 +157,7 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
     {
         if (task.Configuration is HttpTaskConfiguration http)
         {
-            await ValidateMapAsync(http.SchemaBinding, "api", cancellationToken);
-            ValidateLinkedSnapshot(http.SchemaBinding, http.SchemaBinding?.Snapshot, SchemaContractKind.CommandRequest);
+            await ResolveHttpAsync(http, cancellationToken);
             return;
         }
 
@@ -191,8 +190,7 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
     {
         if (compensation?.Configuration is HttpTaskConfiguration http)
         {
-            await ValidateMapAsync(http.SchemaBinding, "api", cancellationToken);
-            ValidateLinkedSnapshot(http.SchemaBinding, http.SchemaBinding?.Snapshot, SchemaContractKind.CommandRequest);
+            await ResolveHttpAsync(http, cancellationToken);
             return;
         }
 
@@ -216,6 +214,18 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
             messaging.ResponseSchemaBinding,
             SchemaContractKind.CommandResponse,
             cancellationToken);
+    }
+
+    private async Task ResolveHttpAsync(HttpTaskConfiguration http, CancellationToken cancellationToken)
+    {
+        await ValidateMapAsync(http.SchemaBinding, "api", cancellationToken);
+        var binding = http.SchemaBinding;
+        if (binding?.BackendMap is null) return;
+        if (binding.ContractKind != SchemaContractKind.CommandRequest)
+            throw new InvalidOperationException("A linked API operation requires a command request contract.");
+        await ResolveBindingAsync(binding, SchemaContractKind.CommandRequest, cancellationToken);
+        if (binding.Snapshot is null)
+            throw new SchemaRegistryException("The linked API request contract could not be resolved.");
     }
 
     private async Task ValidateMessagingMapAsync(MessagingTaskConfiguration messaging, CancellationToken cancellationToken)

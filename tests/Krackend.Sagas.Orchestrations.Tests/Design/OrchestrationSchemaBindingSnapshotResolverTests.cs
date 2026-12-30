@@ -12,6 +12,63 @@ using RegistrySchemaContractSnapshot = Krackend.Sagas.Orchestrations.SchemaRegis
 
 public sealed class OrchestrationSchemaBindingSnapshotResolverTests
 {
+    [Theory]
+    [InlineData(false, "valid")]
+    [InlineData(true, "valid")]
+    [InlineData(false, "missing")]
+    [InlineData(true, "missing")]
+    [InlineData(false, "wrong-version")]
+    [InlineData(true, "wrong-version")]
+    [InlineData(false, "wrong-role")]
+    [InlineData(true, "wrong-role")]
+    [InlineData(false, "unlinked")]
+    [InlineData(true, "unlinked")]
+    public async Task LinkedHttpRequestFreezesItsExactCommandSchemaEvenWithoutRuntimeValidation(bool compensation, string scenario)
+    {
+        var binding = CreateBinding("reserve", SchemaContractKind.CommandRequest, strictMode: false);
+        binding.IsValidationEnabled = false;
+        if (scenario == "wrong-role") binding.ContractKind = SchemaContractKind.CommandResponse;
+        var entry = new BackendMapEntry(new(Guid.NewGuid(), "reserve-api", "1.0.0", "inventory"),
+            new(Guid.NewGuid(), "sales", "1.0.0", "domain"), new(Guid.NewGuid(), "inventory", "1.0.0", "inventory"))
+        {
+            RequestCommand = new(Guid.NewGuid(), "reserve", "1.0.0", "inventory")
+        };
+        if (scenario != "unlinked") binding.BackendMap = new BackendMapBinding("api", entry);
+        var lookup = Substitute.For<IBackendMapLookup>();
+        lookup.FindAsync("api", "reserve-api", "1.0.0", "inventory", Arg.Any<CancellationToken>()).Returns(entry);
+        var provider = Substitute.For<ISchemaContractResolver>();
+        provider.ResolveAsync(Arg.Any<SchemaContractResolutionRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => scenario == "missing"
+                ? SchemaContractResolutionResult.Failed(SchemaContractResolutionStatus.NotFound, "Missing API request command.")
+                : SchemaContractResolutionResult.Resolved(new RegistrySchemaContractSnapshot
+                {
+                    Reference = call.Arg<SchemaContractResolutionRequest>().Reference with
+                    {
+                        ContractVersion = scenario == "wrong-version" ? "2.0.0" : "1.0.0"
+                    },
+                    SchemaFormat = "JsonSchema", SchemaJson = "{}", ContentHash = "request"
+                }));
+        var catalog = Substitute.For<ISchemaContractResolverCatalog>();
+        catalog.GetResolver(Arg.Any<SchemaContractReference>()).Returns(provider);
+        var resolver = new OrchestrationSchemaBindingSnapshotResolver(catalog, [lookup]);
+        var http = new HttpTaskConfiguration { BaseUrlVariableRef = "inventory-api", RelativePath = "/reserve", Method = "POST", SchemaBinding = binding };
+        Task Resolve() => compensation
+            ? resolver.ResolveCompensationAsync(new CompensationDefinition { Configuration = http })
+            : resolver.ResolveTaskAsync(new TaskDefinition { Key = "reserve", Name = "Reserve", Configuration = http });
+        if (scenario == "missing") await Assert.ThrowsAsync<SchemaRegistryException>(Resolve);
+        else if (scenario is "wrong-version" or "wrong-role") await Assert.ThrowsAsync<InvalidOperationException>(Resolve);
+        else await Resolve();
+        if (scenario == "valid")
+        {
+            Assert.NotNull(binding.Snapshot);
+            Assert.Equal("1.0.0", binding.Snapshot.ContractVersion);
+            Assert.Equal(SchemaContractKind.CommandRequest, binding.Snapshot.ContractKind);
+            Assert.Equal("request", binding.Snapshot.ContentHash);
+        }
+        else Assert.Null(binding.Snapshot);
+        if (scenario == "unlinked") await provider.DidNotReceiveWithAnyArgs().ResolveAsync(default!, default);
+    }
+
     [Fact]
     public async Task ResolveAsync_WhenProviderResolvesSnapshot_EmbedsSnapshotInBinding()
     {
