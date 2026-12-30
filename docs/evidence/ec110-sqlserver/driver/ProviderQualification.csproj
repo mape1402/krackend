@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <TargetFrameworks />
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="$(ProductionSourceRoot)/src/Krackend.Sagas.Orchestrations.Runtime/Krackend.Sagas.Orchestrations.Runtime.csproj" />
+    <ProjectReference Include="$(ProductionSourceRoot)/src/Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.SqlServer/Krackend.Sagas.Orchestrations.Runtime.Storage.EntityFramework.SqlServer.csproj" />
+    <Compile Include="$(BenchmarkSourceRoot)/tools/Krackend.Runtime.PersistenceBenchmarks/RuntimeBenchmarkHarness.cs" Link="Workload/RuntimeBenchmarkHarness.cs" />
+    <Compile Include="$(BenchmarkSourceRoot)/tools/Krackend.Runtime.PersistenceBenchmarks/BenchmarkCommandDispatcher.cs" Link="Workload/BenchmarkCommandDispatcher.cs" />
+    <Compile Include="$(BenchmarkSourceRoot)/tools/Krackend.Runtime.PersistenceBenchmarks/BenchmarkArtifactFactory.cs" Link="Workload/BenchmarkArtifactFactory.cs" />
+    <Compile Include="$(BenchmarkSourceRoot)/tests/Krackend.Sagas.Orchestrations.Tests/Runtime/Support/TestIngressConfigurationAccessor.cs" Link="Workload/TestIngressConfigurationAccessor.cs" />
+  </ItemGroup>
+</Project>

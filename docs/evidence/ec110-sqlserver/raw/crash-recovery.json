@@ -1,0 +1,28 @@
+{
+  "passed": true,
+  "scope": "Unclean SQL container/process termination and recovery; not power-loss or shared QA/UAT qualification.",
+  "containerId": "e3848559deab03f3f9330f957dea548fa2066f6269c4b0b3edd8371e3d2285c7",
+  "imageId": "sha256:99b1966006c4502b5646298f4950ad7f4793e91fa3f0d5d8b66f5a168cc27982",
+  "sourceComparisonSha256": "cc27c18033f7ec6afe0e6f4092d1eafa1ebdb0db637c249ff50964114349556e",
+  "terminationExitCode": 137,
+  "databases": [
+    "NovaEc110_e2bc0f090c7d_1",
+    "NovaEc110_e2bc0f090c7d_2",
+    "NovaEc110_e2bc0f090c7d_3",
+    "NovaEc110_e2bc0f090c7d_4"
+  ],
+  "tablesVerified": 24,
+  "rowIdentitiesStatusesPayloadsAndMetadataUnchanged": true,
+  "beforeSha256": "fb89e4dc6d5dc76b52125e94e7acc46abad8216f38eb12124c650dc05d22bb8d",
+  "afterSha256": "fb89e4dc6d5dc76b52125e94e7acc46abad8216f38eb12124c650dc05d22bb8d",
+  "resources": {
+    "requestedNanoCpus": 2000000000,
+    "requestedMemoryBytes": 3221225472,
+    "observedMemoryMax": "17179869184",
+    "observedCpuMax": "400000 100000",
+    "daemonWarnings": [
+      "WARNING: Running in rootless-mode without cgroups. Systemd is required to enable cgroups in rootless-mode."
+    ]
+  },
+  "humanAcceptancePending": true
+}

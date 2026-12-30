@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "files": {
+    "README.md": "e731881c1582b281c10c22ad38033ca80fe5098429f853fad8699f65079a92c1",
+    "summary.json": "9b9ee05054ced72f65a8f541389f647496f7e6bb5fee81561f64efa899b21753",
+    "raw/3-candidate.log": "2681646255348d1948972a3ea25ee8b63a57bd26fe098964617ef27c29e471e4",
+    "raw/sql-server-resources.txt": "99fbd9c0e5876763f7cb0e2597aaa466af5ffa7bd2a69e844d464ac1178d7986",
+    "raw/4-baseline.json": "b8471b6c723009aca15b1f3ae766622c55803a16ea33d102ea42401d987260c7",
+    "raw/candidate-packages.lock.json": "2c1542a1d612b226802ee5c3f93c5b4bb83cc7b636a0ab54f70c5a3ccd0807c2",
+    "raw/crash-recovery.json": "3134d720c247f9f72484e8788e5b3c63400f9071acfd76b3bcb827712d059b49",
+    "raw/1-baseline.json": "b7fba50d326e64fd2ded1ea4637d4a5a1675d0fb809fb2430fd70d0955076555",
+    "raw/canonical-before-restart.json": "fb89e4dc6d5dc76b52125e94e7acc46abad8216f38eb12124c650dc05d22bb8d",
+    "raw/baseline-packages.lock.json": "2c1542a1d612b226802ee5c3f93c5b4bb83cc7b636a0ab54f70c5a3ccd0807c2",
+    "raw/2-candidate.log": "7a6a641174e8383965c4ec8c2e229879c20389d7fed55b7df6acf3d31f26336c",
+    "raw/comparison.json": "cc27c18033f7ec6afe0e6f4092d1eafa1ebdb0db637c249ff50964114349556e",
+    "raw/candidate-build.log": "55a7dbd5b410c5778610a4337b36a8704e25dc53da0290e1c839c5c8e8bc5de1",
+    "raw/4-baseline.log": "aea698c4d68b782c24f88265ea644ec8cea47bf4a59455970d8e862dbd780243",
+    "raw/baseline-build.log": "a789e9aa79d618f8db81216f9feec30f97f7d7060fc10fbc082cd5d965372f85",
+    "raw/3-candidate.json": "6bd293dc761b2ca0243f9de74440c25b0c1129e00a20e27b234157b876cbe247",
+    "raw/1-baseline.log": "f03a0a970f1ba989796fd645a4bbe14652c4468f695e0a2a9c2a518d7b9ab3cd",
+    "raw/2-candidate.json": "e77820ca65f6ed8456c611bb053dbade1cfda739e2efacc0dd5a2dda0e18615c",
+    "raw/canonical-after-restart.json": "fb89e4dc6d5dc76b52125e94e7acc46abad8216f38eb12124c650dc05d22bb8d",
+    "driver/ProviderQualification.csproj": "3e52a20919b08d54f3990e452916e7bc5716d8ba37e42b72f89235d94c1e1e60",
+    "driver/Program.cs": "9bdcf9548ead0c6bd5db871f4c9daa0637cb27b3cf7378c93a22d04ce97590fe",
+    "driver/README.md": "d86bc21efb491c394012ead32094da4cf3ee91aeb6339fd4dff9ed97c7232641",
+    "driver/run.py": "62fa592d2ba0d7cd80d8969269d2c08ad08c83efdcaeedcca8a7335e85a8c4d9",
+    "driver/verify_restart.py": "3e4a5c903ee8368a2a4530bb09fa9d58a40aae8c41e02096cc440162c1c3ff60"
+  }
+}
