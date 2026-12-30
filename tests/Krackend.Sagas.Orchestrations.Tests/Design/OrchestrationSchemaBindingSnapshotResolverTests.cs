@@ -12,6 +12,63 @@ using RegistrySchemaContractSnapshot = Krackend.Sagas.Orchestrations.SchemaRegis
 
 public sealed class OrchestrationSchemaBindingSnapshotResolverTests
 {
+    [Theory]
+    [InlineData(false, "valid")]
+    [InlineData(true, "valid")]
+    [InlineData(false, "missing")]
+    [InlineData(true, "missing")]
+    [InlineData(false, "wrong-version")]
+    [InlineData(true, "wrong-version")]
+    [InlineData(false, "wrong-role")]
+    [InlineData(true, "wrong-role")]
+    [InlineData(false, "unlinked")]
+    [InlineData(true, "unlinked")]
+    public async Task LinkedHttpRequestFreezesItsExactCommandSchemaEvenWithoutRuntimeValidation(bool compensation, string scenario)
+    {
+        var binding = CreateBinding("reserve", SchemaContractKind.CommandRequest, strictMode: false);
+        binding.IsValidationEnabled = false;
+        if (scenario == "wrong-role") binding.ContractKind = SchemaContractKind.CommandResponse;
+        var entry = new BackendMapEntry(new(Guid.NewGuid(), "reserve-api", "1.0.0", "inventory"),
+            new(Guid.NewGuid(), "sales", "1.0.0", "domain"), new(Guid.NewGuid(), "inventory", "1.0.0", "inventory"))
+        {
+            RequestCommand = new(Guid.NewGuid(), "reserve", "1.0.0", "inventory")
+        };
+        if (scenario != "unlinked") binding.BackendMap = new BackendMapBinding("api", entry);
+        var lookup = Substitute.For<IBackendMapLookup>();
+        lookup.FindAsync("api", "reserve-api", "1.0.0", "inventory", Arg.Any<CancellationToken>()).Returns(entry);
+        var provider = Substitute.For<ISchemaContractResolver>();
+        provider.ResolveAsync(Arg.Any<SchemaContractResolutionRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => scenario == "missing"
+                ? SchemaContractResolutionResult.Failed(SchemaContractResolutionStatus.NotFound, "Missing API request command.")
+                : SchemaContractResolutionResult.Resolved(new RegistrySchemaContractSnapshot
+                {
+                    Reference = call.Arg<SchemaContractResolutionRequest>().Reference with
+                    {
+                        ContractVersion = scenario == "wrong-version" ? "2.0.0" : "1.0.0"
+                    },
+                    SchemaFormat = "JsonSchema", SchemaJson = "{}", ContentHash = "request"
+                }));
+        var catalog = Substitute.For<ISchemaContractResolverCatalog>();
+        catalog.GetResolver(Arg.Any<SchemaContractReference>()).Returns(provider);
+        var resolver = new OrchestrationSchemaBindingSnapshotResolver(catalog, [lookup]);
+        var http = new HttpTaskConfiguration { BaseUrlVariableRef = "inventory-api", RelativePath = "/reserve", Method = "POST", SchemaBinding = binding };
+        Task Resolve() => compensation
+            ? resolver.ResolveCompensationAsync(new CompensationDefinition { Configuration = http })
+            : resolver.ResolveTaskAsync(new TaskDefinition { Key = "reserve", Name = "Reserve", Configuration = http });
+        if (scenario == "missing") await Assert.ThrowsAsync<SchemaRegistryException>(Resolve);
+        else if (scenario is "wrong-version" or "wrong-role") await Assert.ThrowsAsync<InvalidOperationException>(Resolve);
+        else await Resolve();
+        if (scenario == "valid")
+        {
+            Assert.NotNull(binding.Snapshot);
+            Assert.Equal("1.0.0", binding.Snapshot.ContractVersion);
+            Assert.Equal(SchemaContractKind.CommandRequest, binding.Snapshot.ContractKind);
+            Assert.Equal("request", binding.Snapshot.ContentHash);
+        }
+        else Assert.Null(binding.Snapshot);
+        if (scenario == "unlinked") await provider.DidNotReceiveWithAnyArgs().ResolveAsync(default!, default);
+    }
+
     [Fact]
     public async Task ResolveAsync_WhenProviderResolvesSnapshot_EmbedsSnapshotInBinding()
     {
@@ -773,6 +830,109 @@ public sealed class OrchestrationSchemaBindingSnapshotResolverTests
             new GetCompensationPlanStageSchemaContextQuery(version.Id.ToString(), stageId.ToString())));
         await builder.DidNotReceiveWithAnyArgs().BuildForCompensationPlanTask(default!, default!, default, default);
         await builder.DidNotReceiveWithAnyArgs().BuildForCompensationPlanStage(default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task CachedTriggerSnapshotCannotBypassInventoryDriftChecks()
+    {
+        var binding = CreateBinding("placed", SchemaContractKind.Event);
+        binding.Snapshot = new DesignSchemaContractSnapshot
+        {
+            ContentHash = "cached",
+            ContractKind = SchemaContractKind.Event,
+            ContractKey = binding.ContractKey,
+            ContractVersion = binding.ContractVersion.ToString(),
+            RegistryProviderKey = binding.RegistryProviderKey
+        };
+        var target = new BackendMapVersion(Guid.NewGuid(), "placed", binding.ContractVersion.ToString(), "team");
+        var context = new BackendMapVersion(Guid.NewGuid(), "sales", "1", "domain");
+        binding.BackendMap = new BackendMapBinding("event", new BackendMapEntry(target, context, null));
+        var trigger = Assert.Single(CreateVersion(binding).TriggerBindings);
+        var catalog = Substitute.For<ISchemaContractResolverCatalog>();
+        var lookup = Substitute.For<IBackendMapLookup>();
+        lookup.FindAsync("event", target.Key, target.Version, target.OwnerTeam, Arg.Any<CancellationToken>())
+            .Returns(binding.BackendMap.Entry, binding.BackendMap.Entry with { Context = context with { Id = Guid.NewGuid() } });
+        var resolver = new OrchestrationSchemaBindingSnapshotResolver(catalog, [lookup]);
+        await resolver.ResolveTriggerAsync(trigger);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => resolver.ResolveTriggerAsync(trigger));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new OrchestrationSchemaBindingSnapshotResolver(catalog).ResolveTriggerAsync(trigger));
+    }
+
+    [Theory]
+    [InlineData("", "", SchemaContractKind.Unspecified, "")]
+    [InlineData("Placed", "1.0.0", SchemaContractKind.Event, "snapshot")]
+    [InlineData("placed", "2.0.0", SchemaContractKind.Event, "snapshot")]
+    [InlineData("placed", "1.0.0", SchemaContractKind.CommandResponse, "snapshot")]
+    [InlineData("placed", "1.0.0", SchemaContractKind.Event, "other")]
+    public async Task LinkedTriggerRejectsStaleOrUnidentifiedSnapshot(
+        string key, string version, SchemaContractKind kind, string provider)
+    {
+        var binding = CreateBinding("placed", SchemaContractKind.Event);
+        binding.Snapshot = new DesignSchemaContractSnapshot
+        {
+            ContentHash = "cached", ContractKind = kind, ContractKey = key,
+            ContractVersion = version, RegistryProviderKey = provider
+        };
+        var target = new BackendMapVersion(Guid.NewGuid(), "placed", binding.ContractVersion.ToString(), "team");
+        var context = new BackendMapVersion(Guid.NewGuid(), "sales", "1", "domain");
+        var entry = new BackendMapEntry(target, context, null);
+        binding.BackendMap = new BackendMapBinding("event", entry);
+        var lookup = Substitute.For<IBackendMapLookup>();
+        lookup.FindAsync("event", target.Key, target.Version, target.OwnerTeam, Arg.Any<CancellationToken>()).Returns(entry);
+        var resolver = new OrchestrationSchemaBindingSnapshotResolver(Substitute.For<ISchemaContractResolverCatalog>(), [lookup]);
+        var trigger = Assert.Single(CreateVersion(binding).TriggerBindings);
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => resolver.ResolveTriggerAsync(trigger));
+        Assert.Contains("schema snapshot", failure.Message);
+    }
+
+    [Fact]
+    public async Task LinkedTriggerDoesNotStoreAnotherVersionReturnedByProvider()
+    {
+        var binding = CreateBinding("placed", SchemaContractKind.Event);
+        var target = new BackendMapVersion(Guid.NewGuid(), "placed", binding.ContractVersion.ToString(), "team");
+        var entry = new BackendMapEntry(target, new BackendMapVersion(Guid.NewGuid(), "sales", "1", "domain"), null);
+        binding.BackendMap = new BackendMapBinding("event", entry);
+        var lookup = Substitute.For<IBackendMapLookup>();
+        lookup.FindAsync("event", target.Key, target.Version, target.OwnerTeam, Arg.Any<CancellationToken>()).Returns(entry);
+        var provider = Substitute.For<ISchemaContractResolver>();
+        provider.ResolveAsync(Arg.Any<SchemaContractResolutionRequest>(), Arg.Any<CancellationToken>())
+            .Returns(SchemaContractResolutionResult.Resolved(new RegistrySchemaContractSnapshot
+            {
+                Reference = new SchemaContractReference
+                {
+                    ProviderId = binding.RegistryProviderId.ToString(), ContractId = binding.ContractId.ToString(),
+                    ProviderKey = binding.RegistryProviderKey, ContractKey = target.Key,
+                    ContractVersion = "2.0.0", Kind = SchemaContractKind.Event
+                },
+                SchemaFormat = "JsonSchema", SchemaJson = "{}", ContentHash = "new",
+                SourceArtifactId = "artifact", ResolvedBy = "snapshot", ResolvedAtUtc = DateTimeOffset.UtcNow
+            }));
+        var catalog = Substitute.For<ISchemaContractResolverCatalog>();
+        catalog.GetResolver(Arg.Any<SchemaContractReference>()).Returns(provider);
+        var resolver = new OrchestrationSchemaBindingSnapshotResolver(catalog, [lookup]);
+        var trigger = Assert.Single(CreateVersion(binding).TriggerBindings);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => resolver.ResolveTriggerAsync(trigger));
+        Assert.Null(binding.Snapshot);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ImportedCommandSidesAreRecheckedWhenPrimaryIsUnlinked(bool request)
+    {
+        var version = CreateVersion(CreateBinding("placed", SchemaContractKind.Event));
+        var task = Assert.Single(Assert.Single(version.StageDefinitions).TaskDefinitions);
+        var messaging = Assert.IsType<MessagingTaskConfiguration>(task.Configuration);
+        var side = CreateBinding("reserve", request ? SchemaContractKind.CommandRequest : SchemaContractKind.CommandResponse);
+        var target = new BackendMapVersion(Guid.NewGuid(), side.ContractKey, side.ContractVersion.ToString(), "inventory");
+        var context = new BackendMapVersion(Guid.NewGuid(), "sales", "1", "domain");
+        side.BackendMap = new BackendMapBinding("command", new BackendMapEntry(target, context, null));
+        if (request) messaging.RequestSchemaBinding = side;
+        else messaging.ResponseSchemaBinding = side;
+        var resolver = new OrchestrationSchemaBindingSnapshotResolver(Substitute.For<ISchemaContractResolverCatalog>());
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => resolver.ResolveTaskAsync(task));
+        Assert.Contains("map provider", failure.Message);
     }
 
     private static OrchestrationVersion CreateVersion(SchemaBinding triggerBinding)

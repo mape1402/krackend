@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><IsPackable>true</IsPackable><Description>Explicit runtime child lineage feedback to the KnOwl backend map.</Description></PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Krackend.Sagas.Orchestrations.Runtime/Krackend.Sagas.Orchestrations.Runtime.csproj" />
+    <ProjectReference Include="../Krackend.Sagas.Orchestrations.SchemaRegistry.KnOwl/Krackend.Sagas.Orchestrations.SchemaRegistry.KnOwl.csproj" />
+  </ItemGroup>
+</Project>

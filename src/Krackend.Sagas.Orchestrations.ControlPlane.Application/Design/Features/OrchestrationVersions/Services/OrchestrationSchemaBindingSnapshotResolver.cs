@@ -14,12 +14,20 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
 {
     private readonly ISchemaContractResolverCatalog _resolverCatalog;
 
+    private readonly IBackendMapLookup[] _maps;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="OrchestrationSchemaBindingSnapshotResolver"/> class.
     /// </summary>
     /// <param name="resolverCatalog">Schema resolver catalog.</param>
     public OrchestrationSchemaBindingSnapshotResolver(ISchemaContractResolverCatalog resolverCatalog)
+        : this(resolverCatalog, []) { }
+
+    /// <summary>Resolves linked nodes against the configured inventory during Review.</summary>
+    public OrchestrationSchemaBindingSnapshotResolver(ISchemaContractResolverCatalog resolverCatalog,
+        IEnumerable<IBackendMapLookup> maps)
     {
+        _maps = maps.ToArray();
         ArgumentNullException.ThrowIfNull(resolverCatalog);
         _resolverCatalog = resolverCatalog;
     }
@@ -83,6 +91,9 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
         for (var i = 0; i < (entries?.Length ?? 0); i++)
         {
             var entry = entries[i] ?? throw new ArgumentException("Missing callable entry.");
+            if ((entry.Request?.BackendMap is not null && entry.Request.ContractKind != SchemaContractKind.CommandRequest) ||
+                (entry.Result?.BackendMap is not null && entry.Result.ContractKind != SchemaContractKind.CommandResponse))
+                throw new InvalidOperationException("The linked child entry has an incorrect command role.");
             entries[i] = entry with
             {
                 Request = await FreezeAsync(entry.Request, cancellationToken),
@@ -99,11 +110,14 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (binding is null) throw new ArgumentException("Missing graph schema binding.");
+        if (binding.BackendMap is { } link)
+            await link.ValidateAsync(_maps, GraphInventoryEdit.InventoryKind(binding.ContractKind), binding.ContractKey,
+                binding.ContractVersion.ToString(), cancellationToken);
         if (binding.Snapshot is null)
         {
             var draft = new SchemaBinding
             {
-                Id = binding.Id, ElementId = binding.ElementId, ElementType = binding.ElementType,
+                BackendMap = binding.BackendMap, Id = binding.Id, ElementId = binding.ElementId, ElementType = binding.ElementType,
                 ContractId = binding.ContractId, ContractKey = binding.ContractKey, ContractVersion = binding.ContractVersion,
                 ContractKind = binding.ContractKind, RegistryProviderId = binding.RegistryProviderId,
                 RegistryProviderKey = binding.RegistryProviderKey, StrictMode = true, IsValidationEnabled = true
@@ -113,6 +127,7 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
         }
         var snapshot = binding.Snapshot;
         if (!NormalizationGateArtifact.HasIdentity(snapshot) ||
+            (binding.BackendMap is not null && (snapshot.ContractKind != binding.ContractKind || snapshot.ContractKey != binding.ContractKey)) ||
             !string.Equals(snapshot.ContractKey, binding.ContractKey, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(snapshot.RegistryProviderKey, binding.RegistryProviderKey, StringComparison.OrdinalIgnoreCase) ||
             snapshot.ContractVersion != binding.ContractVersion.ToString())
@@ -127,6 +142,7 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
     {
         if (trigger.TriggerChannel is EventTriggerChannel eventChannel)
         {
+            await ValidateMapAsync(eventChannel.SchemaBinding, "event", cancellationToken);
             await ResolveBindingAsync(
                 eventChannel.SchemaBinding,
                 SchemaContractKind.Event,
@@ -139,11 +155,18 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
         TaskDefinition task,
         CancellationToken cancellationToken = default)
     {
+        if (task.Configuration is HttpTaskConfiguration http)
+        {
+            await ResolveHttpAsync(http, cancellationToken);
+            return;
+        }
+
         if (task.Configuration is not MessagingTaskConfiguration messaging)
         {
             return;
         }
 
+        await ValidateMessagingMapAsync(messaging, cancellationToken);
         if (IsCommandReference(messaging.SchemaBinding))
         {
             await ResolveCommandReferenceAsync(messaging, cancellationToken);
@@ -165,11 +188,18 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
         CompensationDefinition compensation,
         CancellationToken cancellationToken = default)
     {
+        if (compensation?.Configuration is HttpTaskConfiguration http)
+        {
+            await ResolveHttpAsync(http, cancellationToken);
+            return;
+        }
+
         if (compensation?.Configuration is not MessagingTaskConfiguration messaging)
         {
             return;
         }
 
+        await ValidateMessagingMapAsync(messaging, cancellationToken);
         if (IsCommandReference(messaging.SchemaBinding))
         {
             await ResolveCommandReferenceAsync(messaging, cancellationToken);
@@ -185,6 +215,38 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
             SchemaContractKind.CommandResponse,
             cancellationToken);
     }
+
+    private async Task ResolveHttpAsync(HttpTaskConfiguration http, CancellationToken cancellationToken)
+    {
+        await ValidateMapAsync(http.SchemaBinding, "api", cancellationToken);
+        var binding = http.SchemaBinding;
+        if (binding?.BackendMap is null) return;
+        if (binding.ContractKind != SchemaContractKind.CommandRequest)
+            throw new InvalidOperationException("A linked API operation requires a command request contract.");
+        await ResolveBindingAsync(binding, SchemaContractKind.CommandRequest, cancellationToken);
+        if (binding.Snapshot is null)
+            throw new SchemaRegistryException("The linked API request contract could not be resolved.");
+    }
+
+    private async Task ValidateMessagingMapAsync(MessagingTaskConfiguration messaging, CancellationToken cancellationToken)
+    {
+        var primary = messaging.SchemaBinding;
+        await ValidateMapAsync(primary, "command", cancellationToken);
+        foreach (var side in new[] { messaging.RequestSchemaBinding, messaging.ResponseSchemaBinding })
+        {
+            if (side?.BackendMap is null) continue;
+            if (IsCommandReference(primary) && primary.BackendMap != side.BackendMap)
+                throw new InvalidOperationException("The command and its payload have inconsistent inventory links.");
+            if (primary is not null && side.BackendMap == primary.BackendMap && side.ContractKey == primary.ContractKey &&
+                side.ContractVersion.ToString() == primary.ContractVersion.ToString()) continue;
+            await ValidateMapAsync(side, "command", cancellationToken);
+        }
+    }
+
+    private Task ValidateMapAsync(SchemaBinding binding, string kind, CancellationToken cancellationToken)
+        => binding?.BackendMap is { } map
+            ? map.ValidateAsync(_maps, kind, binding.ContractKey, binding.ContractVersion.ToString(), cancellationToken)
+            : Task.CompletedTask;
 
     private async Task ResolveCommandReferenceAsync(
         MessagingTaskConfiguration messaging,
@@ -225,6 +287,7 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
         }
 
         var effectiveKind = contractKind == SchemaContractKind.Unspecified ? binding.ContractKind : contractKind;
+        ValidateLinkedSnapshot(binding, binding.Snapshot, effectiveKind);
         if (HasCurrentSnapshot(binding, effectiveKind))
         {
             return;
@@ -273,7 +336,9 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
 
         if (result.Status == SchemaContractResolutionStatus.Resolved && result.Snapshot is not null)
         {
-            binding.Snapshot = MapSnapshot(result.Snapshot);
+            var resolved = MapSnapshot(result.Snapshot);
+            ValidateLinkedSnapshot(binding, resolved, effectiveKind);
+            binding.Snapshot = resolved;
             return;
         }
 
@@ -306,6 +371,7 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
             ElementType = source.ElementType,
             ElementId = source.ElementId,
             ContractId = source.ContractId,
+            BackendMap = commandBinding.BackendMap,
             ContractKey = source.ContractKey,
             ContractVersion = source.ContractVersion,
             RegistryProviderId = source.RegistryProviderId,
@@ -341,6 +407,22 @@ public sealed class OrchestrationSchemaBindingSnapshotResolver : IOrchestrationS
         return string.Equals(existingSideBinding.ContractKey, commandBinding.ContractKey, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(existingSideBinding.ContractVersion.ToString(), commandBinding.ContractVersion.ToString(), StringComparison.OrdinalIgnoreCase) &&
             string.Equals(existingSideBinding.RegistryProviderKey, commandBinding.RegistryProviderKey, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Legacy hash-only snapshots cannot establish the identity of a pinned inventory contract.
+    private static void ValidateLinkedSnapshot(
+        SchemaBinding binding,
+        DesignSchemaContractSnapshot snapshot,
+        SchemaContractKind expectedKind)
+    {
+        if (binding?.BackendMap is null || snapshot is null) return;
+
+        if (snapshot.ContractKind != expectedKind ||
+            !string.Equals(snapshot.ContractKey, binding.ContractKey, StringComparison.Ordinal) ||
+            !string.Equals(snapshot.ContractVersion, binding.ContractVersion.ToString(), StringComparison.Ordinal) ||
+            !string.Equals(snapshot.RegistryProviderKey, binding.RegistryProviderKey, StringComparison.OrdinalIgnoreCase) ||
+            string.IsNullOrWhiteSpace(snapshot.ContentHash))
+            throw new InvalidOperationException("The schema snapshot does not match the linked contract. Refresh the schema before Review.");
     }
 
     private static bool HasCurrentSnapshot(SchemaBinding binding, SchemaContractKind contractKind)

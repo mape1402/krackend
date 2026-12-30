@@ -28,6 +28,36 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    [Theory]
+    [InlineData("found")]
+    [InlineData("missing")]
+    [InlineData("wrong-owner")]
+    public async Task GraphInventoryPostResolvesExactOwnershipBeforeSaving(string outcome)
+    {
+        var context = CreateContext();
+        var lookup = Substitute.For<IBackendMapLookup>();
+        var target = new BackendMapVersion(Guid.NewGuid(), "placed", "1.0.0", outcome == "wrong-owner" ? "billing" : "sales");
+        var entry = new BackendMapEntry(target, new BackendMapVersion(Guid.NewGuid(), "orders", "1", "domain"), null);
+        lookup.FindAsync("event", "placed", "1.0.0", "sales", Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<BackendMapEntry?>(outcome == "missing" ? null : entry));
+        context.VersionService.Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>()).Returns(true);
+        var result = await context.Page.OnPostGraphInventoryAsync([lookup], "orch-1", "version-1", "Gate normalize output",
+            "binding-1", "placed", "1.0.0", SchemaContractKind.Event, "sales", "link", default);
+        if (outcome == "found")
+        {
+            Assert.IsType<RedirectToPageResult>(result);
+            await context.VersionService.Received(1).Update(Arg.Is<UpdateOrchestrationVersionCommand>(c =>
+                c.InventoryEdit.Location == "Gate normalize output" && c.InventoryEdit.BindingId == "binding-1" &&
+                c.InventoryEdit.Link.Entry == entry && c.InventoryEdit.Role == SchemaContractKind.Event), Arg.Any<CancellationToken>());
+        }
+        else
+        {
+            if (outcome == "missing") Assert.IsType<NotFoundObjectResult>(result);
+            else Assert.Equal(409, Assert.IsType<StatusCodeResult>(result).StatusCode);
+            await context.VersionService.DidNotReceiveWithAnyArgs().Update(default!, default);
+        }
+    }
+
     [Fact]
     public async Task EditCanonicalOutputRetainsIdentityAndInvalidatesTargetDiagnostics()
     {
@@ -941,7 +971,8 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
             true,
             "not-a-ulid",
             " provider ",
-            SchemaContractKind.Event);
+            SchemaContractKind.Event,
+            string.Empty);
 
         var eventChannel = Assert.IsType<EventTriggerChannel>(fallbackChannel);
         Assert.Equal("events.sales.sale.created", eventChannel.Topic);
@@ -1758,7 +1789,8 @@ public sealed class ControlPlaneVersionDetailsPageModelTests
             false,
             false,
             "knowl",
-            SchemaContractKind.Command);
+            SchemaContractKind.Command,
+            string.Empty);
         Assert.Empty(binding.ContractKey);
         Assert.Equal(new SemanticVersion(1, 0, 0), binding.ContractVersion);
         Assert.NotEqual(default, binding.RegistryProviderId);

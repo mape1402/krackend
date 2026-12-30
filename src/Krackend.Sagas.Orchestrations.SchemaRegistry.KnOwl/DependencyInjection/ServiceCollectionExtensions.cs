@@ -39,6 +39,17 @@ public static class ServiceCollectionExtensions
                 provider.GetRequiredService<IOptions<KnOwlSchemaRegistryOptions>>(),
                 provider.GetRequiredService<IKnOwlControlPlaneCatalogRequestConfigurator>());
         });
+        services.TryAddSingleton<IBackendMapLookup, KnOwlBackendMapLookup>();
+        services.TryAddSingleton<IKnOwlBackendMapClient>(provider =>
+        {
+            var options = provider.GetRequiredService<IOptions<KnOwlSchemaRegistryOptions>>().Value;
+            var httpClient = new HttpClient
+            {
+                BaseAddress = EnsureTrailingSlash(options.BaseUri),
+                Timeout = options.Timeout <= TimeSpan.Zero ? TimeSpan.FromSeconds(30) : options.Timeout
+            };
+            return new KnOwlBackendMapHttpClient(httpClient, provider.GetRequiredService<IKnOwlControlPlaneCatalogRequestConfigurator>());
+        });
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISchemaContractResolver, KnOwlSchemaContractResolver>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISchemaContractCatalogProvider, KnOwlSchemaContractCatalogProvider>());
         return services;

@@ -14,6 +14,8 @@ public sealed record UpdateOrchestrationVersionCommand(
     string Notes,
     string UpdatedBy) : IRequest<bool>
 {
+    /// <summary>Optional inventory change for a single graph port.</summary>
+    public GraphInventoryEdit InventoryEdit { get; init; }
     /// <summary>Indicates that the lifecycle duration settings should be updated.</summary>
     public bool UpdateInstanceDurations { get; init; }
     /// <summary>Maximum lifetime in seconds; null inherits the runtime default and zero disables expiration.</summary>

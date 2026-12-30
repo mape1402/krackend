@@ -8,6 +8,7 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Storage;
+using Krackend.Sagas.Orchestrations.SchemaRegistry;
 using NSubstitute;
 
 namespace Krackend.Sagas.Orchestrations.Tests.Design;
@@ -83,8 +84,10 @@ public sealed class OrchestrationVersionPackageServiceTests
         Assert.Contains("source orchestration version", result.Message, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
-    public async Task ImportCreatesDraftInsideTheExistingOrchestrationAsOneTransaction()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ImportCreatesDraftInsideTheExistingOrchestrationAsOneTransaction(bool linked)
     {
         var definitions = Substitute.For<IOrchestrationDefinitionRepository>();
         var versions = Substitute.For<IOrchestrationVersionRepository>();
@@ -106,7 +109,10 @@ public sealed class OrchestrationVersionPackageServiceTests
 
         var service = CreateService(definitions, versions, stages, unitOfWork, taskDefinitions: tasks);
 
-        var importedVersionId = await service.ImportAsync(definitionId.ToString(), CreatePackageJson(), "operator");
+        var target = new BackendMapVersion(Guid.NewGuid(), "sales.create", "1.0.0", "orders");
+        var context = new BackendMapVersion(Guid.NewGuid(), "sales", "1", "domain");
+        var pin = linked ? new BackendMapBinding("command", new BackendMapEntry(target, context, null)) : null;
+        var importedVersionId = await service.ImportAsync(definitionId.ToString(), pin is null ? CreatePackageJson() : CreateLinkedPackageJson(pin), "operator");
 
         var version = Assert.Single(createdVersions);
         Assert.Equal(definitionId, version.OrchestrationDefinitionId);
@@ -116,6 +122,8 @@ public sealed class OrchestrationVersionPackageServiceTests
         var importedTask = Assert.Single(createdTasks);
         var messaging = Assert.IsType<MessagingTaskConfiguration>(importedTask.Configuration);
         Assert.Equal("sales-commands", messaging.RoutingScope);
+        Assert.Equal(pin, messaging.SchemaBinding?.BackendMap);
+        Assert.Equal(pin, messaging.RequestSchemaBinding?.BackendMap);
     }
 
     [Theory]
@@ -345,6 +353,26 @@ public sealed class OrchestrationVersionPackageServiceTests
             metadata,
             payloadFactory ?? Substitute.For<IOrchestrationArtifactPayloadFactory>(),
             unitOfWork ?? Substitute.For<IControlPlaneUnitOfWork>());
+    }
+
+    private static string CreateLinkedPackageJson(BackendMapBinding pin)
+    {
+        var package = JsonNode.Parse(CreatePackageJson())!.AsObject();
+        var artifact = JsonNode.Parse(package["ArtifactJson"]!.GetValue<string>())!;
+        var task = artifact["StageDefinitions"]![0]!["TaskDefinitions"]![0]!;
+        var configuration = task["Configuration"]!;
+        var binding = new SchemaBindingArtifact(Id.New(), ElementType.Task, Id.New(), Id.New(),
+            "sales.create", new SemanticVersion(1, 0, 0), Id.New(), false)
+        {
+            ContractKind = SchemaContractKind.CommandRequest,
+            BackendMap = pin
+        };
+        configuration["SchemaBinding"] = JsonSerializer.SerializeToNode(binding);
+        configuration["RequestSchemaBinding"] = JsonSerializer.SerializeToNode(binding);
+        var json = artifact.ToJsonString();
+        package["ArtifactJson"] = json;
+        package["ArtifactChecksum"] = $"sha256:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))).ToLowerInvariant()}";
+        return package.ToJsonString();
     }
 
     private static OrchestrationDefinition CreateDefinition(Id id, string key = "sales.sale.created") => new()
