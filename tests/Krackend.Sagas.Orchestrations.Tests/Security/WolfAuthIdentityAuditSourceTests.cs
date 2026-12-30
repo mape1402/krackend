@@ -8,6 +8,16 @@ namespace Krackend.Sagas.Orchestrations.Tests.Security;
 public sealed class WolfAuthIdentityAuditSourceTests
 {
     [Fact]
+    public async Task HostWithoutALocalIdentityStoreKeepsTheOptionalStreamEmpty()
+        => Assert.Empty(await new WolfAuthIdentityAuditSource().ReadRecentAsync(25));
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(101)]
+    public async Task OptionalStoreDoesNotBypassTheExportLimit(int take)
+        => await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => new WolfAuthIdentityAuditSource().ReadRecentAsync(take));
+
+    [Fact]
     public async Task AdapterOmitsMetadataMessagesAndUncorrelatedRecords()
     {
         var correlation = Guid.NewGuid();

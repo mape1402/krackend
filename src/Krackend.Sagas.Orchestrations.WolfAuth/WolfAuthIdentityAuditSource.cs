@@ -7,15 +7,16 @@ public sealed class WolfAuthIdentityAuditSource : IIdentityAuditSource
 {
     private readonly global::WolfAuth.IWolfAuthAuditStore _store;
 
-    /// <summary>Initializes the adapter with the host-configured WolfAuth audit store.</summary>
-    public WolfAuthIdentityAuditSource(global::WolfAuth.IWolfAuthAuditStore store)
-        => _store = store ?? throw new ArgumentNullException(nameof(store));
+    /// <summary>Initializes the reader with an optional host-configured identity audit store.</summary>
+    public WolfAuthIdentityAuditSource(global::WolfAuth.IWolfAuthAuditStore store = null)
+        => _store = store;
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<IdentityAuditEntry>> ReadRecentAsync(int take, CancellationToken cancellationToken = default)
     {
         if (take is < 1 or > 100)
             throw new ArgumentOutOfRangeException(nameof(take));
+        if (_store is null) return [];
 
         var records = await _store.GetRecentAsync(1000, cancellationToken);
         return records
