@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.Extensions.Options;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ConditionConfigurations;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.RetryStrategies;
@@ -112,6 +113,267 @@ public sealed class DetailsModel : PageModel
     public OrchestrationVersionModel SelectedVersion { get; private set; }
 
     public bool CanEdit => SelectedVersion?.Status == OrchestrationVersionStatus.Draft;
+
+    /// <summary>Replaces the normalization gates of a draft version.</summary>
+    public async Task<IActionResult> OnPostNormalizationGatesAsync([FromBody] SaveNormalizationGatesRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.OrchestrationId) ||
+            string.IsNullOrWhiteSpace(request.VersionId) || request.Gates is null)
+            return BadRequest("An orchestration, version and gate list are required.");
+
+        var current = await _versionService.GetById(new GetOrchestrationVersionByIdQuery(request.VersionId), cancellationToken);
+        if (current is null || !string.Equals(current.OrchestrationDefinitionId, request.OrchestrationId, StringComparison.Ordinal))
+            return NotFound();
+        if (current.Status != OrchestrationVersionStatus.Draft)
+            return BadRequest("Only a draft version can be edited.");
+        try
+        {
+            var saved = await _versionService.Update(new UpdateOrchestrationVersionCommand(
+                request.VersionId, current.VersionLabel, current.Description, current.Checksum, current.Notes, "web-ui")
+            { UpdateNormalizationGates = true, NormalizationGates = request.Gates }, cancellationToken);
+            if (!saved) return BadRequest("The normalization gates were not saved.");
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidOperationException)
+        {
+            return BadRequest(exception.Message);
+        }
+        return new JsonResult(new { saved = true });
+    }
+
+    /// <summary>Gate definitions to persist in a draft version.</summary>
+    public sealed class SaveNormalizationGatesRequest
+    {
+        public string OrchestrationId { get; set; }
+        public string VersionId { get; set; }
+        public IReadOnlyList<NormalizationGateArtifact> Gates { get; set; }
+    }
+
+    /// <summary>Adds a gate and its first input mapping to a draft version.</summary>
+    public async Task<IActionResult> OnPostAddNormalizationGateAsync(string orchestrationId, string versionId,
+        string gateKey, string outputKey, string outputVersion, string outputContractId,
+        string inputKey, string inputContractKey, string inputVersion, string inputContractId,
+        string registryProviderId, string mappingDsl, CancellationToken cancellationToken = default)
+    {
+        var current = await _versionService.GetById(new GetOrchestrationVersionByIdQuery(versionId), cancellationToken);
+        if (current is null || !string.Equals(current.OrchestrationDefinitionId, orchestrationId, StringComparison.Ordinal)) return NotFound();
+        if (current.Status != OrchestrationVersionStatus.Draft) return BadRequest("Only a draft version can be edited.");
+        try
+        {
+            if (string.IsNullOrWhiteSpace(gateKey) || string.IsNullOrWhiteSpace(outputKey) || string.IsNullOrWhiteSpace(inputKey) ||
+                string.IsNullOrWhiteSpace(inputContractKey) || string.IsNullOrWhiteSpace(mappingDsl))
+                throw new ArgumentException("Gate, schema, input and mapping fields are required.");
+            var elementId = RequiredId(orchestrationId);
+            var providerId = RequiredId(registryProviderId);
+            SchemaBindingArtifact Schema(string key, string version, string contractId) => new(
+                Id.New(), ElementType.Orchestration, elementId, RequiredId(contractId), key.Trim(), RequiredVersion(version), providerId, false)
+                { RegistryProviderKey = _defaultSchemaRegistryProviderKey };
+            var output = Schema(outputKey, outputVersion, outputContractId);
+            var input = Schema(inputContractKey, inputVersion, inputContractId);
+            var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = mappingDsl }) { IsEnabled = true };
+            var gate = new NormalizationGateArtifact(Id.New(), gateKey.Trim(), output, [new NormalizationInputArtifact(inputKey.Trim(), input, mapping)]);
+            var gates = (current.NormalizationGates ?? []).Append(gate).ToArray();
+            var saved = await _versionService.Update(new UpdateOrchestrationVersionCommand(versionId, current.VersionLabel,
+                current.Description, current.Checksum, current.Notes, "web-ui") { UpdateNormalizationGates = true, NormalizationGates = gates }, cancellationToken);
+            if (!saved) return BadRequest("The normalization gate was not saved.");
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidOperationException)
+        {
+            return BadRequest(exception.Message);
+        }
+        return RedirectToPage("/OrchestrationVersions/Details", new { area = "OrchestratorDesign", orchestrationId, versionId });
+    }
+
+    /// <summary>Adds an input mapping to an existing normalization gate.</summary>
+    public async Task<IActionResult> OnPostAddNormalizationVariantAsync(string orchestrationId, string versionId, string gateId,
+        string inputKey, string inputContractKey, string inputVersion, string inputContractId, string registryProviderId,
+        string mappingDsl, CancellationToken cancellationToken = default)
+    {
+        var current = await _versionService.GetById(new GetOrchestrationVersionByIdQuery(versionId), cancellationToken);
+        if (current is null || !string.Equals(current.OrchestrationDefinitionId, orchestrationId, StringComparison.Ordinal)) return NotFound();
+        if (current.Status != OrchestrationVersionStatus.Draft) return BadRequest("Only a draft version can be edited.");
+        try
+        {
+            var id = RequiredId(gateId);
+            var gates = (current.NormalizationGates ?? []).ToArray();
+            var index = Array.FindIndex(gates, gate => gate.Id == id);
+            if (index < 0) return NotFound();
+            if (string.IsNullOrWhiteSpace(inputKey) || string.IsNullOrWhiteSpace(inputContractKey) || string.IsNullOrWhiteSpace(mappingDsl))
+                throw new ArgumentException("Input, schema and mapping fields are required.");
+            if (gates[index].Inputs.Any(input => string.Equals(input.Key, inputKey.Trim(), StringComparison.OrdinalIgnoreCase)))
+                throw new ArgumentException("Input variant keys must be unique.");
+            var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, RequiredId(orchestrationId),
+                RequiredId(inputContractId), inputContractKey.Trim(), RequiredVersion(inputVersion), RequiredId(registryProviderId), false)
+                { RegistryProviderKey = _defaultSchemaRegistryProviderKey };
+            var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = mappingDsl }) { IsEnabled = true };
+            gates[index] = gates[index] with { Inputs = gates[index].Inputs.Append(new NormalizationInputArtifact(inputKey.Trim(), schema, mapping)).ToArray() };
+            var saved = await _versionService.Update(new UpdateOrchestrationVersionCommand(versionId, current.VersionLabel,
+                current.Description, current.Checksum, current.Notes, "web-ui") { UpdateNormalizationGates = true, NormalizationGates = gates }, cancellationToken);
+            if (!saved) return BadRequest("The normalization variant was not saved.");
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidOperationException)
+        { return BadRequest(exception.Message); }
+        return RedirectToPage("/OrchestrationVersions/Details", new { area = "OrchestratorDesign", orchestrationId, versionId });
+    }
+
+    /// <summary>Updates the canonical output binding of a draft normalization gate.</summary>
+    public async Task<IActionResult> OnPostEditNormalizationOutputAsync(string orchestrationId, string versionId, string gateId,
+        string outputKey, string outputVersion, string outputContractId, string registryProviderId, CancellationToken cancellationToken = default)
+    {
+        var current = await _versionService.GetById(new GetOrchestrationVersionByIdQuery(versionId), cancellationToken);
+        if (current is null || !string.Equals(current.OrchestrationDefinitionId, orchestrationId, StringComparison.Ordinal)) return NotFound();
+        if (current.Status != OrchestrationVersionStatus.Draft) return BadRequest("Only a draft version can be edited.");
+        try
+        {
+            var id = RequiredId(gateId);
+            var gates = (current.NormalizationGates ?? []).ToArray();
+            var index = Array.FindIndex(gates, gate => gate.Id == id);
+            if (index < 0) return NotFound();
+            if (string.IsNullOrWhiteSpace(outputKey)) throw new ArgumentException("A canonical schema key is required.");
+            var gate = gates[index];
+            var output = gate.CanonicalOutput with { ContractKey = outputKey.Trim(), ContractVersion = RequiredVersion(outputVersion),
+                ContractId = RequiredId(outputContractId), RegistryProviderId = RequiredId(registryProviderId), Snapshot = null };
+            var inputs = gate.Inputs.Select(input => input.Mapping.Configuration is DslTransformationConfigurationArtifact dsl
+                ? input with { Mapping = input.Mapping with { Configuration = dsl with { TargetSchemaHash = "", SemanticDiagnosticsJson = "{}" } } }
+                : input).ToArray();
+            gates[index] = gate with { CanonicalOutput = output, Inputs = inputs };
+            var saved = await _versionService.Update(new UpdateOrchestrationVersionCommand(versionId, current.VersionLabel,
+                current.Description, current.Checksum, current.Notes, "web-ui") { UpdateNormalizationGates = true, NormalizationGates = gates }, cancellationToken);
+            if (!saved) return BadRequest("The canonical output was not saved.");
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidOperationException)
+        { return BadRequest(exception.Message); }
+        return RedirectToPage("/OrchestrationVersions/Details", new { area = "OrchestratorDesign", orchestrationId, versionId });
+    }
+
+    /// <summary>Updates an existing DSL input mapping without changing the gate or binding identity.</summary>
+    public async Task<IActionResult> OnPostEditNormalizationVariantAsync(string orchestrationId, string versionId, string gateId,
+        string inputKey, string inputContractKey, string inputVersion, string inputContractId, string registryProviderId,
+        string mappingDsl, CancellationToken cancellationToken = default)
+    {
+        var current = await _versionService.GetById(new GetOrchestrationVersionByIdQuery(versionId), cancellationToken);
+        if (current is null || !string.Equals(current.OrchestrationDefinitionId, orchestrationId, StringComparison.Ordinal)) return NotFound();
+        if (current.Status != OrchestrationVersionStatus.Draft) return BadRequest("Only a draft version can be edited.");
+        try
+        {
+            var id = RequiredId(gateId);
+            var gates = (current.NormalizationGates ?? []).ToArray();
+            var index = Array.FindIndex(gates, gate => gate.Id == id);
+            if (index < 0) return NotFound();
+            var inputs = gates[index].Inputs.ToArray();
+            var inputIndex = Array.FindIndex(inputs, input => string.Equals(input.Key, inputKey, StringComparison.OrdinalIgnoreCase));
+            if (inputIndex < 0) return NotFound();
+            if (string.IsNullOrWhiteSpace(inputContractKey) || string.IsNullOrWhiteSpace(mappingDsl))
+                throw new ArgumentException("Schema and mapping fields are required.");
+            var oldInput = inputs[inputIndex];
+            if (oldInput.Mapping.Configuration is not DslTransformationConfigurationArtifact dsl)
+                throw new InvalidOperationException("Only DSL mappings can be edited here.");
+            var schema = oldInput.InputSchema with { ContractKey = inputContractKey.Trim(), ContractVersion = RequiredVersion(inputVersion),
+                ContractId = RequiredId(inputContractId), RegistryProviderId = RequiredId(registryProviderId), Snapshot = null };
+            inputs[inputIndex] = oldInput with { InputSchema = schema, Mapping = oldInput.Mapping with { Configuration = dsl with
+                { Dsl = mappingDsl, SourceContextHash = "", TargetSchemaHash = "", SemanticDiagnosticsJson = "{}" } } };
+            gates[index] = gates[index] with { Inputs = inputs };
+            var saved = await _versionService.Update(new UpdateOrchestrationVersionCommand(versionId, current.VersionLabel,
+                current.Description, current.Checksum, current.Notes, "web-ui") { UpdateNormalizationGates = true, NormalizationGates = gates }, cancellationToken);
+            if (!saved) return BadRequest("The normalization variant was not saved.");
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidOperationException)
+        { return BadRequest(exception.Message); }
+        return RedirectToPage("/OrchestrationVersions/Details", new { area = "OrchestratorDesign", orchestrationId, versionId });
+    }
+
+    /// <summary>Removes a gate or one of its input variants from a draft version.</summary>
+    public async Task<IActionResult> OnPostRemoveNormalizationGateAsync(string orchestrationId, string versionId,
+        string gateId, string inputKey, CancellationToken cancellationToken = default)
+    {
+        var current = await _versionService.GetById(new GetOrchestrationVersionByIdQuery(versionId), cancellationToken);
+        if (current is null || !string.Equals(current.OrchestrationDefinitionId, orchestrationId, StringComparison.Ordinal)) return NotFound();
+        if (current.Status != OrchestrationVersionStatus.Draft) return BadRequest("Only a draft version can be edited.");
+        try
+        {
+            var id = RequiredId(gateId);
+            var gates = (current.NormalizationGates ?? []).ToList();
+            var index = gates.FindIndex(gate => gate.Id == id);
+            if (index < 0) return NotFound();
+            if (string.IsNullOrWhiteSpace(inputKey)) gates.RemoveAt(index);
+            else
+            {
+                var inputs = gates[index].Inputs.Where(input => !string.Equals(input.Key, inputKey, StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (inputs.Length == gates[index].Inputs.Count) return NotFound();
+                if (inputs.Length == 0) return BadRequest("A gate must retain at least one input variant.");
+                gates[index] = gates[index] with { Inputs = inputs };
+            }
+            var saved = await _versionService.Update(new UpdateOrchestrationVersionCommand(versionId, current.VersionLabel,
+                current.Description, current.Checksum, current.Notes, "web-ui") { UpdateNormalizationGates = true, NormalizationGates = gates }, cancellationToken);
+            if (!saved) return BadRequest("The normalization change was not saved.");
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidOperationException)
+        { return BadRequest(exception.Message); }
+        return RedirectToPage("/OrchestrationVersions/Details", new { area = "OrchestratorDesign", orchestrationId, versionId });
+    }
+
+    private static Id RequiredId(string text) => Ulid.TryParse(text, out var value) ? new Id(value) : throw new ArgumentException("Schema and registry IDs must be valid identifiers.");
+
+    private static SemanticVersion RequiredVersion(string text)
+    {
+        var parts = (text ?? "").Split('.');
+        if (parts.Length != 3 || !int.TryParse(parts[0], out var major) || !int.TryParse(parts[1], out var minor) || !int.TryParse(parts[2], out var patch) || major < 0 || minor < 0 || patch < 0)
+            throw new ArgumentException("Schema versions must use non-negative major.minor.patch values.");
+        return new SemanticVersion(major, minor, patch);
+    }
+
+    /// <summary>Saves trigger entry points and directed stage/task edges for an editable version.</summary>
+    public async Task<IActionResult> OnPostTriggerPathsAsync(string orchestrationId, string versionId,
+        string nodes, string edges, string entries, CancellationToken cancellationToken = default,
+        string terminals = null, string joins = null, bool editOutcomes = false)
+    {
+        var current = await _versionService.GetById(new GetOrchestrationVersionByIdQuery(versionId), cancellationToken);
+        if (current is null || !string.Equals(current.OrchestrationDefinitionId, orchestrationId, StringComparison.Ordinal))
+            return NotFound();
+        if (current.Status != OrchestrationVersionStatus.Draft)
+            return BadRequest("Only a draft version can be edited.");
+        try
+        {
+            static string[] Lines(string text) => (text ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            static Id GraphId(string text) => Ulid.TryParse(text, out var value)
+                ? new Id(value) : throw new ArgumentException("Every graph ID must be a valid identifier.");
+            static (Id, Id) Pair(string line)
+            {
+                var values = line.Split(',', StringSplitOptions.TrimEntries);
+                if (values.Length != 2) throw new ArgumentException("Each connection must contain two comma-separated IDs.");
+                return (GraphId(values[0]), GraphId(values[1]));
+            }
+            var nodeLines = Lines(nodes);
+            var edgeLines = Lines(edges);
+            var entryLines = Lines(entries);
+            var graph = nodeLines.Length + edgeLines.Length + entryLines.Length == 0 ? null : new TriggerPathGraphArtifact(
+                nodeLines.Select(GraphId).ToArray(),
+                edgeLines.Select(line => { var (from, to) = Pair(line); return new TriggerPathEdgeArtifact(from, to); }).ToArray(),
+                entryLines.Select(line => { var (trigger, entry) = Pair(line); return new TriggerPathEntryArtifact(trigger, entry); }).ToArray());
+            if (graph is not null)
+            {
+                graph = editOutcomes
+                    ? TriggerPathForm.Apply(graph, current.TriggerPathGraph,
+                        TriggerPathForm.Bindings(current.TriggerPathGraph, current.NormalizationGates, current.SwitchGates),
+                        terminals, joins)
+                    : graph with
+                    {
+                        Terminals = current.TriggerPathGraph?.Terminals, Joins = current.TriggerPathGraph?.Joins,
+                        Calls = current.TriggerPathGraph?.Calls, CallableEntries = current.TriggerPathGraph?.CallableEntries
+                    };
+            }
+            else if (!string.IsNullOrWhiteSpace(terminals) || !string.IsNullOrWhiteSpace(joins))
+                throw new ArgumentException("Clear terminals and joins when removing the graph.");
+            await _versionService.Update(new UpdateOrchestrationVersionCommand(
+                versionId, current.VersionLabel, current.Description, current.Checksum, current.Notes, "web-ui")
+            { UpdateTriggerPathGraph = true, TriggerPathGraph = graph }, cancellationToken);
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidOperationException)
+        {
+            return BadRequest(exception.Message);
+        }
+        return RedirectToPage("/OrchestrationVersions/Details", new { area = "OrchestratorDesign", orchestrationId, versionId });
+    }
 
     /// <summary>Updates the instance lifetime policy of an editable roadmap.</summary>
     public async Task<IActionResult> OnPostInstanceDurationsAsync(

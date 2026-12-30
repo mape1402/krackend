@@ -5,6 +5,12 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Api;
 /// </summary>
 public sealed class RuntimeRestApiAuthorizationOptions
 {
+    /// <summary>Policy required for authenticated runtime-to-runtime child commands. Empty denies access.</summary>
+    public string LinkedCallsPolicy { get; set; } = string.Empty;
+
+    /// <summary>Separate policy for explicit operator child compensation. Empty denies access.</summary>
+    public string ForceChildCompensationPolicy { get; set; } = string.Empty;
+
     /// <summary>
     /// Gets or sets the policy required by runtime read endpoints.
     /// </summary>

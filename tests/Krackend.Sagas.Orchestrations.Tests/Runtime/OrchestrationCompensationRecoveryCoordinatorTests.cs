@@ -17,6 +17,28 @@ using NSubstitute;
 public sealed class OrchestrationCompensationRecoveryCoordinatorTests
 {
     [Fact]
+    public async Task SettledDeliveryWaitsForTheFinalizationLeaseInsteadOfLeavingALiveClaim()
+    {
+        var fixture = new RecoveryFixture();
+        var state = CreateState();
+        fixture.Arrange(state);
+        var dispatched = false;
+        fixture.Dispatcher.DispatchAsync(Arg.Any<RemoteCommand>(), Arg.Any<CancellationToken>())
+            .Returns(_ => { dispatched = true; return Task.CompletedTask; });
+        fixture.LeaseCoordinator.TryExecuteAsync(Arg.Any<Id>(), Arg.Any<Func<CancellationToken, Task>>(),
+                Arg.Any<CancellationToken>(), Arg.Any<bool>())
+            .Returns(async call =>
+            {
+                if (dispatched && !call.ArgAt<bool>(3)) return false;
+                await call.ArgAt<Func<CancellationToken, Task>>(1)(call.ArgAt<CancellationToken>(2));
+                return true;
+            });
+        Assert.Equal(1, await fixture.Coordinator.RecoverPendingCompensationsAsync(10));
+        Assert.Equal("Completed", state.Compensation.Status);
+        Assert.NotNull(state.Compensation.CompletedOnUtc);
+    }
+
+    [Fact]
     public async Task RecoverPendingCompensationsDispatchesThePersistedCommandAndCompletesTheIntent()
     {
         var fixture = new RecoveryFixture();
@@ -198,7 +220,7 @@ public sealed class OrchestrationCompensationRecoveryCoordinatorTests
                     Arg.Any<Id>(),
                     Arg.Any<Func<CancellationToken, Task>>(),
                     Arg.Any<CancellationToken>(),
-                    waitForLease: false)
+                    waitForLease: Arg.Any<bool>())
                 .Returns(async call =>
                 {
                     await call.ArgAt<Func<CancellationToken, Task>>(1)(call.ArgAt<CancellationToken>(2));

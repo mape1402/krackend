@@ -25,12 +25,20 @@ internal sealed class DefaultTriggerPayloadValidator : ITriggerPayloadValidator
     public async Task<OrchestrationValidationResult> ValidateAsync(
         ResolvedOrchestrationArtifact artifact,
         JsonNode payload,
+        string ingressConfigurationKey,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(artifact);
 
-        var trigger = artifact.Artifact.TriggerBindings
-            .FirstOrDefault(x => x.IsEnabled && x.TriggerChannel is EventTriggerChannelArtifact);
+        var triggers = artifact.Artifact.TriggerBindings.Where(x => x.IsEnabled && x.TriggerChannel is EventTriggerChannelArtifact).ToArray();
+        const string prefix = "trigger:";
+        var suppliedId = !string.IsNullOrWhiteSpace(ingressConfigurationKey) && ingressConfigurationKey.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            ? ingressConfigurationKey[prefix.Length..] : null;
+        var trigger = suppliedId is not null && Ulid.TryParse(suppliedId, out var parsed)
+            ? triggers.FirstOrDefault(candidate => candidate.Id.Value == parsed) : null;
+        if (trigger is null && artifact.Artifact.TriggerPathGraph is not null)
+            return OrchestrationValidationResult.Failure("TriggerBindingNotResolved", "The ingress does not identify an enabled trigger binding for this graph.");
+        trigger ??= triggers.FirstOrDefault(); // Preserve legacy linear ingress behavior when no binding can be resolved.
         if (trigger?.TriggerChannel is not EventTriggerChannelArtifact eventTrigger)
         {
             return OrchestrationValidationResult.Success();

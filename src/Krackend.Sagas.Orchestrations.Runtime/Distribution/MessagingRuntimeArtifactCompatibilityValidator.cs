@@ -9,6 +9,7 @@ using Krackend.Sagas.Orchestrations.Runtime.Engine.Artifacts;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Dispatching;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Dispatching.Messaging;
 using Krackend.Sagas.Orchestrations.Runtime.Extensions;
+using Krackend.Sagas.Orchestrations.Runtime.Engine.Validation;
 
 /// <summary>
 /// Validates deployable artifacts against configured runtime task adapter capabilities.
@@ -18,6 +19,7 @@ public sealed class MessagingRuntimeArtifactCompatibilityValidator : IRuntimeArt
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
     private readonly ITaskRuntimeAdapterRegistry _adapterRegistry;
     private readonly IOrchestrationArtifactMigrator _artifactMigrator;
+    private readonly IOrchestrationSchemaSnapshotValidator _graphValidator;
     private readonly IRuntimeExtensionPackageRepository _extensionPackageRepository;
 
     /// <summary>
@@ -55,11 +57,14 @@ public sealed class MessagingRuntimeArtifactCompatibilityValidator : IRuntimeArt
     /// <param name="adapterRegistry">Runtime task adapter registry.</param>
     /// <param name="artifactMigrator">Artifact migrator.</param>
     /// <param name="extensionPackageRepository">Runtime extension package repository.</param>
+    /// <param name="graphValidator">Configured snapshot validation capability for graph inputs.</param>
     public MessagingRuntimeArtifactCompatibilityValidator(
         ITaskRuntimeAdapterRegistry adapterRegistry,
         IOrchestrationArtifactMigrator artifactMigrator,
-        IRuntimeExtensionPackageRepository extensionPackageRepository)
+        IRuntimeExtensionPackageRepository extensionPackageRepository,
+        IOrchestrationSchemaSnapshotValidator graphValidator = null)
     {
+        _graphValidator = graphValidator;
         _adapterRegistry = adapterRegistry ?? throw new ArgumentNullException(nameof(adapterRegistry));
         _artifactMigrator = artifactMigrator ?? throw new ArgumentNullException(nameof(artifactMigrator));
         _extensionPackageRepository = extensionPackageRepository;
@@ -100,8 +105,21 @@ public sealed class MessagingRuntimeArtifactCompatibilityValidator : IRuntimeArt
                 "Artifact payload could not be deserialized as an orchestration artifact.");
         }
 
-        var result = await ValidateArtifactAsync(_artifactMigrator.Migrate(artifact), cancellationToken);
-        return result;
+        if (artifact.TriggerPathGraph is not null)
+        {
+            if ((artifact.RequiredCapabilities ?? []).Any(capability =>
+                capability.ExtensionKey == TriggerGraphRequirements.ExtensionKey && !TriggerGraphRequirements.Matches(capability)))
+                return Failure("TriggerGraphCapabilityUnsupported", "This runtime cannot execute the requested trigger graph contract version.");
+            if (!(artifact.RequiredCapabilities ?? []).Any(TriggerGraphRequirements.Matches))
+                return Failure("TriggerGraphCapabilityMissing", "Graph artifacts must declare the versioned trigger graph capability.");
+            if (_graphValidator is null)
+                return Failure("TriggerGraphValidatorMissing", "The runtime has no graph schema snapshot validator.");
+        }
+        try { return await ValidateArtifactAsync(_artifactMigrator.Migrate(artifact), cancellationToken); }
+        catch (Exception error) when (artifact.TriggerPathGraph is not null && error is ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            return Failure("TriggerGraphInvalid", error.Message);
+        }
     }
 
     private async Task<RuntimeArtifactCompatibilityValidationResult> ValidateArtifactAsync(
@@ -125,6 +143,7 @@ public sealed class MessagingRuntimeArtifactCompatibilityValidator : IRuntimeArt
 
         foreach (var trigger in artifact.TriggerBindings?.Where(trigger => trigger.IsEnabled) ?? Enumerable.Empty<TriggerBindingArtifact>())
         {
+            if (artifact.TriggerPathGraph?.CallableEntries?.Any(entry => entry.Id == trigger.Id) == true) continue;
             if (trigger.TriggerType != TriggerType.Event ||
                 trigger.TriggerChannel is not EventTriggerChannelArtifact)
             {
@@ -670,6 +689,11 @@ public sealed class MessagingRuntimeArtifactCompatibilityValidator : IRuntimeArt
     {
         foreach (var capability in artifact.RequiredCapabilities ?? Array.Empty<RequiredCapabilityArtifact>())
         {
+            if (capability.ExtensionKey == TriggerGraphRequirements.ExtensionKey)
+            {
+                if (TriggerGraphRequirements.Matches(capability)) continue;
+                return Failure("TriggerGraphCapabilityUnsupported", "This runtime cannot execute the requested trigger graph contract version.");
+            }
             if (string.IsNullOrWhiteSpace(capability.ExtensionKey) ||
                 string.Equals(capability.ExtensionKey, ExtensionConstants.BuiltInExtensionKey, StringComparison.OrdinalIgnoreCase))
             {

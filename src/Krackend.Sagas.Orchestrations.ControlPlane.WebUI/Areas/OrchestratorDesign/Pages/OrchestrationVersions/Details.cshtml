@@ -1,6 +1,8 @@
 @page
 @model Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.OrchestrationVersions.DetailsModel
 @using Krackend.Sagas.Orchestrations.WebUI.Roadmaps
+@using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.OrchestrationVersions
+@using Krackend.Sagas.Orchestrations.Abstractions.Artifacts
 @using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Infrastructure
 @{
     string VersionLabel()
@@ -40,6 +42,10 @@
          data-activate-compensation-url="@Url.Page(null, "ActivateCompensationAnchor")"
          data-stage-page-template="@Url.Page("/OrchestrationStages/Details", new { area = "OrchestratorDesign", orchestrationId = Model.OrchestrationId, versionId = Model.VersionId, stageId = "__stageId__" })">
     <div class="od-designer-canvas">
+        @if (Model.SelectedVersion?.TriggerPathGraph is not null)
+        {
+            <p role="status">The roadmap shows the legacy stage order. See Trigger paths below for the saved connections.</p>
+        }
         @if (Model.Roadmaps is null)
         {
             <div class="od-designer-load-error">The roadmap could not be projected. @Model.ErrorMessage</div>
@@ -65,6 +71,231 @@
             })
         }
     </div>
+    @if (Model.SelectedVersion?.TriggerPathGraph is { } triggerGraph)
+    {
+        string NodeLabel(string id) => Model.Stages.FirstOrDefault(stage => stage.Id == id)?.Name
+            ?? Model.ForwardTasks.FirstOrDefault(task => task.Id == id)?.Name
+            ?? Model.SelectedVersion?.NormalizationGates?.FirstOrDefault(gate => gate.Id.ToString() == id)?.Key
+            ?? Model.SelectedVersion?.SwitchGates?.FirstOrDefault(gate => gate.Id.ToString() == id)?.Key ?? id;
+        string TriggerLabel(string id) => Model.TriggerBindings.FirstOrDefault(trigger => trigger.Id == id)?.Key ?? id;
+        <section aria-label="Trigger paths">
+            <h2>Trigger paths</h2>
+            <p>Configured paths and shared nodes for this version.</p>
+            @foreach (var path in TriggerPathSummary.Build(triggerGraph))
+            {
+                var command = triggerGraph.CallableEntries?.SingleOrDefault(e => e.Id == path.Trigger);
+                var title = command is null ? TriggerLabel(path.Trigger.ToString()) : $"Command {command.Id}";
+                <section aria-label="Path for @title">
+                    <h3>@title</h3>
+                    @if (command is not null)
+                    {
+                        <p>Request @command.Request.ContractKey @command.Request.ContractVersion →
+                            result @command.Result.ContractKey @command.Result.ContractVersion</p>
+                        <p>Allowed callers · @string.Join(", ", command.AllowedCallerDefinitions)</p>
+                    }
+                    <p>Entry: @NodeLabel(path.Entry.ToString())</p>
+                    <ul>
+                        @foreach (var node in path.Nodes)
+                        {
+                            <li>@NodeLabel(node.ToString())@(path.SharedNodes.Contains(node) ? " (shared)" : "")</li>
+                        }
+                    </ul>
+                    <ul>
+                        @foreach (var edge in path.Connections)
+                        {
+                            <li>@NodeLabel(edge.From.ToString()) → @NodeLabel(edge.To.ToString())</li>
+                        }
+                    </ul>
+                </section>
+            }
+            @foreach (var call in triggerGraph.Calls ?? [])
+            {
+                <h3>Child call at @NodeLabel(call.Task.ToString())</h3>
+                <dl>
+                    <dt>Child definition</dt><dd>@call.ChildDefinition</dd>
+                    <dt>Pinned version</dt><dd>@call.Version · @call.ChildVersion</dd>
+                    <dt>Checksum</dt><dd><code>@call.Checksum</code></dd>
+                    <dt>Command entry</dt><dd>@call.Entry</dd>
+                    <dt>Completion</dt><dd>@(call.WaitForCompletion ? "Wait for child" : $"Detached · {call.DetachedPolicy}")</dd>
+                    <dt>Execution</dt><dd>@(call.AllowCrossNode ? "Cross-node allowed" : "Local only")</dd>
+                </dl>
+            }
+            @foreach (var join in triggerGraph.Joins ?? [])
+            {
+                <h3>Join at @NodeLabel(join.Target.Element.ToString())</h3>
+                <p>@join.Mode · @join.Target.Kind · @join.CanonicalPayload.ContractKey @join.CanonicalPayload.ContractVersion</p>
+                <p>Payload from @(join.PayloadSource is { } source ? NodeLabel(source.ToString()) : "the selected alternative")</p>
+            }
+            @foreach (var terminal in triggerGraph.Terminals ?? [])
+            {
+                <p>@NodeLabel(terminal.Node.ToString()) → @terminal.Outcome</p>
+            }
+            <h3>All configured connections</h3>
+            <ul>
+                @foreach (var command in triggerGraph.CallableEntries ?? [])
+                {
+                    <li>Command @command.Id → @NodeLabel(command.EntryNode.ToString())</li>
+                }
+                @foreach (var entry in triggerGraph.Entries)
+                {
+                    <li>Trigger @TriggerLabel(entry.Trigger.ToString()) → @NodeLabel(entry.Entry.ToString())</li>
+                }
+                @foreach (var edge in triggerGraph.Edges)
+                {
+                    <li>@NodeLabel(edge.From.ToString()) → @NodeLabel(edge.To.ToString())</li>
+                }
+            </ul>
+        </section>
+    }
+    @if (Model.SelectedVersion?.NormalizationGates is { Count: > 0 } configuredGates)
+    {
+        <section aria-label="Normalization gates">
+            <h2>Normalization gates</h2>
+            @foreach (var gate in configuredGates)
+            {
+                <h3>@gate.Key</h3>
+                <p>Canonical output: @gate.CanonicalOutput.ContractKey @gate.CanonicalOutput.ContractVersion</p>
+                @if (Model.CanEdit)
+                {
+                    <details>
+                        <summary>Edit canonical output for @gate.Key</summary>
+                        <form method="post" asp-page-handler="EditNormalizationOutput">
+                            <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                            <input type="hidden" name="versionId" value="@Model.VersionId" />
+                            <input type="hidden" name="gateId" value="@gate.Id" />
+                            <label>Canonical schema key <input name="outputKey" value="@gate.CanonicalOutput.ContractKey" required /></label>
+                            <label>Canonical schema version <input name="outputVersion" value="@gate.CanonicalOutput.ContractVersion" required /></label>
+                            <label>Canonical contract ID <input name="outputContractId" value="@gate.CanonicalOutput.ContractId" required /></label>
+                            <label>Registry provider ID <input name="registryProviderId" value="@gate.CanonicalOutput.RegistryProviderId" required /></label>
+                            <button type="submit">Save canonical output</button>
+                        </form>
+                    </details>
+                }
+                <ul>
+                    @foreach (var input in gate.Inputs)
+                    {
+                        <li>
+                            @input.Key: @input.InputSchema.ContractKey @input.InputSchema.ContractVersion (@input.Mapping.Engine)
+                            @if (Model.CanEdit && input.Mapping.Configuration is DslTransformationConfigurationArtifact dsl)
+                            {
+                                <details>
+                                    <summary>Edit @input.Key</summary>
+                                    <form method="post" asp-page-handler="EditNormalizationVariant">
+                                        <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                                        <input type="hidden" name="versionId" value="@Model.VersionId" />
+                                        <input type="hidden" name="gateId" value="@gate.Id" />
+                                        <input type="hidden" name="inputKey" value="@input.Key" />
+                                        <label>Input schema key <input name="inputContractKey" value="@input.InputSchema.ContractKey" required /></label>
+                                        <label>Input schema version <input name="inputVersion" value="@input.InputSchema.ContractVersion" required /></label>
+                                        <label>Input contract ID <input name="inputContractId" value="@input.InputSchema.ContractId" required /></label>
+                                        <label>Registry provider ID <input name="registryProviderId" value="@input.InputSchema.RegistryProviderId" required /></label>
+                                        <label>Mapping DSL <textarea name="mappingDsl" required>@dsl.Dsl</textarea></label>
+                                        <button type="submit">Save @input.Key</button>
+                                    </form>
+                                </details>
+                            }
+                            @if (Model.CanEdit && gate.Inputs.Count > 1)
+                            {
+                                <form method="post" asp-page-handler="RemoveNormalizationGate">
+                                    <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                                    <input type="hidden" name="versionId" value="@Model.VersionId" />
+                                    <input type="hidden" name="gateId" value="@gate.Id" />
+                                    <input type="hidden" name="inputKey" value="@input.Key" />
+                                    <button type="submit">Remove @input.Key</button>
+                                </form>
+                            }
+                        </li>
+                    }
+                </ul>
+                @if (Model.CanEdit)
+                {
+                    <form method="post" asp-page-handler="RemoveNormalizationGate">
+                        <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                        <input type="hidden" name="versionId" value="@Model.VersionId" />
+                        <input type="hidden" name="gateId" value="@gate.Id" />
+                        <button type="submit">Remove @gate.Key</button>
+                    </form>
+                    <details>
+                        <summary>Add input variant to @gate.Key</summary>
+                        <form method="post" asp-page-handler="AddNormalizationVariant">
+                            <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                            <input type="hidden" name="versionId" value="@Model.VersionId" />
+                            <input type="hidden" name="gateId" value="@gate.Id" />
+                            <label>Input variant key <input name="inputKey" required /></label>
+                            <label>Input schema key <input name="inputContractKey" required /></label>
+                            <label>Input schema version <input name="inputVersion" value="1.0.0" required /></label>
+                            <label>Input contract ID <input name="inputContractId" required /></label>
+                            <label>Registry provider ID <input name="registryProviderId" required /></label>
+                            <label>Mapping DSL <textarea name="mappingDsl" required></textarea></label>
+                            <button type="submit">Add variant</button>
+                        </form>
+                    </details>
+                }
+            }
+        </section>
+    }
+    @if (Model.CanEdit)
+    {
+        var editableGraph = Model.SelectedVersion?.TriggerPathGraph;
+        <details>
+            <summary>Add normalization gate</summary>
+            <form method="post" asp-page-handler="AddNormalizationGate">
+                <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                <input type="hidden" name="versionId" value="@Model.VersionId" />
+                <label>Gate key <input name="gateKey" required /></label>
+                <label>Canonical schema key <input name="outputKey" required /></label>
+                <label>Canonical schema version <input name="outputVersion" value="1.0.0" required /></label>
+                <label>Canonical contract ID <input name="outputContractId" required /></label>
+                <label>Input variant key <input name="inputKey" required /></label>
+                <label>Input schema key <input name="inputContractKey" required /></label>
+                <label>Input schema version <input name="inputVersion" value="1.0.0" required /></label>
+                <label>Input contract ID <input name="inputContractId" required /></label>
+                <label>Registry provider ID <input name="registryProviderId" required /></label>
+                <label>Mapping DSL <textarea name="mappingDsl" required></textarea></label>
+                <button type="submit">Add gate</button>
+            </form>
+        </details>
+        <details>
+            <summary>Edit trigger paths</summary>
+            <p>Use one node ID per line. Enter each connection as from ID,to ID and each entry as trigger ID,node ID. Clear all five fields to return to a linear path.</p>
+            <ul>
+                @foreach (var trigger in Model.TriggerBindings) { <li>Trigger @trigger.Key: @trigger.Id</li> }
+                @foreach (var stage in Model.Stages) { <li>Stage @stage.Name: @stage.Id</li> }
+                @foreach (var task in Model.ForwardTasks) { <li>Task @task.Name: @task.Id</li> }
+                @foreach (var gate in Model.SelectedVersion?.NormalizationGates ?? []) { <li>Normalization gate @gate.Key: @gate.Id</li> }
+            </ul>
+            @foreach (var branch in Model.SelectedVersion?.SwitchGates ?? [])
+            {
+                <p>Switch @branch.Key · @branch.Id</p>
+                <ul>
+                    @foreach (var option in branch.Options) { <li>@option.Key → @option.Target</li> }
+                </ul>
+            }
+            <p>Canonical bindings available for joins</p>
+            <ul>
+                @foreach (var binding in TriggerPathForm.Bindings(editableGraph, Model.SelectedVersion?.NormalizationGates, Model.SelectedVersion?.SwitchGates))
+                {
+                    <li>@binding.ContractKey @binding.ContractVersion · @binding.Id</li>
+                }
+            </ul>
+            <form method="post" asp-page-handler="TriggerPaths">
+                <input type="hidden" name="editOutcomes" value="true" />
+                <input type="hidden" name="orchestrationId" value="@Model.OrchestrationId" />
+                <input type="hidden" name="versionId" value="@Model.VersionId" />
+                <label>Stage, task and gate IDs<textarea name="nodes">@(editableGraph is null ? "" : string.Join("\n", editableGraph.Nodes))</textarea></label>
+                <label>Connections<textarea name="edges">@(editableGraph is null ? "" : string.Join("\n", editableGraph.Edges.Select(edge => $"{edge.From},{edge.To}")))</textarea></label>
+                <label>Trigger entries<textarea name="entries">@(editableGraph is null ? "" : string.Join("\n", editableGraph.Entries.Select(entry => $"{entry.Trigger},{entry.Entry}")))</textarea></label>
+                <label>Terminals (node ID, Success or Failure)
+                    <textarea name="terminals">@(string.Join("\n", (editableGraph?.Terminals ?? []).Select(t => $"{t.Node},{t.Outcome}")))</textarea>
+                </label>
+                <p>For each join enter the target ID, entry port (StageEntered, TaskStarted or GateStarted), mode (Exclusive or AllActive) and binding ID. Separate fields with commas. For AllActive, append the incoming node ID that supplies the payload.</p>
+                <label>Joins
+                    <textarea name="joins">@(string.Join("\n", (editableGraph?.Joins ?? []).Select(j => $"{j.Target.Element},{j.Target.Kind},{j.Mode},{j.CanonicalPayload.Id}" + (j.PayloadSource is { } input ? $",{input}" : ""))))</textarea>
+                </label>
+                <button type="submit">Save trigger paths</button>
+            </form>
+        </details>
+    }
     <form data-designer-token hidden>@Html.AntiForgeryToken()</form>
 </section>
 

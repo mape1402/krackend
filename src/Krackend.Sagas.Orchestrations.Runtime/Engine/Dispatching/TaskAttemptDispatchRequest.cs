@@ -34,5 +34,7 @@ internal sealed class TaskAttemptDispatchRequest
 
     public OrchestrationDecisionState State { get; init; }
 
+    public bool PreparationFailed { get; set; }
+
     public bool StateUpdated { get; set; }
 }

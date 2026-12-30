@@ -47,6 +47,15 @@ public sealed class OrchestrationVersionEntity
     /// <summary>Idle window in seconds; null inherits the runtime default.</summary>
     public int? IdleDurationSeconds { get; set; }
 
+    /// <summary>Optional serialized trigger-path graph for this design version.</summary>
+    public string TriggerPathGraphJson { get; set; }
+
+    /// <summary>Optional serialized normalization gates for this design version.</summary>
+    public string NormalizationGatesJson { get; set; }
+
+    /// <summary>Optional serialized switch gates for this design version.</summary>
+    public string SwitchGatesJson { get; set; }
+
     /// <summary>
     /// Gets or sets Description.
     /// </summary>

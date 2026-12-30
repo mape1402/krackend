@@ -9,6 +9,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Decisions
         StageArtifact Stage,
         string Payload) : IDecision
     {
+        public Id? GraphSource { get; init; }
+
         public string Kind => "start-stage";
 
         public OrchestrationInstance Instance { get; init; }

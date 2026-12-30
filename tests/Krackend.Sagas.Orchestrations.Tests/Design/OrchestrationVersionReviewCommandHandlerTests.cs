@@ -1,4 +1,5 @@
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.Contracts.Events;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Distribution;
@@ -13,6 +14,118 @@ namespace Krackend.Sagas.Orchestrations.Tests.Design;
 
 public sealed class OrchestrationVersionReviewCommandHandlerTests
 {
+    [Fact]
+    public async Task RequestDeploymentReportsSwitchOptionWithoutGraphConnection()
+    {
+        var fixture = new Fixture(OrchestrationVersionStatus.Draft);
+        var target = new StageDefinition { Id = Id.New(), Key = "target", Name = "Target" };
+        var trigger = new TriggerBinding { Id = Id.New(), IsEnabled = true, TriggerChannel = null! };
+        var gateId = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(), "payload", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var condition = new ExecutionConditionArtifact(EngineType.DSL, new DslConditionConfigurationArtifact(new Expression("true"))) { IsEnabled = true };
+        var option = new SwitchOptionArtifact(Id.New(), "option", condition, target.Id, schema);
+        fixture.Version.StageDefinitions = [target]; fixture.Version.TriggerBindings = [trigger];
+        fixture.Version.SwitchGates = [new SwitchGateArtifact(gateId, "switch", [option])];
+        fixture.Version.TriggerPathGraph = new TriggerPathGraphArtifact([gateId, target.Id], [], [new(trigger.Id, gateId)]);
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => fixture.Request.Handle(
+            new RequestOrchestrationVersionReviewCommand(fixture.Version.Id.ToString(), OrchestrationVersionReviewOperation.Deploy, "designer"), CancellationToken.None));
+        Assert.Contains(option.Id.ToString(), error.Message, StringComparison.Ordinal);
+        Assert.Equal(OrchestrationVersionStatus.Draft, fixture.Version.Status);
+        Assert.Empty(fixture.CreatedReviews);
+    }
+
+    [Fact]
+    public async Task RequestDeploymentRejectsUnreachableGraphNodeBeforeFreezingDraft()
+    {
+        var fixture = new Fixture(OrchestrationVersionStatus.Draft);
+        var entry = new StageDefinition { Id = Id.New(), Key = "entry", Name = "Entry" };
+        var orphan = new StageDefinition { Id = Id.New(), Key = "orphan", Name = "Orphan" };
+        var trigger = new TriggerBinding { Id = Id.New(), IsEnabled = true, TriggerChannel = null! };
+        fixture.Version.StageDefinitions = [entry, orphan];
+        fixture.Version.TriggerBindings = [trigger];
+        fixture.Version.TriggerPathGraph = new TriggerPathGraphArtifact([entry.Id, orphan.Id], [], [new(trigger.Id, entry.Id)]);
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => fixture.Request.Handle(
+            new RequestOrchestrationVersionReviewCommand(fixture.Version.Id.ToString(), OrchestrationVersionReviewOperation.Deploy, "designer"), CancellationToken.None));
+        Assert.Contains(orphan.Id.ToString(), error.Message, StringComparison.Ordinal);
+        Assert.Equal(OrchestrationVersionStatus.Draft, fixture.Version.Status);
+        Assert.Empty(fixture.CreatedReviews);
+        await fixture.VersionRepository.DidNotReceive().Update(Arg.Any<OrchestrationVersion>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task RequestDeploymentKeepsConvergingPathsBlockedUntilCompatibilityIsValidated()
+    {
+        var fixture = new Fixture(OrchestrationVersionStatus.Draft);
+        var a = new StageDefinition { Id = Id.New(), Key = "a", Name = "A" };
+        var b = new StageDefinition { Id = Id.New(), Key = "b", Name = "B" };
+        var join = new StageDefinition { Id = Id.New(), Key = "join", Name = "Join" };
+        var t1 = new TriggerBinding { Id = Id.New(), IsEnabled = true, TriggerChannel = null! };
+        var t2 = new TriggerBinding { Id = Id.New(), IsEnabled = true, TriggerChannel = null! };
+        fixture.Version.StageDefinitions = [a, b, join]; fixture.Version.TriggerBindings = [t1, t2];
+        fixture.Version.TriggerPathGraph = new TriggerPathGraphArtifact([a.Id, b.Id, join.Id], [new(a.Id, join.Id), new(b.Id, join.Id)], [new(t1.Id, a.Id), new(t2.Id, b.Id)])
+        {
+            Terminals = [new(join.Id, TriggerPathTerminalOutcome.Success)]
+        };
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Request.Handle(
+            new RequestOrchestrationVersionReviewCommand(fixture.Version.Id.ToString(), OrchestrationVersionReviewOperation.Deploy, "designer"), CancellationToken.None));
+        Assert.Contains("compatibility validation", error.Message, StringComparison.Ordinal);
+        Assert.Equal(OrchestrationVersionStatus.Draft, fixture.Version.Status);
+        Assert.Empty(fixture.CreatedReviews);
+    }
+
+    [Fact]
+    public async Task RequestDeploymentRejectsAnUndeclaredLeafBeforeFreezingDraft()
+    {
+        var fixture = new Fixture(OrchestrationVersionStatus.Draft);
+        var stage = new StageDefinition { Id = Id.New(), Key = "stage", Name = "Stage" };
+        var next = new StageDefinition { Id = Id.New(), Key = "next", Name = "Next" };
+        var trigger = new TriggerBinding { Id = Id.New(), IsEnabled = true, TriggerChannel = null! };
+        fixture.Version.StageDefinitions = [stage, next]; fixture.Version.TriggerBindings = [trigger];
+        fixture.Version.TriggerPathGraph = new TriggerPathGraphArtifact([stage.Id, next.Id], [new(stage.Id, next.Id)], [new(trigger.Id, stage.Id)]);
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => fixture.Request.Handle(
+            new RequestOrchestrationVersionReviewCommand(fixture.Version.Id.ToString(), OrchestrationVersionReviewOperation.Deploy, "designer"), CancellationToken.None));
+        Assert.Contains(next.Id.ToString(), error.Message, StringComparison.Ordinal);
+        Assert.Equal(OrchestrationVersionStatus.Draft, fixture.Version.Status);
+        Assert.Empty(fixture.CreatedReviews);
+    }
+
+    [Fact]
+    public async Task RequestDeploymentRejectsATerminalWithAnOutgoingEdgeBeforeFreezingDraft()
+    {
+        var fixture = new Fixture(OrchestrationVersionStatus.Draft);
+        var stage = new StageDefinition { Id = Id.New(), Key = "stage", Name = "Stage" };
+        var next = new StageDefinition { Id = Id.New(), Key = "next", Name = "Next" };
+        var trigger = new TriggerBinding { Id = Id.New(), IsEnabled = true, TriggerChannel = null! };
+        fixture.Version.StageDefinitions = [stage, next]; fixture.Version.TriggerBindings = [trigger];
+        fixture.Version.TriggerPathGraph = new TriggerPathGraphArtifact([stage.Id, next.Id], [new(stage.Id, next.Id)], [new(trigger.Id, stage.Id)])
+        {
+            Terminals = [new(stage.Id, TriggerPathTerminalOutcome.Success)]
+        };
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => fixture.Request.Handle(
+            new RequestOrchestrationVersionReviewCommand(fixture.Version.Id.ToString(), OrchestrationVersionReviewOperation.Deploy, "designer"), CancellationToken.None));
+        Assert.Contains("terminal", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(OrchestrationVersionStatus.Draft, fixture.Version.Status);
+        Assert.Empty(fixture.CreatedReviews);
+    }
+
+    [Fact]
+    public async Task RequestDeploymentRejectsAnExpandedStageEntryCycle()
+    {
+        var fixture = new Fixture(OrchestrationVersionStatus.Draft);
+        var stage = new StageDefinition { Id = Id.New(), Key = "stage", Name = "Stage" };
+        var task = new TaskDefinition { Id = Id.New(), Key = "task", Name = "Task", StageDefinitionId = stage.Id };
+        stage.TaskDefinitions = [task];
+        var trigger = new TriggerBinding { Id = Id.New(), IsEnabled = true, TriggerChannel = null! };
+        fixture.Version.StageDefinitions = [stage]; fixture.Version.TriggerBindings = [trigger];
+        fixture.Version.TriggerPathGraph = new TriggerPathGraphArtifact([stage.Id, task.Id], [new(task.Id, stage.Id)], [new(trigger.Id, task.Id)]);
+
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => fixture.Request.Handle(
+            new RequestOrchestrationVersionReviewCommand(fixture.Version.Id.ToString(), OrchestrationVersionReviewOperation.Deploy, "designer"), CancellationToken.None));
+        Assert.Contains("prerequisites", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(OrchestrationVersionStatus.Draft, fixture.Version.Status);
+        Assert.Empty(fixture.CreatedReviews);
+    }
+
     [Fact]
     public async Task RequestFreezesDraftAndCreatesPendingDeploymentReview()
     {

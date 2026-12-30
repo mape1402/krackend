@@ -45,6 +45,10 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Dispatching
             {
                 throw;
             }
+            catch (RemoteCommandConfigurationException) when (command.RemoteCommandTransport == RemoteCommandTransport.LinkedOrchestration)
+            {
+                throw;
+            }
             catch (RemoteCommandDeliveryUncertainException)
             {
                 throw;

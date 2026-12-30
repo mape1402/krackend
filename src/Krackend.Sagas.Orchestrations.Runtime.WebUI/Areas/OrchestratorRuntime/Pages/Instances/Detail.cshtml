@@ -175,6 +175,48 @@
     {
         var trigger = JsonPart(detail.SnapshotPayload, "trigger");
         var triggerPayload = JsonPart(trigger, "payload");
+        var trace = Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Instances.TriggerExecutionTrace.Read(detail.Metadata);
+        @if (trace is not null)
+        {
+            <section class="od-trace-section" aria-label="Executed trigger path">
+                <h2>Executed trigger path</h2>
+                <p>Initiating binding <code>@trace.Trigger</code></p>
+                @if (trace.Parent is { } parent)
+                {
+                    <p>Parent saga <a asp-page="./Detail" asp-route-instanceId="@parent">@parent</a></p>
+                }
+                <ol>
+                    @foreach (var receipt in trace.Events)
+                    {
+                        <li>@receipt.Port.Kind · <code>@receipt.Port.Element</code></li>
+                    }
+                </ol>
+                @foreach (var choice in trace.Switches)
+                {
+                    <details>
+                        <summary>Switch @choice.Gate selected @choice.Option · @choice.Excluded.Count excluded ports</summary>
+                        <ul>
+                            @foreach (var port in choice.Excluded)
+                            {
+                                <li>@port.Kind · <code>@port.Element</code></li>
+                            }
+                        </ul>
+                    </details>
+                }
+                @if (trace.Remaining.Count > 0)
+                {
+                    <details>
+                        <summary>@trace.Remaining.Count ports without a receipt</summary>
+                        <ul>
+                            @foreach (var port in trace.Remaining)
+                            {
+                                <li>@port.Kind · <code>@port.Element</code></li>
+                            }
+                        </ul>
+                    </details>
+                }
+            </section>
+        }
         <section class="od-data-workspace" aria-label="Saga data">
             <article class="od-trace-section"><div class="od-trace-heading"><div><h2>Trigger payload</h2><p>Business data received when this saga started.</p></div>@CopyValue(triggerPayload, "trigger payload", false)</div><pre class="od-json-view od-json-view-expanded" data-json-view>@triggerPayload</pre></article>
             <article class="od-trace-section"><div class="od-trace-heading"><div><h2>Saga metadata</h2><p>Persisted orchestration context.</p></div>@CopyValue(detail.Metadata, "saga metadata", false)</div><pre class="od-json-view od-json-view-expanded" data-json-view>@detail.Metadata</pre></article>

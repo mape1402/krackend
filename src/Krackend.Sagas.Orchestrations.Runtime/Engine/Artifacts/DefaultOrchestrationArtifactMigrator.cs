@@ -10,14 +10,88 @@ using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 /// </summary>
 public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifactMigrator
 {
+    private sealed record CommandChannel(SchemaBindingArtifact SchemaBinding) : ITriggerChannelArtifact
+    {
+        public TriggerType TriggerType => TriggerType.Custom;
+    }
+
     /// <inheritdoc />
     public OrchestrationArtifact Migrate(OrchestrationArtifact artifact)
     {
         ArgumentNullException.ThrowIfNull(artifact);
 
+        return ValidateAndMigrate(artifact);
+    }
+
+    internal static OrchestrationArtifact ValidateAndMigrate(OrchestrationArtifact artifact)
+    {
+        if (artifact.TriggerPathGraph is { } graph)
+        {
+            if (graph.CallableEntries is { Count: > 0 } commands)
+            {
+                if (commands.Any(e => e is null || e.Id == default || e.Result is null ||
+                    e.AllowedCallerDefinitions is not { Count: > 0 } || artifact.TriggerBindings.Any(t => t.Id == e.Id)))
+                    throw new ArgumentException("Invalid command-only entry.");
+                graph = graph.WithCommandPaths();
+                artifact = artifact with
+                {
+                    TriggerPathGraph = graph,
+                    TriggerBindings = [.. artifact.TriggerBindings, .. commands.Select(e =>
+                        new TriggerBindingArtifact(e.Id, TriggerType.Custom, new CommandChannel(e.Request), true))]
+                };
+            }
+            if (artifact.CompensationPlan is not null)
+                throw new NotSupportedException("A graph requires path-based compensation instead of a linear compensation plan.");
+            if (artifact.TriggerEventPlans is not { Count: > 0 } plans)
+                throw new NotSupportedException("Graph execution requires complete event plans.");
+            graph.ValidateReferences(artifact);
+            var enabled = artifact.TriggerBindings.Where(t => t.IsEnabled).Select(t => t.Id).ToHashSet();
+            if (plans.Count != enabled.Count || !enabled.SetEquals(plans.Select(plan => plan.Trigger)))
+                throw new ArgumentException("Each enabled trigger requires exactly one frozen plan.");
+            var paths = graph.ToGraph();
+            if (!enabled.SelectMany(paths.ReachableFrom).ToHashSet().SetEquals(graph.Nodes))
+                throw new ArgumentException("Graph nodes must be reachable from enabled triggers.");
+            foreach (var plan in plans)
+            {
+                var path = new Control.TriggerPortPlan(artifact, plan);
+                var trigger = artifact.TriggerBindings.Single(t => t.Id == plan.Trigger);
+                var tasks = plan.Ports.Where(p => p.Kind == TriggerEventPortKind.TaskStarted)
+                    .ToDictionary(p => p.Element, p => path.Tasks[p.Element].Task.Configuration as MessagingTaskConfigurationArtifact
+                        ?? throw new NotSupportedException($"No graph payload contract for task {p.Element}."));
+                TriggerPayloadContracts.Validate(graph, plan,
+                    trigger.TriggerChannel?.SchemaBinding, tasks, artifact.NormalizationGates ?? [],
+                    artifact.SwitchGates ?? [], graph.CallableEntries?.SingleOrDefault(e => e.Id == plan.Trigger)?.Result);
+            }
+        }
+        else if (artifact.NormalizationGates is { Count: > 0 } || artifact.TriggerEventPlans is { Count: > 0 })
+            throw new NotSupportedException("Normalization gates and frozen plans require a trigger graph.");
+        else if (artifact.SwitchGates is { Count: > 0 })
+            throw new NotSupportedException("Switch gates require a trigger graph.");
+
         var migratedStages = (artifact.StageDefinitions ?? Array.Empty<StageArtifact>())
             .Select(MigrateStage)
             .ToArray();
+        if (artifact.TriggerPathGraph?.Calls is { Count: > 0 } calls)
+        {
+            var linked = calls.ToDictionary(call => call.Task);
+            var tasks = migratedStages.Where(s => s.IsEnabled).SelectMany(s => s.TaskDefinitions)
+                .Where(t => t.IsEnabled).ToDictionary(t => t.Id);
+            foreach (var call in calls)
+            {
+                if (!tasks.TryGetValue(call.Task, out var task) || !artifact.TriggerPathGraph.Nodes.Contains(call.Task) ||
+                    task.Kind != TaskKind.Messaging || task.Compensation is not null ||
+                    (call.WaitForCompletion ? task.DispatchType != TaskDispatchType.FireAndWaitCallback || call.DetachedPolicy.HasValue :
+                        task.DispatchType != TaskDispatchType.FireAndForget || call.DetachedPolicy is not { } policy || !Enum.IsDefined(policy)) ||
+                    call.ChildDefinition == default ||
+                    call.ChildDefinition == artifact.OrchestrationDefinitionId || call.ChildVersion == default ||
+                    call.Entry == default || string.IsNullOrWhiteSpace(call.Checksum))
+                    throw new ArgumentException($"Unsupported or unpinned child call at task {call.Task}.");
+            }
+            migratedStages = migratedStages.Select(s => s with
+            {
+                TaskDefinitions = s.TaskDefinitions.Select(t => t with { LinkedCall = linked.GetValueOrDefault(t.Id) }).ToArray()
+            }).ToArray();
+        }
         var requiredCapabilities = MergeRequiredCapabilities(
             artifact,
             migratedStages,
@@ -52,6 +126,7 @@ public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifac
 
         return task with
         {
+            LinkedCall = null,
             ExtensionKey = extensionKey,
             CapabilityKey = capabilityKey,
             CapabilityVersion = string.IsNullOrWhiteSpace(task.CapabilityVersion)
@@ -68,6 +143,8 @@ public sealed class DefaultOrchestrationArtifactMigrator : IOrchestrationArtifac
         IReadOnlyCollection<TriggerBindingArtifact> triggers)
     {
         var capabilities = new Dictionary<string, RequiredCapabilityArtifact>(StringComparer.OrdinalIgnoreCase);
+        if (artifact.TriggerPathGraph is not null)
+            capabilities[BuildCapabilityKey(TriggerGraphRequirements.ExtensionKey, TriggerGraphRequirements.CapabilityKey)] = TriggerGraphRequirements.Capability;
 
         foreach (var capability in artifact.RequiredCapabilities ?? Array.Empty<RequiredCapabilityArtifact>())
         {

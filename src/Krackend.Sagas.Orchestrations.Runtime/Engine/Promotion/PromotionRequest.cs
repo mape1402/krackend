@@ -9,6 +9,10 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion
     /// </summary>
     public class PromotionRequest
     {
+        internal IReadOnlyList<Dispatching.LinkedCallAncestor> CallAncestors { get; init; }
+
+        internal Dispatching.LinkedOrchestrationCommand ParentCall { get; init; }
+
         /// <summary>
         /// Gets or sets the runtime artifact id used to resolve the orchestration definition.
         /// </summary>

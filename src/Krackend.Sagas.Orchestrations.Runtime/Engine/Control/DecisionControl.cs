@@ -12,7 +12,7 @@ using System.Text.Json.Nodes;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control
 {
-    internal class DecisionControl : IDecisionControl, IOrchestrationDecisionStateLifecycle
+    internal partial class DecisionControl : IDecisionControl, IOrchestrationDecisionStateLifecycle
     {
         private const string BranchNextStageIdMetadataKey = "Branch.NextStageId";
         private const string CompensationTerminalFailureMetadataKey = "Compensation.TerminalFailure";
@@ -35,7 +35,10 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control
             ITaskExecutionAttemptRepository attemptRepository,
             ITaskDispatchRepository dispatchRepository,
             IOrchestrationPayloadState payloadState,
-            OrchestrationDecisionStateCache stateCache = null)
+            OrchestrationDecisionStateCache stateCache = null,
+            Validation.IOrchestrationSchemaSnapshotValidator graphValidator = null,
+            Transformations.IOrchestrationNormalizationGateExecutor gateExecutor = null,
+            Conditions.IOrchestrationConditionEvaluator switchConditions = null)
         {
             _artifactResolver = artifactResolver ?? throw new ArgumentNullException(nameof(artifactResolver));
             _instanceRepository = instanceRepository ?? throw new ArgumentNullException(nameof(instanceRepository));
@@ -45,6 +48,9 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control
             _dispatchRepository = dispatchRepository ?? throw new ArgumentNullException(nameof(dispatchRepository));
             _payloadState = payloadState ?? throw new ArgumentNullException(nameof(payloadState));
             _stateCache = stateCache;
+            _graphValidator = graphValidator;
+            _gateExecutor = gateExecutor;
+            _switchConditions = switchConditions;
         }
 
         public void CommitActivation()
@@ -133,6 +139,11 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control
             {
                 state.SetStages(await _stageRepository.GetByInstanceId(instance.Id, cancellationToken));
             }
+
+            if (resolvedArtifact.Artifact.TriggerPathGraph is not null)
+                return await DecideGraphAsync(request, resolvedArtifact, state, cancellationToken);
+            if (Persistence.TriggerEventJournalState.Read(instance) is not null)
+                throw new InvalidOperationException("A graph instance cannot resume on a linear artifact.");
 
             var stageExecutions = state.StageExecutions;
             var currentStage = ResolveCurrentStage(stages, stageExecutions, instance);

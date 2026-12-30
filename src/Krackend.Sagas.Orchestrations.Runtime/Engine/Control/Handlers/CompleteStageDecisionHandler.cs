@@ -44,7 +44,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                 return;
             }
 
-            var branchNavigation = await _branchNavigator.ResolveAsync(
+            var graph = TriggerEventJournalState.Read(instance) is not null;
+            var branchNavigation = graph ? new OrchestrationBranchNavigationResult { Succeeded = true } : await _branchNavigator.ResolveAsync(
                 new OrchestrationBranchNavigationRequest
                 {
                     Instance = instance,
@@ -69,6 +70,9 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                 return;
             }
 
+            if (graph && !TriggerEventJournalState.Record(instance, $"StageCompleted:{decision.Stage.Id}",
+                new(decision.Stage.Id, Abstractions.Artifacts.TriggerEventPortKind.StageCompleted)))
+                throw new InvalidOperationException("Stage completion was already recorded.");
             stage.Status = StageExecutionStatus.Completed;
             stage.CompletedOnUtc = now;
             instance.ClearCurrentExecutionCursor();

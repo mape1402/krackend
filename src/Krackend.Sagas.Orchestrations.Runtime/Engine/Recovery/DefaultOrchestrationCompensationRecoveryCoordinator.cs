@@ -232,7 +232,10 @@ internal sealed class DefaultOrchestrationCompensationRecoveryCoordinator : IOrc
                 }
             },
             cancellationToken,
-            waitForLease: false);
+            // Delivery has settled and no instance lease is held across transport
+            // I/O. Wait to persist its outcome instead of abandoning our live claim
+            // until expiry when another callback briefly owns the parent lease.
+            waitForLease: true);
 
         return acquired ? result : CompensationFinalization.NotHandled;
     }

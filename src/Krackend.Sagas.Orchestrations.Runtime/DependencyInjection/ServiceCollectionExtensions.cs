@@ -158,6 +158,10 @@ namespace Krackend.Sagas.Orchestrations.Runtime.DependencyInjection
             services.AddOptions<RuntimeExecutionOptions>().BindConfiguration("Runtime:Execution");
             services.AddOptions<OrchestrationTimeoutOptions>().BindConfiguration("Runtime:Timeouts");
             services.AddOptions<OrchestrationCoordinationOptions>().BindConfiguration("Runtime:Coordination");
+            services.AddOptions<LinkedOrchestrationOptions>().BindConfiguration("Runtime:LinkedOrchestrations")
+                .Validate(options => options.MaximumDepth > 0, "Linked orchestration depth must be positive.")
+                .Validate(options => !string.IsNullOrWhiteSpace(options.NodeKey) && options.Nodes is not null,
+                    "Linked orchestration routing requires a node key and trusted node map.");
             services.TryAddSingleton<IRuntimeReplicaIdentity, DefaultRuntimeReplicaIdentity>();
             services.TryAddSingleton<IRuntimeReplicaDiagnostics, LocalRuntimeReplicaDiagnostics>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IRuntimeHealthContributor, ReplicaRuntimeHealthContributor>());
@@ -235,6 +239,13 @@ namespace Krackend.Sagas.Orchestrations.Runtime.DependencyInjection
             services.AddKeyedScoped<IIngressConector, MessagingIngressConnector>(IngressTransport.Messaging);
             services.AddKeyedScoped<IIngressConector, DefaultHttpIngressConnector>(IngressTransport.Http);
             services.AddKeyedScoped<IRemoteCommandExecutor, MessagingRemoteCommandExecutor>(RemoteCommandTransport.Messaging);
+            services.TryAddScoped<LocalLinkedOrchestrationEndpoint>();
+            services.TryAddScoped<ILinkedOrchestrationEndpoint, RoutedLinkedOrchestrationEndpoint>();
+            services.AddHttpClient(LinkedOrchestrationOptions.ClientName);
+            services.AddKeyedScoped<IRemoteCommandExecutor, LinkedOrchestrationExecutor>(RemoteCommandTransport.LinkedOrchestration);
+            services.TryAddScoped<IChildCompensationOperations, ChildCompensationOperations>();
+            services.TryAddScoped<ILinkedOrchestrationReceiver>(provider => (ILinkedOrchestrationReceiver)
+                provider.GetRequiredKeyedService<IRemoteCommandExecutor>(RemoteCommandTransport.LinkedOrchestration));
             services.AddHostedService<RuntimeOperationalMonitorBackgroundService>();
             services.AddHostedService<RuntimeHealthCollectorBackgroundService>();
             services.AddHostedService<RuntimeHealthHistoryProjectionBackgroundService>();

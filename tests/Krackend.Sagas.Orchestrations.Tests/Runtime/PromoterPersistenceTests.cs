@@ -17,6 +17,91 @@ using NSubstitute;
 public sealed class PromoterPersistenceTests
 {
     [Theory]
+    [InlineData("valid")]
+    [InlineData("missing")]
+    [InlineData("stale")]
+    [InlineData("unknown")]
+    public async Task PromotionFreezesOnlyTheMatchingValidatedTriggerPlan(string scenario)
+    {
+        var triggerId = Id.New(); var stageId = Id.New();
+        var trigger = new TriggerBindingArtifact(triggerId, TriggerType.Event, null!, true);
+        var stage = new StageArtifact(stageId, "stage", "Stage", 0, true, null!, [], [], []);
+        var graph = new TriggerPathGraphArtifact([stageId], [], [new(triggerId, stageId)]);
+        var plan = TriggerEventGraph.Expand(graph, triggerId, [stageId], []).Freeze();
+        var plans = scenario switch
+        {
+            "missing" => Array.Empty<TriggerEventPlanArtifact>(),
+            "stale" => [plan with { Dependencies = [] }],
+            _ => new[] { plan }
+        };
+        var fixture = new PromotionFixture(triggerBindings: [trigger], graph: graph, stages: [stage], plans: plans);
+        var selected = scenario == "unknown" ? Id.New() : triggerId;
+        var result = await fixture.Promoter.PromoteToInstanceAsync(new PromotionRequest
+        {
+            ArtifactId = fixture.ResolvedArtifact.RuntimeArtifact.Id.ToString(),
+            IngressConfigurationKey = $"trigger:{selected}", Payload = JsonNode.Parse("{\"raw\":true}")
+        });
+        if (scenario == "valid")
+        {
+            Assert.True(result.Success);
+            var instance = Assert.Single(fixture.Instances);
+            Assert.Equal(triggerId, TriggerEventJournalState.Read(instance)!.Freeze().Plan.Trigger);
+            Assert.Single(fixture.Transitions);
+            Assert.Equal(1, fixture.StateTransaction.ExecutionCount);
+        }
+        else
+        {
+            Assert.False(result.Success);
+            Assert.Contains("Trigger event plan is invalid", result.ErrorMessage);
+            Assert.Empty(fixture.Instances);
+            Assert.Empty(fixture.Transitions);
+            Assert.Equal(0, fixture.StateTransaction.ExecutionCount);
+        }
+    }
+
+    [Fact]
+    public async Task PromotionRecordsKeyAndSchemaVersionOnlyForResolvedEnabledTrigger()
+    {
+        var id = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, id, Id.New(), "payload", new SemanticVersion(2, 3, 4), Id.New(), false);
+        var trigger = new TriggerBindingArtifact(id, TriggerType.Event, new EventTriggerChannelArtifact(schema, "event", new SemanticVersion(1, 0, 0)), true) { Key = "orders.created" };
+        var fixture = new PromotionFixture(triggerBindings: [trigger]);
+        var result = await fixture.Promoter.PromoteToInstanceAsync(new PromotionRequest { ArtifactId = fixture.ResolvedArtifact.RuntimeArtifact.Id.ToString(), IngressConfigurationKey = $"trigger:{id}", Payload = JsonNode.Parse("{}") });
+        Assert.True(result.Success);
+        var instance = Assert.Single(fixture.Instances);
+        Assert.Equal("orders.created", instance.Metadata["TriggerBindingKey"]!.GetValue<string>());
+        Assert.Equal("2.3.4", instance.Metadata["TriggerSchemaVersion"]!.GetValue<string>());
+        var unknown = new PromotionFixture(triggerBindings: [trigger]);
+        await unknown.Promoter.PromoteToInstanceAsync(new PromotionRequest { ArtifactId = unknown.ResolvedArtifact.RuntimeArtifact.Id.ToString(), IngressConfigurationKey = $"trigger:{Id.New()}", Payload = JsonNode.Parse("{}") });
+        Assert.False(Assert.Single(unknown.Instances).Metadata.ContainsKey("TriggerSchemaVersion"));
+        Assert.False(unknown.Instances[0].Metadata.ContainsKey("TriggerBindingKey"));
+    }
+
+    [Fact]
+    public async Task TriggerValidationUsesIngressBindingAndRejectsUnknownGraphIngress()
+    {
+        var source = CreateResolvedArtifact(); var firstId = Id.New(); var secondId = Id.New();
+        SchemaBindingArtifact Schema(Id id) => new(Id.New(), ElementType.Orchestration, id, Id.New(), "schema", new SemanticVersion(1, 0, 0), Id.New(), false) { IsValidationEnabled = true };
+        var first = new TriggerBindingArtifact(firstId, TriggerType.Event, new EventTriggerChannelArtifact(Schema(firstId), "first", new SemanticVersion(1, 0, 0)), true);
+        var second = new TriggerBindingArtifact(secondId, TriggerType.Event, new EventTriggerChannelArtifact(Schema(secondId), "second", new SemanticVersion(1, 0, 0)), true);
+        var graph = new TriggerPathGraphArtifact([], [], []);
+        var artifact = new ResolvedOrchestrationArtifact { RuntimeArtifact = source.RuntimeArtifact, Artifact = source.Artifact with { TriggerBindings = [first, second], TriggerPathGraph = graph } };
+        var executor = Substitute.For<IOrchestrationValidationExecutor>();
+        executor.ValidateAsync(Arg.Any<OrchestrationValidationRequest>(), Arg.Any<CancellationToken>()).Returns(OrchestrationValidationResult.Success());
+        var validator = new DefaultTriggerPayloadValidator(executor);
+        var result = await validator.ValidateAsync(artifact, JsonNode.Parse("{}"), $"trigger:{secondId}");
+        Assert.True(result.Succeeded);
+        await executor.Received(1).ValidateAsync(Arg.Is<OrchestrationValidationRequest>(request => request.Trigger.Id == secondId), Arg.Any<CancellationToken>());
+        var missing = await validator.ValidateAsync(artifact, JsonNode.Parse("{}"), $"trigger:{Id.New()}");
+        Assert.False(missing.Succeeded);
+        Assert.Equal("TriggerBindingNotResolved", missing.ErrorCode);
+        await executor.Received(1).ValidateAsync(Arg.Any<OrchestrationValidationRequest>(), Arg.Any<CancellationToken>());
+        var legacy = new ResolvedOrchestrationArtifact { RuntimeArtifact = source.RuntimeArtifact, Artifact = artifact.Artifact with { TriggerPathGraph = null } };
+        Assert.True((await validator.ValidateAsync(legacy, JsonNode.Parse("{}"), null!)).Succeeded);
+        await executor.Received(1).ValidateAsync(Arg.Is<OrchestrationValidationRequest>(request => request.Trigger.Id == firstId), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
     [InlineData(RuntimeOrchestrationLifecycleStatus.Archived, RuntimeOrchestrationArtifactStatus.Ready, true)]
     [InlineData(RuntimeOrchestrationLifecycleStatus.Deprecated, RuntimeOrchestrationArtifactStatus.Ready, true)]
     [InlineData(RuntimeOrchestrationLifecycleStatus.Active, RuntimeOrchestrationArtifactStatus.Pending, true)]
@@ -40,7 +125,7 @@ public sealed class PromoterPersistenceTests
         Assert.Empty(fixture.Instances);
         Assert.Empty(fixture.Transitions);
         Assert.Equal(0, fixture.StateTransaction.ExecutionCount);
-        await fixture.TriggerPayloadValidator.DidNotReceiveWithAnyArgs().ValidateAsync(default!, default!, default);
+        await fixture.TriggerPayloadValidator.DidNotReceiveWithAnyArgs().ValidateAsync(default!, default!, default!, default);
     }
 
     [Fact]
@@ -151,8 +236,14 @@ public sealed class PromoterPersistenceTests
 
     private sealed class PromotionFixture
     {
-        public PromotionFixture(bool atomicStartIdempotency = false)
+        public PromotionFixture(bool atomicStartIdempotency = false, IReadOnlyList<TriggerBindingArtifact> triggerBindings = null,
+            TriggerPathGraphArtifact graph = null, IReadOnlyList<StageArtifact> stages = null,
+            IReadOnlyList<TriggerEventPlanArtifact> plans = null)
         {
+            if (triggerBindings is not null)
+                ResolvedArtifact = new ResolvedOrchestrationArtifact { RuntimeArtifact = ResolvedArtifact.RuntimeArtifact, Artifact = ResolvedArtifact.Artifact with { TriggerBindings = triggerBindings } };
+            if (graph is not null)
+                ResolvedArtifact = new ResolvedOrchestrationArtifact { RuntimeArtifact = ResolvedArtifact.RuntimeArtifact, Artifact = ResolvedArtifact.Artifact with { TriggerPathGraph = graph, StageDefinitions = stages, TriggerEventPlans = plans } };
             InstanceRepository = atomicStartIdempotency
                 ? Substitute.For<IOrchestrationInstanceRepository, IAtomicStartIdempotencyRepository>()
                 : Substitute.For<IOrchestrationInstanceRepository>();
@@ -167,7 +258,7 @@ public sealed class PromoterPersistenceTests
                 .Create(Arg.Do<ExecutionTransition>(transition => Transitions.Add(transition)), Arg.Any<CancellationToken>())
                 .Returns(Task.CompletedTask);
             PayloadState.CreateInitialPayload(Arg.Any<JsonNode>()).Returns(JsonNode.Parse("{\"trigger\":{}}"));
-            TriggerPayloadValidator.ValidateAsync(Arg.Any<ResolvedOrchestrationArtifact>(), Arg.Any<JsonNode>(), Arg.Any<CancellationToken>())
+            TriggerPayloadValidator.ValidateAsync(Arg.Any<ResolvedOrchestrationArtifact>(), Arg.Any<JsonNode>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
                 .Returns(Task.FromResult(OrchestrationValidationResult.Success()));
             Promoter = new Promoter(
                 ArtifactResolver,

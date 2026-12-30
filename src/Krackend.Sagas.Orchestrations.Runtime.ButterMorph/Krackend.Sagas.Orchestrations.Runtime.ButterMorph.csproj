@@ -16,6 +16,8 @@
   <ItemGroup>
     <PackageReference Include="ButterMorph" />
     <PackageReference Include="ButterMorph.Json" />
+    <PackageReference Include="ButterMorph.Json.Schema" />
+    <PackageReference Include="ButterMorph.SchemaDesign" />
   </ItemGroup>
   <ItemGroup>
     <Compile Remove="**\bin\**;**\obj\**" />
