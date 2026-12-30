@@ -80,6 +80,14 @@ jobs:
       - name: Run analyzers
         if: ${{ !inputs.verify-release }}
         run: python eng/verify.py analyzers
+      - name: Verify task-origin ownership in independent storage providers
+        if: ${{ !inputs.verify-release }}
+        run: >-
+          dotnet test tests/Krackend.Sagas.Orchestrations.Tests/Krackend.Sagas.Orchestrations.Tests.csproj
+          --no-build --no-restore --configuration Release --framework net10.0
+          --filter FullyQualifiedName~BranchRuleStageOwnershipTests
+          --logger 'trx;LogFileName=branch-stage.trx'
+          --results-directory artifacts/storage-providers
       - name: Run the original Krackend solution tests
         if: ${{ !inputs.verify-release }}
         run: python eng/verify.py test
@@ -95,4 +103,5 @@ jobs:
             artifacts/coverage/
             artifacts/test-results/
             artifacts/security/
+            artifacts/storage-providers/
           if-no-files-found: warn

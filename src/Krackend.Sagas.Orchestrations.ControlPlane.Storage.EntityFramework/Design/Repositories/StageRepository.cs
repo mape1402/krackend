@@ -141,7 +141,7 @@ public sealed class StageRepository : IStageRepository
         var definition = entity.ToDefinition();
         definition.TaskDefinitions = await _dbContext.TaskDefinitions.AsNoTracking().Where(x => x.StageDefinitionId == stageDefinitionId).OrderBy(x => x.Order).Select(x => x.ToDefinition()).ToListAsync(cancellationToken);
         definition.ParallelGroups = await _dbContext.ParallelGroupDefinitions.AsNoTracking().Where(x => x.StageDefinitionId == stageDefinitionId).OrderBy(x => x.Id).Select(x => x.ToDefinition()).ToListAsync(cancellationToken);
-        definition.BranchRules = await _dbContext.BranchRuleDefinitions.AsNoTracking().Where(x => x.StageDefinitionId == stageDefinitionId).OrderBy(x => x.Id).Select(x => x.ToDefinition()).ToListAsync(cancellationToken);
+        definition.BranchRules = await BranchRuleRepository.ForStage(_dbContext, stageDefinitionId).OrderBy(x => x.Id).Select(x => x.ToDefinition()).ToListAsync(cancellationToken);
 
         return definition;
     }
