@@ -105,6 +105,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Krackend.Sagas.Orchestratio
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Krackend.Sagas.Orchestrations.WebUI.Roadmaps", "src\Krackend.Sagas.Orchestrations.WebUI.Roadmaps\Krackend.Sagas.Orchestrations.WebUI.Roadmaps.csproj", "{C30BD256-F723-4180-9ECF-715C014D786D}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Krackend.Sagas.Orchestrations.Runtime.KnOwl", "src\Krackend.Sagas.Orchestrations.Runtime.KnOwl\Krackend.Sagas.Orchestrations.Runtime.KnOwl.csproj", "{9E683F08-F91C-4C0B-BF22-99558DDD20AD}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -619,6 +621,18 @@ Global
 		{C30BD256-F723-4180-9ECF-715C014D786D}.Release|x64.Build.0 = Release|Any CPU
 		{C30BD256-F723-4180-9ECF-715C014D786D}.Release|x86.ActiveCfg = Release|Any CPU
 		{C30BD256-F723-4180-9ECF-715C014D786D}.Release|x86.Build.0 = Release|Any CPU
+		{9E683F08-F91C-4C0B-BF22-99558DDD20AD}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9E683F08-F91C-4C0B-BF22-99558DDD20AD}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9E683F08-F91C-4C0B-BF22-99558DDD20AD}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{9E683F08-F91C-4C0B-BF22-99558DDD20AD}.Debug|x64.Build.0 = Debug|Any CPU
+		{9E683F08-F91C-4C0B-BF22-99558DDD20AD}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{9E683F08-F91C-4C0B-BF22-99558DDD20AD}.Debug|x86.Build.0 = Debug|Any CPU
+		{9E683F08-F91C-4C0B-BF22-99558DDD20AD}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9E683F08-F91C-4C0B-BF22-99558DDD20AD}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9E683F08-F91C-4C0B-BF22-99558DDD20AD}.Release|x64.ActiveCfg = Release|Any CPU
+		{9E683F08-F91C-4C0B-BF22-99558DDD20AD}.Release|x64.Build.0 = Release|Any CPU
+		{9E683F08-F91C-4C0B-BF22-99558DDD20AD}.Release|x86.ActiveCfg = Release|Any CPU
+		{9E683F08-F91C-4C0B-BF22-99558DDD20AD}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -669,6 +683,7 @@ Global
 		{A384D9AA-D960-4746-8F16-A699D4F1EBCC} = {6711B2C7-0746-4A45-8E61-BA235480C06A}
 		{B8F4F676-2263-405F-B378-E06ED1BEB88D} = {6711B2C7-0746-4A45-8E61-BA235480C06A}
 		{C30BD256-F723-4180-9ECF-715C014D786D} = {6711B2C7-0746-4A45-8E61-BA235480C06A}
+		{9E683F08-F91C-4C0B-BF22-99558DDD20AD} = {6711B2C7-0746-4A45-8E61-BA235480C06A}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {3F2B5274-3B0F-4F73-B211-9BD128E1AF56}
