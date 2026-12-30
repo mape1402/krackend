@@ -529,7 +529,7 @@ public sealed class ControlPlaneApiActorTests
             reviewRecords.GetById(resource, Arg.Any<CancellationToken>()).Returns(new OrchestrationVersionReview
             {
                 Id = resource, OrchestrationVersionId = resource,
-                ExpectedChecksum = new Checksum("fixture"), RequestedBy = "creator"
+                ExpectedChecksum = "fixture", RequestedBy = "creator"
             });
             var versionRecords = Substitute.For<IOrchestrationVersionRepository>();
             versionRecords.GetById(resource, Arg.Any<CancellationToken>()).Returns(new OrchestrationVersion
