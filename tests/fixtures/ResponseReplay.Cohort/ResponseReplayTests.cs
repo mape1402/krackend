@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using Mule;
 using Pigeon.Messaging;
 using Pigeon.Messaging.Contracts;
 using Pigeon.Messaging.Consuming.Dispatching;
@@ -21,16 +22,34 @@ using SquirrelBox.Mule;
 public sealed class ResponseReplayTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CompletedDeliveryReplaysOriginalResponseWithDuplicateRouting(bool nullResponse)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task CompletedDeliveryReplaysOriginalResponseWithDuplicateRouting(bool nullResponse, bool deferred)
     {
         var services = new ServiceCollection();
         services.AddSquirrelBox().UseInMemory();
         services.AddSquirrelBoxMessaging(options => options.ScanAssemblyContaining<ReplayPolicy>());
-        services.AddSingleton(Substitute.For<IInboxMuleScheduler>());
-        services.AddSingleton(Substitute.For<IPigeonConsumeEnvelopeFactory>());
-        services.AddSingleton(Options.Create(new SquirrelBoxPigeonOptions()));
+        var scheduler = Substitute.For<IInboxMuleScheduler>();
+        services.AddSingleton(scheduler);
+        var envelopes = Substitute.For<IPigeonConsumeEnvelopeFactory>();
+        envelopes.Create(Arg.Any<ConsumeContext>()).Returns(call =>
+        {
+            var delivery = call.Arg<ConsumeContext>();
+            return new PigeonConsumeEnvelope
+            {
+                Topic = delivery.Topic, Version = delivery.MessageVersion, Subscription = delivery.Subscription,
+                PayloadType = delivery.MessageType.AssemblyQualifiedName,
+                Payload = JsonSerializer.SerializeToUtf8Bytes(delivery.Message), CreatedOnUtc = DateTimeOffset.UtcNow,
+                Metadata = new Dictionary<string, string>(delivery.RawMetadata, StringComparer.OrdinalIgnoreCase)
+            };
+        });
+        services.AddSingleton(envelopes);
+        services.AddSingleton(Options.Create(new SquirrelBoxPigeonOptions
+        {
+            ExecutionModeResolver = _ => deferred ? InboxExecutionMode.Deferred : InboxExecutionMode.Inline
+        }));
         using var provider = services.BuildServiceProvider();
         var message = new MessageScope();
         var result = new ResultScope();
@@ -58,25 +77,58 @@ public sealed class ResponseReplayTests
         var handlerCount = 0;
         var firstMetadata = Metadata(1, "first.reply");
         var completed = DateTime.UtcNow.AddMinutes(-1);
+        async ValueTask PublishResponse(ConsumeContext delivery, CancellationToken cancellationToken)
+        {
+            handlerCount++;
+            message.Set(firstMetadata);
+            result.Set(new OrchestrationExecutionResultMetadata
+            {
+                Succeeded = true, Status = "Succeeded", CompletedOnUtc = completed
+            });
+            await publisher.PublishAsync(nullResponse ? null! : new { OrderId = "order-7", Amount = 42.5m }, firstMetadata.ReplyAddress, cancellationToken);
+        }
         string firstTrace;
         using (var scope = provider.CreateScope())
         {
             current = Context(scope.ServiceProvider, firstMetadata);
+            var inbox = scope.ServiceProvider.GetRequiredService<IInboxService>();
+            System.Ulid entryId = default;
+            PigeonConsumeEnvelope scheduled = null!;
+            scheduler.EnqueueCurrentAsync(Arg.Any<ActionKey>(), Arg.Any<PigeonConsumeEnvelope>(),
+                Arg.Any<Action<EnqueueOptions>>(), Arg.Any<CancellationToken>()).Returns(call =>
+                {
+                    entryId = inbox.Current!.Entry.Id;
+                    scheduled = call.Arg<PigeonConsumeEnvelope>();
+                    return ValueTask.FromResult(global::Mule.Ulid.NewUlid());
+                });
             var decision = ActivatorUtilities.CreateInstance<SquirrelBoxPigeonDecisionInterceptor>(scope.ServiceProvider);
             var execution = ActivatorUtilities.CreateInstance<SquirrelBoxPigeonExecutionInterceptor>(scope.ServiceProvider);
-            Assert.Equal(PigeonConsumeDecision.Continue, (await decision.InterceptAsync(current)).Decision);
+            Assert.Equal(deferred ? PigeonConsumeDecision.Defer : PigeonConsumeDecision.Continue,
+                (await decision.InterceptAsync(current)).Decision);
             SquirrelBoxMessageMetadata.TryReadFrom(current.ReplyMetadata, out var identity);
             firstTrace = identity.Metadata.TraceId;
-            await execution.InvokeAsync(current, async (_, cancellationToken) =>
+            if (deferred)
             {
-                handlerCount++;
-                message.Set(firstMetadata);
-                result.Set(new OrchestrationExecutionResultMetadata
+                var invoker = new ReplayInvoker(async (_, cancellationToken) =>
                 {
-                    Succeeded = true, Status = "Succeeded", CompletedOnUtc = completed
+                    current = Context(scope.ServiceProvider, firstMetadata, ConsumeExecutionSource.DeferredReplay);
+                    Assert.Equal(PigeonConsumeDecision.Continue, (await decision.InterceptAsync(current)).Decision);
+                    await execution.InvokeAsync(current, PublishResponse, cancellationToken);
                 });
-                await publisher.PublishAsync(nullResponse ? null! : new { OrderId = "order-7", Amount = 42.5m }, firstMetadata.ReplyAddress, cancellationToken);
-            });
+                var action = new SquirrelBoxPigeonMuleAction(inbox, invoker);
+                var durable = new DurableAction
+                {
+                    Key = SquirrelBoxPigeonMuleActionKeys.ConsumeKey,
+                    Metadata = JsonSerializer.Serialize(new Dictionary<string, string>
+                    {
+                        [SquirrelBoxMuleMetadata.InboxEntryId] = entryId.ToString()
+                    })
+                };
+                await action.ExecuteAsync(new MuleActionContext<PigeonConsumeEnvelope>(durable, scope.ServiceProvider, scheduled), CancellationToken.None);
+                Assert.Equal(InboxStatus.Completed, (await inbox.GetAsync(entryId)).Status);
+            }
+            else
+                await execution.InvokeAsync(current, PublishResponse);
         }
 
         using (var scope = provider.CreateScope())
@@ -115,13 +167,20 @@ public sealed class ResponseReplayTests
             "Krackend.Sagas.Orchestrations.Client.Messaging.Pigeon." + name, true)!,
         BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, arguments, null)!;
 
-    private static ConsumeContext Context(IServiceProvider services, OrchestrationMessageMetadata metadata)
+    private sealed class ReplayInvoker(Func<PigeonConsumeEnvelope, CancellationToken, ValueTask> invoke) : IPigeonConsumerInvoker
+    {
+        public ValueTask InvokeAsync(PigeonConsumeEnvelope envelope, CancellationToken cancellationToken = default)
+            => invoke(envelope, cancellationToken);
+    }
+
+    private static ConsumeContext Context(IServiceProvider services, OrchestrationMessageMetadata metadata,
+        ConsumeExecutionSource source = ConsumeExecutionSource.BrokerDelivery)
     {
         var raw = new Dictionary<string, string> { ["message-id"] = "business-delivery" };
         new SquirrelBoxMessageMetadata { Metadata = new SquirrelBoxMetadata { IdempotencyKey = "order-7" } }.WriteTo(raw);
         var context = new ConsumeContext
         {
-            Services = services, Topic = "orders", Subscription = "billing", MessageVersion = SemanticVersion.Parse("1.0.0"),
+            Services = services, Topic = "orders", Subscription = "billing", MessageVersion = SemanticVersion.Parse("1.0.0"), ExecutionSource = source,
             Message = new { Id = "order-7" }, MessageType = typeof(object), RawMetadata = raw
         };
         var cache = (ConcurrentDictionary<string, object>)typeof(ConsumeContext).GetField("_metadata", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(context)!;
