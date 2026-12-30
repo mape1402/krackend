@@ -11,6 +11,9 @@ using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using WolfAuth;
 using Microsoft.AspNetCore.Builder;
+using Krackend.Sagas.Orchestrations.ControlPlane.Application;
+using Krackend.Sagas.Orchestrations.ControlPlane.Storage.EntityFramework;
+using Microsoft.EntityFrameworkCore;
 
 namespace Krackend.Sagas.Orchestrations.Tests.Security;
 
@@ -19,6 +22,49 @@ public sealed class KrackendAuthorizationAdapterTests
 {
     private static readonly ClaimsPrincipal Principal = new(new ClaimsIdentity(
         [new Claim(ClaimTypes.NameIdentifier, "subject-1")], "test"));
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void FullControlPlaneWiresOwnershipInEitherAuthorizationOrder(bool authorizationFirst, bool withWolfAuth)
+    {
+        var services = WebApplication.CreateBuilder().Services;
+        services.AddOrchestratorControlPlaneStorageEntityFramework(options =>
+            options.UseInMemoryDatabase(Guid.NewGuid().ToString()));
+        if (!authorizationFirst) services.AddOrchestratorControlPlaneApplication();
+        if (withWolfAuth)
+        {
+            services.AddSingleton(Substitute.For<IWolfAuthSubjectResolver>());
+            services.AddSingleton(Substitute.For<IWolfAuthEvaluator>());
+            services.UseWolfAuth();
+        }
+        else services.AddKrackendAuthorization();
+        if (authorizationFirst) services.AddOrchestratorControlPlaneApplication();
+
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true, ValidateScopes = true
+        });
+        using var scope = provider.CreateScope();
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<KrackendOrchestrationOwnershipService>());
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void ExplicitOwnershipWithAMissingRepositoryFailsProviderValidation(bool definitions, bool members)
+    {
+        var services = new ServiceCollection();
+        services.AddKrackendControlPlaneOwnership();
+        if (definitions) services.AddSingleton(Substitute.For<IOrchestrationDefinitionRepository>());
+        if (members) services.AddSingleton(Substitute.For<ITeamMemberRepository>());
+        Assert.Throws<AggregateException>(() => services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true, ValidateScopes = true
+        }));
+    }
 
     [Theory]
     [InlineData(false)]

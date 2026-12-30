@@ -322,6 +322,7 @@ public sealed class IndexModel : PageModel
     private ValueTask<bool> MayAsync(string action, CancellationToken cancellationToken)
         => _authorization is null
             ? ValueTask.FromResult(true)
+            : _ownership is null ? ValueTask.FromResult(false)
             : _authorization.CanAsync(new KrackendAuthorizationRequest(User, _permissions.ForAction(action)), cancellationToken);
 
     private static IEnumerable<string> ParseTags(string tags)

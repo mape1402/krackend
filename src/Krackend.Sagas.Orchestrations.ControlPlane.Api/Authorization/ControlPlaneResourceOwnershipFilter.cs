@@ -1,6 +1,7 @@
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
+using Krackend.Sagas.Orchestrations.ControlPlane.Security.Storage;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -15,10 +16,18 @@ public sealed class ControlPlaneResourceOwnershipFilter
         var http = context.HttpContext;
         if (http.Request.Path.Value?.Contains("/design/", StringComparison.OrdinalIgnoreCase) != true)
             return await next(context);
+        string[] resourceKeys = ["orchestrationId", "versionId", "reviewId", "stageId", "triggerId", "taskId"];
+        if (!http.Request.Path.Value.Contains("/design/orchestrations", StringComparison.OrdinalIgnoreCase) &&
+            !resourceKeys.Any(http.Request.RouteValues.ContainsKey))
+            return await next(context);
+        var registered = http.RequestServices.GetService<IServiceProviderIsService>();
+        if (registered?.IsService(typeof(ITeamMemberRepository)) != true ||
+            !registered.IsService(typeof(IOrchestrationDefinitionRepository)))
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         var ownership = http.RequestServices.GetService<KrackendOrchestrationOwnershipService>();
         if (ownership is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 
-        foreach (var resource in new[] { "orchestrationId", "versionId", "reviewId", "stageId", "triggerId", "taskId" })
+        foreach (var resource in resourceKeys)
         {
             if (!http.Request.RouteValues.TryGetValue(resource, out var value)) continue;
             string orchestrationId;

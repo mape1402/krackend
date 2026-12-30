@@ -63,6 +63,11 @@ public sealed class DetailsModel : PageModel
     /// <summary>Hides unowned orchestration details before a page handler can load or mutate them.</summary>
     public override async Task OnPageHandlerExecutionAsync(PageHandlerExecutingContext context, PageHandlerExecutionDelegate next)
     {
+        if (_authorization is not null && _ownership is null)
+        {
+            context.Result = StatusCode(503);
+            return;
+        }
         if (_ownership is not null)
         {
             var id = context.HandlerArguments.TryGetValue("orchestrationId", out var value)
@@ -478,6 +483,7 @@ public sealed class DetailsModel : PageModel
     private ValueTask<bool> MayAsync(string action, CancellationToken cancellationToken)
         => _authorization is null
             ? ValueTask.FromResult(true)
+            : _ownership is null ? ValueTask.FromResult(false)
             : _authorization.CanAsync(new KrackendAuthorizationRequest(User, _permissions.ForAction(action)), cancellationToken);
 
     private static OrchestrationVersionReviewOperation ToReviewOperation(string action)

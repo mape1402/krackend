@@ -14,6 +14,8 @@ public static class KrackendAuthorizationServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddScoped<KrackendAuthorizationService>();
         services.TryAddScoped<IKrackendSubjectIdentityResolver, ClaimsKrackendSubjectIdentityResolver>();
+        if (services.Any(descriptor => descriptor.ServiceType == typeof(ControlPlaneApplicationRegistration)))
+            services.TryAddScoped<KrackendOrchestrationOwnershipService>();
         return services;
     }
 

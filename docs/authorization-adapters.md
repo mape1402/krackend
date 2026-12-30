@@ -35,6 +35,16 @@ Protected design routes fail closed if ownership wiring is missing. The new
 owner-team transfer route also requires the operation audit store and resource
 reference provider, plus an authenticated actor.
 
+Full application registration records its Control Plane composition so a later
+host or WolfAuth authorization registration also installs ownership. Runtime-only
+authorization keeps its independent service graph. Enable provider validation to
+reject an explicitly registered ownership service with missing repositories at
+startup. Manually composed API and Razor resource requests also reject incomplete
+ownership before returning catalog totals, resolving a nested resource or changing
+version properties. In protected mode, an unrestricted owner-team scope is produced
+only by the ownership service's explicit bypass decision. Legacy hosts without the
+action authorization service keep their existing behavior.
+
 ## WolfAuth adapter
 
 Configure WolfAuth's subject resolver and evaluator in the host, then call

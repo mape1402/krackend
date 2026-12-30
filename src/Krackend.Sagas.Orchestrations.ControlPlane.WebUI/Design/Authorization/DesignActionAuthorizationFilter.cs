@@ -43,6 +43,17 @@ public sealed class DesignActionAuthorizationFilter : IAsyncPageFilter
             return;
         }
 
+        var registrations = context.HttpContext.RequestServices.GetService<IServiceProviderIsService>();
+        var requiresOwnership = new[] { "/Orchestrations/", "/OrchestrationVersions/", "/OrchestrationStages/", "/Reviews/" }
+            .Any(segment => pagePath?.Contains(segment, StringComparison.OrdinalIgnoreCase) == true);
+        if (requiresOwnership && (registrations?.IsService(typeof(KrackendOrchestrationOwnershipService)) != true ||
+            !registrations.IsService(typeof(ITeamMemberRepository)) ||
+            !registrations.IsService(typeof(IOrchestrationDefinitionRepository))))
+        {
+            context.Result = new StatusCodeResult(StatusCodes.Status503ServiceUnavailable);
+            return;
+        }
+
         if (pagePath?.EndsWith("/OrchestrationVersions/Details", StringComparison.OrdinalIgnoreCase) == true ||
             pagePath?.EndsWith("/OrchestrationStages/Details", StringComparison.OrdinalIgnoreCase) == true ||
             pagePath?.EndsWith("/Reviews/Details", StringComparison.OrdinalIgnoreCase) == true)

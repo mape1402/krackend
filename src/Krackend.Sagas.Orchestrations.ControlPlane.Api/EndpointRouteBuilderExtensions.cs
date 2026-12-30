@@ -60,13 +60,8 @@ public static class EndpointRouteBuilderExtensions
         {
             var authorizationFilter = new ControlPlaneActionAuthorizationFilter();
             group.AddEndpointFilter(authorizationFilter.InvokeAsync);
-            var registered = endpoints.ServiceProvider.GetService<IServiceProviderIsService>();
-            if (registered?.IsService(typeof(ITeamMemberRepository)) == true &&
-                registered.IsService(typeof(IOrchestrationDefinitionRepository)))
-            {
-                var ownershipFilter = new ControlPlaneResourceOwnershipFilter();
-                group.AddEndpointFilter(ownershipFilter.InvokeAsync);
-            }
+            var ownershipFilter = new ControlPlaneResourceOwnershipFilter();
+            group.AddEndpointFilter(ownershipFilter.InvokeAsync);
         }
 
         if (!string.IsNullOrWhiteSpace(options.AuthorizationPolicy))
