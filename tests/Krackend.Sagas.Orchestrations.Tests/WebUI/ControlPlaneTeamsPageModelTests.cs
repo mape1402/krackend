@@ -65,6 +65,7 @@ public sealed class ControlPlaneTeamsPageModelTests
                 }
             }
         };
+        page.WithTempData();
         page.Input.Key = "team";
         page.Input.DisplayName = "Team";
 

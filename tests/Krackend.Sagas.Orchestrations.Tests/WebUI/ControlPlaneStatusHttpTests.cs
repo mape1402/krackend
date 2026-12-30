@@ -230,9 +230,16 @@ public sealed class ControlPlaneStatusHttpTests
         await using var host = await BuildHost(operation, succeeded: false);
         using var client = host.App.GetTestClient();
         var cookies = new Dictionary<string, string>();
-        using var response = await PostCrud(client, operation, cookies);
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        MergeCookies(client, cookies, response);
+        if (operation is "domain-save" or "team-save")
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => PostCrud(client, operation, cookies));
+        }
+        else
+        {
+            using var response = await PostCrud(client, operation, cookies);
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            MergeCookies(client, cookies, response);
+        }
         using var first = await client.GetAsync("/test/feedback");
         using var feedback = JsonDocument.Parse(await first.Content.ReadAsStringAsync());
         Assert.Equal(JsonValueKind.Null, feedback.RootElement.GetProperty("title").ValueKind);

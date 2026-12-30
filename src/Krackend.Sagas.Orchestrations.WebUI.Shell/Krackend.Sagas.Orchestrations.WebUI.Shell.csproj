@@ -4,6 +4,8 @@
     <Nullable>disable</Nullable>
     <AddRazorSupportForMvc>true</AddRazorSupportForMvc>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode Condition="'$(ContinuousIntegrationBuild)' == 'true'">true</RestoreLockedMode>
     <PackageId>Krackend.Sagas.Orchestrations.WebUI.Shell</PackageId>
     <Description>Shared Razor Pages shell, navigation, and assets for Krackend Sagas Orchestrations UI modules.</Description>
     <PackageTags>krackend;sagas;orchestrations;webui;shell</PackageTags>
@@ -14,6 +16,6 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Zoorce.Web.UI" Version="1.4.0" />
+    <PackageReference Include="Zoorce.Web.UI" Version="[0.0.0-build.52674816626.1]" />
   </ItemGroup>
 </Project>

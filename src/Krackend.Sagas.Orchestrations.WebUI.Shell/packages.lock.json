@@ -1,0 +1,130 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "Zoorce.Web.UI": {
+        "type": "Direct",
+        "requested": "[0.0.0-build.52674816626.1, 0.0.0-build.52674816626.1]",
+        "resolved": "0.0.0-build.52674816626.1",
+        "contentHash": "j+OrXqJ9nCReaC4sI/w/P84Q46X+anLjaMrl6Oc4QA/0lvljffOqMTFWvVKyF+ZB+6x6bDICIFpibrqg+rDaAw==",
+        "dependencies": {
+          "Markdig": "1.4.0",
+          "Zoorce.Web.UI.Abstractions": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Charts": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Data": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.DataGrid": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Diagrams": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Forms": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Foundation": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Layout": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Navigation": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Theming": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Timelines": "0.0.0-build.52674816626.1"
+        }
+      },
+      "Markdig": {
+        "type": "Transitive",
+        "resolved": "1.4.0",
+        "contentHash": "lLhaiI/mNDTNzgLqnmknhf4LjgTqOAyjx5+GNz0X3AxYMxUhmFppF2WVMdER+SDqwhE5wUF1pzs/cuLwFxs7xA=="
+      },
+      "Zoorce.Web.UI.Abstractions": {
+        "type": "Transitive",
+        "resolved": "0.0.0-build.52674816626.1",
+        "contentHash": "XI19f83UJWzrsnWcUk5HRmkfi4gfV7Ykrsy//7g/sJTMMFd0KFKBrKEj7JoHo0T1L4fwV9hkIEj6cp6398Knvw=="
+      },
+      "Zoorce.Web.UI.Charts": {
+        "type": "Transitive",
+        "resolved": "0.0.0-build.52674816626.1",
+        "contentHash": "zOHsslzkeOKNS1aq4sYWf+udT+p0qbD8lU4Yv+qJaY7Jx11+Y2bL2n34YFy2Zem5HCz1FPAH9p+6TVfjTqlrXw==",
+        "dependencies": {
+          "Zoorce.Web.UI.Abstractions": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Data": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Foundation": "0.0.0-build.52674816626.1"
+        }
+      },
+      "Zoorce.Web.UI.Data": {
+        "type": "Transitive",
+        "resolved": "0.0.0-build.52674816626.1",
+        "contentHash": "b3eBtJpGkJGzdjq/XUY47bffYlpiAcOQJ/wE1CNmoAkEYKtU7jJae6tqACYDc2LGVg/RW86epXacMjh6AX7eNg==",
+        "dependencies": {
+          "Zoorce.Web.UI.Abstractions": "0.0.0-build.52674816626.1"
+        }
+      },
+      "Zoorce.Web.UI.DataGrid": {
+        "type": "Transitive",
+        "resolved": "0.0.0-build.52674816626.1",
+        "contentHash": "hU0eGhYuKIQ5uDSr8sYjNZnOL9Fshppoh9fJ4M3vzR8mE3I8xwc7clv+JoEVWVS9fG5KOSbf8IvEO5/xzW8xlQ==",
+        "dependencies": {
+          "Zoorce.Web.UI.Abstractions": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Data": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Foundation": "0.0.0-build.52674816626.1"
+        }
+      },
+      "Zoorce.Web.UI.Diagrams": {
+        "type": "Transitive",
+        "resolved": "0.0.0-build.52674816626.1",
+        "contentHash": "oBxgfFzQgcPmiYJiE0IrMG2WUZSf/LOSMUrfYjYpOqv168xFrkx7b5Gc8f4SSvBI2i+rv2y+oy77yeapkXzXnA==",
+        "dependencies": {
+          "Zoorce.Web.UI.Abstractions": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Data": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Foundation": "0.0.0-build.52674816626.1"
+        }
+      },
+      "Zoorce.Web.UI.Forms": {
+        "type": "Transitive",
+        "resolved": "0.0.0-build.52674816626.1",
+        "contentHash": "ukbBlFfXkpEEWyT30H04ZnN4nSmobqjQsjXQTBFB3dQ0Fg/BhAilQh47B3D14o8acu9IgChjrBtIo0a92XLj7Q==",
+        "dependencies": {
+          "Zoorce.Web.UI.Abstractions": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Foundation": "0.0.0-build.52674816626.1"
+        }
+      },
+      "Zoorce.Web.UI.Foundation": {
+        "type": "Transitive",
+        "resolved": "0.0.0-build.52674816626.1",
+        "contentHash": "1g8IGflwW6Hkjxun6872qTcs+eYr9wQNlIIl3A7PBFSC/fDismsaRdE8R99pOcHMWi0AFupGhiyn7ciWRau5fw==",
+        "dependencies": {
+          "Zoorce.Web.UI.Abstractions": "0.0.0-build.52674816626.1"
+        }
+      },
+      "Zoorce.Web.UI.Layout": {
+        "type": "Transitive",
+        "resolved": "0.0.0-build.52674816626.1",
+        "contentHash": "7bQ2SVQQi12k31H8BewPqD3OfLpjiLfkaNepeQT3esYVN95daYtLpB1t1guGHAg1tcq3Hs3iM89TywBXZRDfeg==",
+        "dependencies": {
+          "Zoorce.Web.UI.Abstractions": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Foundation": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Theming": "0.0.0-build.52674816626.1"
+        }
+      },
+      "Zoorce.Web.UI.Navigation": {
+        "type": "Transitive",
+        "resolved": "0.0.0-build.52674816626.1",
+        "contentHash": "nY9Mv7xRN2x7AWSplptFC1pUBO46abszD8r6M7BDjyVNi2KYys/JrO8FI5sDvacVTuvkTkXxw+srw715NrrSug==",
+        "dependencies": {
+          "Zoorce.Web.UI.Abstractions": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Data": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Foundation": "0.0.0-build.52674816626.1"
+        }
+      },
+      "Zoorce.Web.UI.Theming": {
+        "type": "Transitive",
+        "resolved": "0.0.0-build.52674816626.1",
+        "contentHash": "lDfNp2FBEf0hIzov7kz3FHxoVZyGyfNZX66HVIou3l8ADrjFMadV0FtvrqyznQ7gkpkOuk+URVx0lFiPVAApJw==",
+        "dependencies": {
+          "Zoorce.Web.UI.Abstractions": "0.0.0-build.52674816626.1"
+        }
+      },
+      "Zoorce.Web.UI.Timelines": {
+        "type": "Transitive",
+        "resolved": "0.0.0-build.52674816626.1",
+        "contentHash": "7Hi1L6V2W65uMx3IQ9Wj3gX0bv2bYcHelgYyIbLwg1EhFGQ3uqTRmr6OJrmhXNn2CQmZKALSlIiD6gkbsU40cw==",
+        "dependencies": {
+          "Zoorce.Web.UI.Abstractions": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Data": "0.0.0-build.52674816626.1",
+          "Zoorce.Web.UI.Foundation": "0.0.0-build.52674816626.1"
+        }
+      }
+    }
+  }
+}
