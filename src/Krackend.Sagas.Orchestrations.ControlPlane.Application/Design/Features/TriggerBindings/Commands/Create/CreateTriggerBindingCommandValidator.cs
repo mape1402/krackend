@@ -19,6 +19,15 @@ public sealed class CreateTriggerBindingCommandValidator : AbstractValidator<Cre
         RuleFor(x => x.OrchestrationVersionId).NotEmpty().Must(ValidationRules.IsUlid);
         RuleFor(x => x.Key).NotEmpty().MaximumLength(128).Must(ValidationRules.IsOrchestratorKey);
         RuleFor(x => x.TriggerType).Equal(TriggerType.Event);
+        RuleFor(x => x.TriggerChannel).Custom((channel, context) =>
+        {
+            if (channel is EventTriggerChannel eventChannel)
+            {
+                new MessagingBindingCommandValidation().ValidateTopic(eventChannel.Topic, "TriggerChannel.Topic", context.AddFailure);
+            }
+        });
+        RuleFor(x => x.CompensationDefinition).Custom((compensation, context) =>
+            new MessagingBindingCommandValidation().Validate(compensation?.Configuration, "CompensationDefinition.Configuration.Topic", context.AddFailure));
         RuleFor(x => x.TriggerChannel).NotNull();
         RuleFor(x => x.TriggerChannel).Must(IsSupportedEventChannel);
     }

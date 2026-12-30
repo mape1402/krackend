@@ -26,6 +26,10 @@ public sealed class CreateTaskDefinitionCommandValidator : AbstractValidator<Cre
         RuleFor(x => x.ParallelGroupId).Must(x => string.IsNullOrWhiteSpace(x) || ValidationRules.IsUlid(x));
         RuleFor(x => x.Kind).Equal(TaskKind.Messaging);
         RuleFor(x => x.DispatchType).Must(IsSupportedDispatchType);
+        RuleFor(x => x.Configuration).Custom((configuration, context) =>
+            new MessagingBindingCommandValidation().Validate(configuration, "Configuration.Topic", context.AddFailure));
+        RuleFor(x => x.CompensationDefinition).Custom((compensation, context) =>
+            new MessagingBindingCommandValidation().Validate(compensation?.Configuration, "CompensationDefinition.Configuration.Topic", context.AddFailure));
         RuleFor(x => x.Configuration).NotNull();
         RuleFor(x => x.Configuration).Must(IsSupportedMessagingConfiguration);
         RuleFor(x => x.ExecutionCondition).Must(IsSupportedCondition);

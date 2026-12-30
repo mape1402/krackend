@@ -918,7 +918,7 @@ public sealed class DefinitionEntityMapperTests
         Assert.IsType<FailTimeoutBehaviorPolicy>(defaultTimeout.TimeoutBehaviorPolicy);
         Assert.Equal(string.Empty, Assert.IsType<DslTransformationConfiguration>(defaultTransformation.Configuration).Dsl);
         Assert.Equal("PayloadValidationFailed", defaultValidation.ErrorCode);
-        Assert.Equal(default, defaultSchemaBinding.Id);
+        Assert.Null(defaultSchemaBinding);
         Assert.Equal(new SemanticVersion(0, 0, 0), defaultEvent.Version);
     }
 

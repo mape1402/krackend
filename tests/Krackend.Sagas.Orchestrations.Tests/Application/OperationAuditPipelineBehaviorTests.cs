@@ -11,6 +11,50 @@ namespace Krackend.Sagas.Orchestrations.Tests.Application;
 public sealed class OperationAuditPipelineBehaviorTests
 {
     [Fact]
+    public async Task DiagnosticRequestAuditsTheOriginalActorAndCreatedReview()
+    {
+        var store = Substitute.For<IOperationAuditStore>();
+        var behavior = new OperationAuditPipelineBehavior<RequestOrchestrationVersionReviewWithDiagnosticsCommand,
+            OrchestrationVersionReviewResult<string>>(store);
+        var command = new RequestOrchestrationVersionReviewWithDiagnosticsCommand(new("version-1",
+            Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.OrchestrationVersionReviewOperation.Deploy, "operator-42"));
+        var response = new OrchestrationVersionReviewResult<string>("created-review", [], true, true);
+
+        Assert.Same(response, await behavior.Handle(command, _ => Task.FromResult(response), default));
+
+        var item = Assert.IsType<OperationAuditEvent>(Assert.Single(store.ReceivedCalls()).GetArguments()[0]);
+        Assert.Equal("operator-42", item.Actor);
+        Assert.Equal("submit", item.Action);
+        Assert.Equal("RequestOrchestrationVersionReview", item.ResourceType);
+        Assert.Equal("created-review", item.ResourceId);
+        Assert.Equal("succeeded", item.Result);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DiagnosticApplyRetainsTrustedActorAndActualOutcome(bool succeeded)
+    {
+        var store = Substitute.For<IOperationAuditStore>();
+        var http = new DefaultHttpContext
+        { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("oid", "trusted-operator")], "host")) };
+        var accessor = Substitute.For<IHttpContextAccessor>();
+        accessor.HttpContext.Returns(http);
+        var behavior = new OperationAuditPipelineBehavior<ApplyOrchestrationVersionReviewWithDiagnosticsCommand,
+            OrchestrationVersionReviewResult<bool>>(store, accessor);
+        var command = new ApplyOrchestrationVersionReviewWithDiagnosticsCommand(new("review-1", "forged", "1.0.0", "", "", ""));
+        var response = new OrchestrationVersionReviewResult<bool>(succeeded, [], true, true);
+
+        Assert.Same(response, await behavior.Handle(command, _ => Task.FromResult(response), default));
+
+        var item = Assert.IsType<OperationAuditEvent>(Assert.Single(store.ReceivedCalls()).GetArguments()[0]);
+        Assert.Equal("trusted-operator", item.Actor);
+        Assert.Equal("apply", item.Action);
+        Assert.Equal("review-1", item.ResourceId);
+        Assert.Equal(succeeded ? "succeeded" : "failed", item.Result);
+    }
+
+    [Fact]
     public async Task DirectReviewCommandRecordsItsExplicitActor()
     {
         var store = Substitute.For<IOperationAuditStore>();
