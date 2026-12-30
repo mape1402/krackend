@@ -1,13 +1,13 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const resolvePublishedZoorcePackage = require('./published-zoorce-package.cjs');
 
 // Execute the currently resolved published Layout API, not a replacement toast.
-const packageRoot = process.env.NUGET_PACKAGES || path.join(os.homedir(), '.nuget', 'packages');
-const layout = fs.readFileSync(path.join(packageRoot, 'zoorce.web.ui.layout', '1.4.0', 'staticwebassets', 'js', 'zoorce-layout.js'), 'utf8');
+const { directory, version: layoutVersion } = resolvePublishedZoorcePackage('Zoorce.Web.UI.Layout');
+const layout = fs.readFileSync(path.join(directory, 'staticwebassets', 'js', 'zoorce-layout.js'), 'utf8');
 const messages = fs.readFileSync(path.resolve(__dirname, '../../../../src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/js/orchestrator-messages.js'), 'utf8');
 const designer = fs.readFileSync(path.resolve(__dirname, '../../../../src/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/wwwroot/js/orchestration-designer.js'), 'utf8');
 
@@ -49,7 +49,7 @@ function createPage() {
         focusCalls: () => focusCalls, blockingHosts: () => blockingHosts };
 }
 
-test('consumer success renders a nonblocking encoded toast through published Zoorce Layout 1.4.0', async () => {
+test(`consumer success renders a nonblocking encoded toast through resolved published Zoorce Layout ${layoutVersion}`, async () => {
     const page = createPage();
     assert.equal(await page.window.OrchestratorMessages.notify({ title: '<team>', message: '<img onerror=alert(1)>', type: 'success' }), true);
     assert.equal(page.stack.children.length, 1);
