@@ -14,11 +14,13 @@ an instrumented producer boundary.
 dotnet test tests/fixtures/ResponseReplay.Cohort/Cohort.Tests.csproj -p:SquirrelBoxSourceRoot=C:/path/to/SquirrelBox -p:RestoreSources=https://api.nuget.org/v3/index.json -m:1
 ```
 
-Both cases complete the first delivery and process a duplicate through the
+Four cases complete the first delivery and process a duplicate through the
 retained completion decision. They verify one business-handler execution, equal
 serialized responses, the duplicate's reply topic/attempt, and a fresh trace.
-The cases cover a business object with web naming and a legitimate null result.
-A third test runs the actual in-memory Pigeon broker, registered business handler,
+The cases cover a business object with web naming and a legitimate null result,
+each inline and through the real Pigeon Mule action. The deferred path verifies
+that Mule completes the inbox before the duplicate reads its retained response.
+A fifth test runs the actual in-memory Pigeon broker, registered business handler,
 orchestration client and runtime callback consumer, asserting the business payload
 survives the duplicate callback without another handler execution.
 The regular adapter tests additionally cover unavailable/corrupt snapshots,
