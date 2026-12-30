@@ -22,11 +22,11 @@ The snapshot builder reloads ownership for every linked schema, including cached
 
 Child call validation requires matching inventory links in the parent command and the child's callable contract. The existing child version, checksum, schema and caller authorization checks also apply.
 
-The EC-207 Review handler currently rejects snapshots containing a trigger graph while runtime qualification remains incomplete. This dependency must be resolved before graph Review can be qualified end to end. The integration branch tracks that dependency so the module can be reviewed with the graph contracts it uses.
+Graph Review runs the production snapshot builder, inventory revalidation, graph payload compatibility checks and child call policy before creating a pending deployment. Missing inventory, ambiguous providers, ownership or version drift, incorrect payload roles and mismatched child links reject the request before a review is stored. The integration branch follows the EC-207 graph implementation and must be integrated after that prerequisite.
 
 ## Run focused verification
 
-Run the orchestration test project with the repository's .NET 10 SDK and filter for `GraphInventoryTests`, `BackendMap`, `OrchestrationSchemaBindingSnapshotResolverTests`, `OrchestrationArtifactPayloadFactoryTests` and `OrchestrationVersionPackageServiceTests`. The JavaScript test suite includes `orchestration-backend-map.test.cjs`.
+Run the orchestration test project with the repository's .NET 10 SDK and filter for `GraphInventoryTests`, `BackendMap`, `OrchestrationSchemaBindingSnapshotResolverTests`, `OrchestrationArtifactPayloadFactoryTests` and `OrchestrationVersionPackageServiceTests`. `BackendMapReviewIntegrationTests` drives the production snapshot builder, resolver, DSL validation and Review handler with repository adapters to exercise linked parent/child review and its rejection paths. The JavaScript test suite includes `orchestration-backend-map.test.cjs`.
 
 Graph tests cover cached ownership changes, payload roles, stale edits, reused schema IDs and atomic graph updates. Catalog tests cover missing, orphaned and ambiguous inventory, HTTP failures and incorrect response identities. Package tests cover preserving links across export and import.
 
