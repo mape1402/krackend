@@ -175,6 +175,14 @@
       ]
     },
     {
+      "id": "Krackend.Sagas.Orchestrations.Runtime.KnOwl",
+      "project": "src/Krackend.Sagas.Orchestrations.Runtime.KnOwl/Krackend.Sagas.Orchestrations.Runtime.KnOwl.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net10.0"
+      ]
+    },
+    {
       "id": "Krackend.Sagas.Orchestrations.Runtime.Messaging.Pigeon",
       "project": "src/Krackend.Sagas.Orchestrations.Runtime.Messaging.Pigeon/Krackend.Sagas.Orchestrations.Runtime.Messaging.Pigeon.csproj",
       "kind": "library",

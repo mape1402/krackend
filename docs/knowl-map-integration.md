@@ -29,3 +29,11 @@ The EC-207 Review handler currently rejects snapshots containing a trigger graph
 Run the orchestration test project with the repository's .NET 10 SDK and filter for `GraphInventoryTests`, `BackendMap`, `OrchestrationSchemaBindingSnapshotResolverTests`, `OrchestrationArtifactPayloadFactoryTests` and `OrchestrationVersionPackageServiceTests`. The JavaScript test suite includes `orchestration-backend-map.test.cjs`.
 
 Graph tests cover cached ownership changes, payload roles, stale edits, reused schema IDs and atomic graph updates. Catalog tests cover missing, orphaned and ambiguous inventory, HTTP failures and incorrect response identities. Package tests cover preserving links across export and import.
+
+## Read observed child lineage
+
+Hosts can register `AddKrackendKnOwlRuntimeLineage` after configuring the existing KnOwl client and runtime repositories. Map `MapKrackendKnOwlRuntimeLineage(runtimeReadPolicy)` with the host's runtime read policy to expose `GET /api/v1/runtime/instances/{instanceId}/backend-map`. Supply the exact `parentOwnerTeam` and `childOwnerTeam` query values.
+
+The reader uses the persisted parent command and both frozen runtime artifacts. It verifies the start key, declared call, pinned child version and checksum, callable entry and allowed caller before resolving either inventory version. A shared correlation ID supplies no parent identity. Unlinked children, missing references and inconsistent pins have explicit report statuses. Only a verified reference produces a child-call observation for comparison with KnOwl. No runtime state or designed relationship is changed.
+
+The report includes its explicit observations and matching or drift results. The KnOwl map page can compare an exported array of these observations and show unknown source or target versions, undeclared relationships and unlinked children. An empty observation array reports that no observations were supplied.
