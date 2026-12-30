@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ConditionConfigurations;
@@ -20,6 +21,43 @@ namespace Krackend.Sagas.Orchestrations.Tests.Storage;
 
 public sealed class ControlPlaneEntityFrameworkDesignRepositoryTests
 {
+    [Fact]
+    public async Task VersionRepositoryRoundTripsAndUpdatesTriggerGraphInRelationalStore()
+    {
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var services = new ServiceCollection();
+        services.AddOptions();
+        services.Configure<Sieve.Models.SieveOptions>(_ => { });
+        services.AddOrchestratorControlPlaneStorageEntityFramework(options => options.UseSqlite(connection));
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<ControlPlaneDbContext>().Database.EnsureCreatedAsync();
+        var repository = scope.ServiceProvider.GetRequiredService<IOrchestrationVersionRepository>();
+        var version = Version(Id.New(), 1);
+        var trigger = Id.New();
+        var first = Id.New();
+        var second = Id.New();
+        version.TriggerPathGraph = new TriggerPathGraphArtifact([first, second],
+            [new(first, second)], [new(trigger, first)]);
+        var inputSchema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, version.Id, Id.New(),
+            "input", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+        version.NormalizationGates = [new NormalizationGateArtifact(Id.New(), "normalize", inputSchema,
+            [new NormalizationInputArtifact("v1", inputSchema, mapping)])];
+        await repository.Create(version);
+
+        var reloaded = await repository.GetById(version.Id);
+        Assert.True(reloaded.TriggerPathGraph.ToGraph().ReachableFrom(trigger).SetEquals([first, second]));
+        Assert.Equal("normalize", Assert.Single(reloaded.NormalizationGates).Key);
+        Assert.Single(reloaded.NormalizationGates).Validate();
+        reloaded.TriggerPathGraph = null!;
+        reloaded.NormalizationGates = null!;
+        await repository.Update(reloaded);
+        Assert.Null((await repository.GetById(version.Id)).TriggerPathGraph);
+        Assert.Null((await repository.GetById(version.Id)).NormalizationGates);
+    }
+
     [Fact]
     public async Task ActiveSuggestionsFilterBeforeRelationalPaging()
     {

@@ -1,3 +1,4 @@
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime.Metadata;
@@ -8,6 +9,8 @@ using Krackend.Sagas.Orchestrations.Runtime.Engine.Persistence;
 using Krackend.Sagas.Orchestrations.Runtime.Metadata;
 using Krackend.Sagas.Orchestrations.Runtime.Engine.Timeouts;
 using Microsoft.Extensions.Options;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion
 {
@@ -56,7 +59,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion
                     startIdempotencyKey,
                     cancellationToken);
                 if (existingInstance is not null)
-                    return FromExistingInstance(existingInstance);
+                    return FromExistingInstance(existingInstance, request);
             }
 
             // Relational storage still uses its unique start-key index to arbitrate a
@@ -76,10 +79,13 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion
                 };
             }
             _artifactAccessor.Set(resolvedArtifact);
-            var validationResult = await _triggerPayloadValidator.ValidateAsync(
-                resolvedArtifact,
-                request.Payload,
-                cancellationToken);
+            var parent = request.ParentCall;
+            if (parent is not null && resolvedArtifact.Artifact.TriggerPathGraph is null)
+                return new PromotionResult { Success = false, ErrorMessage = "Child command requires a callable graph." };
+            var validationResult = parent is not null
+                ? Validation.OrchestrationValidationResult.Success()
+                : await _triggerPayloadValidator.ValidateAsync(
+                    resolvedArtifact, request.Payload, request.IngressConfigurationKey, cancellationToken);
             if (!validationResult.Succeeded)
             {
                 return new PromotionResult
@@ -126,7 +132,59 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion
             InstanceLifetimePolicy.Project(instance, resolvedArtifact.Artifact, _timeoutOptions, now);
             AddTriggerMetadataDiagnostics(instance, triggerMetadata);
             Add(instance, "IngressConfigurationKey", request.IngressConfigurationKey);
-            Add(instance, "TriggerBindingId", TryGetTriggerBindingId(request.IngressConfigurationKey));
+            var triggerBindingId = TryGetTriggerBindingId(request.IngressConfigurationKey);
+            Add(instance, "TriggerBindingId", triggerBindingId);
+            if (resolvedArtifact.Artifact.TriggerPathGraph is not null)
+            {
+                try
+                {
+                    var artifact = resolvedArtifact.Artifact;
+                    if (!Ulid.TryParse(triggerBindingId, out var selectedId))
+                        throw new ArgumentException("The graph requires a resolved trigger binding.");
+                    var triggerId = new Id(selectedId);
+                    if ((artifact.TriggerBindings ?? []).Count(trigger => trigger.IsEnabled && trigger.Id == triggerId) != 1)
+                        throw new ArgumentException("The graph trigger binding is missing or ambiguous.");
+                    var entry = artifact.TriggerPathGraph.CallableEntries?.SingleOrDefault(e => e.Id == triggerId);
+                    if (entry is not null || parent is not null)
+                    {
+                        if (entry is null || parent is null || parent.Call.Entry != triggerId ||
+                            parent.Call.ChildVersion != artifact.OrchestrationVersionId || parent.StartKey != startIdempotencyKey)
+                            throw new ArgumentException("A callable entry requires its authorized parent command.");
+                        if (request.CallAncestors is not { Count: > 0 })
+                            throw new ArgumentException("A child command requires persisted call ancestry.");
+                        instance.Metadata[Dispatching.LinkedCallAncestry.Key] = JsonSerializer.SerializeToNode(request.CallAncestors);
+                        instance.Metadata["TriggerGraph.Parent"] = JsonSerializer.SerializeToNode(parent);
+                    }
+                    var frozen = (artifact.TriggerEventPlans ?? []).Where(plan => plan.Trigger == triggerId).ToArray();
+                    if (frozen.Length != 1)
+                        throw new ArgumentException("The selected trigger has no unique frozen event plan.");
+                    artifact.TriggerPathGraph.ValidateReferences(artifact);
+                    var stages = artifact.StageDefinitions ?? [];
+                    var expected = TriggerEventGraph.Expand(artifact.TriggerPathGraph, triggerId,
+                        stages.Select(stage => stage.Id),
+                        stages.SelectMany(stage => (stage.TaskDefinitions ?? []).Select(task => (task.Id, stage.Id))),
+                        (artifact.NormalizationGates ?? []).Select(gate => gate.Id)
+                            .Concat((artifact.SwitchGates ?? []).Select(gate => gate.Id))).Freeze();
+                    if (!JsonNode.DeepEquals(JsonSerializer.SerializeToNode(expected), JsonSerializer.SerializeToNode(frozen[0])))
+                        throw new ArgumentException("The frozen trigger event plan does not match the artifact graph.");
+                    instance.TotalTaskCount = expected.Ports.Count(port => port.Kind == TriggerEventPortKind.TaskStarted);
+                    TriggerEventJournalState.Initialize(instance, TriggerEventGraph.Restore(frozen[0]));
+                }
+                catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException)
+                {
+                    return new PromotionResult { Success = false, ErrorMessage = $"Trigger event plan is invalid: {error.Message}" };
+                }
+            }
+            if (Ulid.TryParse(triggerBindingId, out var parsedTriggerId))
+            {
+                var trigger = resolvedArtifact.Artifact.TriggerBindings?.FirstOrDefault(binding => binding.IsEnabled && binding.Id.Value == parsedTriggerId);
+                if (trigger is not null)
+                {
+                    Add(instance, "TriggerBindingKey", trigger.Key);
+                    if (trigger.TriggerChannel is EventTriggerChannelArtifact { SchemaBinding: { } schema })
+                        Add(instance, "TriggerSchemaVersion", schema.ContractVersion.ToString());
+                }
+            }
             Add(instance, "StartIdempotencyKey", startIdempotencyKey);
             _propagationMetadataStore.Save(instance, request.PropagationMetadata);
 
@@ -157,7 +215,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion
                     cancellationToken);
                 if (existingInstance is not null)
                 {
-                    return FromExistingInstance(existingInstance);
+                    return FromExistingInstance(existingInstance, request);
                 }
 
                 throw;
@@ -173,8 +231,17 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion
             };
         }
 
-        private static PromotionResult FromExistingInstance(OrchestrationInstance instance)
-            => new()
+        private static PromotionResult FromExistingInstance(OrchestrationInstance instance, PromotionRequest request)
+        {
+            var linked = instance.Metadata.TryGetValue("TriggerGraph.Parent", out var origin);
+            if ((linked || request.ParentCall is not null) &&
+                (!linked || request.ParentCall is null || origin?.Deserialize<Dispatching.LinkedOrchestrationCommand>() != request.ParentCall ||
+                    request.ArtifactId != instance.RuntimeOrchestrationArtifactId.ToString() ||
+                    !JsonNode.DeepEquals(instance.Metadata.GetValueOrDefault(Dispatching.LinkedCallAncestry.Key),
+                        JsonSerializer.SerializeToNode(request.CallAncestors)) ||
+                    !JsonNode.DeepEquals(request.Payload, instance.SnapshotPayload["trigger"]?["payload"])))
+                return new PromotionResult { Success = false, ErrorMessage = "Child start identity conflict." };
+            return new PromotionResult
             {
                 Success = true,
                 SagaId = instance.SagaId,
@@ -183,6 +250,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Promotion
                 AlreadyPromoted = true,
                 Instance = instance
             };
+        }
 
         private async Task PersistStateAsync(Func<CancellationToken, Task> mutation, CancellationToken cancellationToken)
         {

@@ -54,6 +54,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine
                 StartIdempotencyKey = intent.StartIdempotencyKey,
                 PropagationMetadata = intent.PropagationMetadata,
                 Payload = intent.Payload,
+                ParentCall = intent.ParentCall,
+                CallAncestors = intent.CallAncestors,
                 ProposedInstanceId = proposedInstanceId
             };
 
@@ -272,6 +274,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine
                 // post-lease delivery has run and produced its callback.
                 if (decisions.Any(static decision =>
                         decision is DispatchTaskDecision or RetryDecision or CompensateInstanceDecision) &&
+                    !decisions.OfType<DispatchTaskDecision>().Any(decision => decision.PreparationFailed) &&
                     instanceId.HasValue &&
                     _coordinator is IOrchestrationPostLeaseWork postLeaseWork &&
                     postLeaseWork.HasPendingWork(instanceId.Value))

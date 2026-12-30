@@ -15,6 +15,70 @@ public sealed class OrchestrationArtifactMigratorTests
     private static readonly SemanticVersion Version = new(1, 0, 0);
 
     [Fact]
+    public void NormalizationGateRequiresMappedInputsAndDoesNotRunOnLegacyRuntime()
+    {
+        SchemaBindingArtifact Schema(Id contract, int major) => new(
+            Id.New(), ElementType.Orchestration, Id.New(), contract, "input", new SemanticVersion(major, 0, 0), Id.New(), false);
+        var contract = Id.New();
+        var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+        var first = new NormalizationInputArtifact("v1", Schema(contract, 1), mapping);
+        var second = new NormalizationInputArtifact("v2", Schema(contract, 2), mapping);
+        var gate = new NormalizationGateArtifact(Id.New(), "normalize", Schema(Id.New(), 1), [first, second]);
+        gate.Validate();
+        Assert.Throws<ArgumentException>(() => (gate with { Inputs = [first, first] }).Validate());
+        Assert.Throws<ArgumentException>(() => (gate with { Inputs = [first with { Mapping = mapping with { IsEnabled = false } }] }).Validate());
+        Assert.Throws<ArgumentException>(() => (gate with { CanonicalOutput = null! }).Validate());
+        var legacy = CreateArtifact();
+        Assert.False(JsonSerializer.SerializeToNode(legacy, SerializerOptions)!.AsObject().ContainsKey("normalizationGates"));
+        var trigger = legacy.TriggerBindings.Single().Id;
+        var graph = new TriggerPathGraphArtifact([gate.Id], [], [new(trigger, gate.Id)]);
+        graph.ValidateReferences(legacy with { NormalizationGates = [gate] });
+        Assert.Throws<ArgumentException>(() => graph.ValidateReferences(legacy));
+        var gateJson = JsonSerializer.Serialize(gate, SerializerOptions);
+        var restored = JsonSerializer.Deserialize<NormalizationGateArtifact>(gateJson, SerializerOptions)!;
+        restored.Validate();
+        Assert.Equal("v2", restored.Inputs[1].Key);
+        Assert.Throws<NotSupportedException>(() => new DefaultOrchestrationArtifactMigrator().Migrate(
+            legacy with { NormalizationGates = [gate] }));
+    }
+
+    [Fact]
+    public void TriggerGraphValidatesStageTaskAndTriggerReferences()
+    {
+        var orchestration = CreateArtifact();
+        var trigger = orchestration.TriggerBindings.Single().Id;
+        var stage = orchestration.StageDefinitions.Single();
+        var task = stage.TaskDefinitions.Single();
+        var valid = new TriggerPathGraphArtifact([stage.Id, task.Id],
+            [new(stage.Id, task.Id)], [new(trigger, stage.Id)]);
+        valid.ValidateReferences(orchestration);
+
+        var unknownNode = valid with { Nodes = [stage.Id, task.Id, Id.New()] };
+        Assert.Throws<ArgumentException>(() => unknownNode.ValidateReferences(orchestration));
+        var unknownTrigger = valid with { Entries = [new(Id.New(), stage.Id)] };
+        Assert.Throws<ArgumentException>(() => unknownTrigger.ValidateReferences(orchestration));
+        var missingTrigger = valid with { Entries = [] };
+        Assert.Throws<ArgumentException>(() => missingTrigger.ValidateReferences(orchestration));
+    }
+
+    [Fact]
+    public void LegacyArtifactOmitsGraphAndRuntimeRequiresACompleteGraphPlan()
+    {
+        var legacy = CreateArtifact();
+        var serialized = JsonSerializer.SerializeToNode(legacy, SerializerOptions)!.AsObject();
+        Assert.False(serialized.ContainsKey("triggerPathGraph"));
+
+        var node = Id.New();
+        var graphArtifact = legacy with
+        {
+            TriggerPathGraph = new TriggerPathGraphArtifact([node], [], [new(Id.New(), node)])
+        };
+        var error = Assert.Throws<NotSupportedException>(() =>
+            new DefaultOrchestrationArtifactMigrator().Migrate(graphArtifact));
+        Assert.Contains("complete event plans", error.Message);
+    }
+
+    [Fact]
     public void SerializerMigratesLegacyArtifactsToExtensionReadySchema()
     {
         var payload = JsonSerializer.SerializeToNode(CreateArtifact(), SerializerOptions)!;

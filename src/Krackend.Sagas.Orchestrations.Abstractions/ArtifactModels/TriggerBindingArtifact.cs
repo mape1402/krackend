@@ -11,4 +11,9 @@ public sealed record TriggerBindingArtifact(
     ITriggerChannelArtifact TriggerChannel,
     bool IsEnabled,
     string Description = "",
-    CompensationArtifact Compensation = null);
+    CompensationArtifact Compensation = null)
+{
+    /// <summary>Design key of the trigger, absent on older artifacts.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string Key { get; init; }
+}

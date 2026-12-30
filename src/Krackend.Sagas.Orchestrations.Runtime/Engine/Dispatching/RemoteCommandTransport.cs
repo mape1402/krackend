@@ -13,6 +13,9 @@
         /// <summary>
         /// Dispatches the command through an HTTP adapter.
         /// </summary>
-        Http
+        Http,
+
+        /// <summary>Dedicated child command executor. Never routes through an event topic.</summary>
+        LinkedOrchestration
     }
 }

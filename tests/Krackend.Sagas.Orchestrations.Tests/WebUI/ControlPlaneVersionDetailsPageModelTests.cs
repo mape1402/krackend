@@ -19,6 +19,8 @@ using NSubstitute;
 using System.Reflection;
 using System.Text.Json;
 using System.Security.Claims;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.OrchestrationVersions;
 using Microsoft.AspNetCore.Http;
 using VersionDetailsModel = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.OrchestrationVersions.DetailsModel;
 
@@ -26,6 +28,166 @@ namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
 public sealed class ControlPlaneVersionDetailsPageModelTests
 {
+    [Fact]
+    public async Task EditCanonicalOutputRetainsIdentityAndInvalidatesTargetDiagnostics()
+    {
+        var context = CreateContext(); var version = CreateVersion(); var gateId = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(), "old", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}", TargetSchemaHash = "stale" }) { IsEnabled = true };
+        version.NormalizationGates = [new NormalizationGateArtifact(gateId, "normalize", schema, [new NormalizationInputArtifact("v1", schema, mapping)])];
+        context.VersionService.GetById(Arg.Any<GetOrchestrationVersionByIdQuery>(), Arg.Any<CancellationToken>()).Returns(version);
+        context.VersionService.Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>()).Returns(true);
+        var contract = Id.New(); var provider = Id.New();
+        Assert.IsType<RedirectToPageResult>(await context.Page.OnPostEditNormalizationOutputAsync("orch-1", "version-1", gateId.ToString(), "new", "2.0.0", contract.ToString(), provider.ToString()));
+        await context.VersionService.Received(1).Update(Arg.Is<UpdateOrchestrationVersionCommand>(command => command.UpdateNormalizationGates &&
+            command.NormalizationGates.Single().CanonicalOutput.Id == schema.Id && command.NormalizationGates.Single().CanonicalOutput.ContractId == contract &&
+            ((DslTransformationConfigurationArtifact)command.NormalizationGates.Single().Inputs.Single().Mapping.Configuration).TargetSchemaHash == ""), Arg.Any<CancellationToken>());
+        Assert.IsType<BadRequestObjectResult>(await context.Page.OnPostEditNormalizationOutputAsync("orch-1", "version-1", gateId.ToString(), "new", "bad", contract.ToString(), provider.ToString()));
+        await context.VersionService.Received(1).Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task EditNormalizationVariantKeepsBindingIdentityAndClearsStaleDiagnostics()
+    {
+        var context = CreateContext(); var version = CreateVersion(); var gateId = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(), "old", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "old", SourceContextHash = "stale" }) { IsEnabled = true };
+        version.NormalizationGates = [new NormalizationGateArtifact(gateId, "normalize", schema, [new NormalizationInputArtifact("v1", schema, mapping)])];
+        context.VersionService.GetById(Arg.Any<GetOrchestrationVersionByIdQuery>(), Arg.Any<CancellationToken>()).Returns(version);
+        context.VersionService.Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>()).Returns(true);
+        var contract = Id.New(); var provider = Id.New();
+        Assert.IsType<RedirectToPageResult>(await context.Page.OnPostEditNormalizationVariantAsync("orch-1", "version-1", gateId.ToString(), "v1", "new", "2.0.0", contract.ToString(), provider.ToString(), "{}"));
+        await context.VersionService.Received(1).Update(Arg.Is<UpdateOrchestrationVersionCommand>(command => command.UpdateNormalizationGates &&
+            command.NormalizationGates.Single().Inputs.Single().InputSchema.Id == schema.Id &&
+            command.NormalizationGates.Single().Inputs.Single().InputSchema.ContractId == contract &&
+            ((DslTransformationConfigurationArtifact)command.NormalizationGates.Single().Inputs.Single().Mapping.Configuration).SourceContextHash == ""), Arg.Any<CancellationToken>());
+        Assert.IsType<BadRequestObjectResult>(await context.Page.OnPostEditNormalizationVariantAsync("orch-1", "version-1", gateId.ToString(), "v1", "new", "bad", contract.ToString(), provider.ToString(), "{}"));
+        await context.VersionService.Received(1).Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task RemoveNormalizationVariantPreservesOtherInputsAndRejectsLastOne()
+    {
+        var context = CreateContext();
+        var version = CreateVersion(); var gateId = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(), "canonical", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+        var first = new NormalizationInputArtifact("v1", schema, mapping); var second = new NormalizationInputArtifact("v2", schema, mapping);
+        version.NormalizationGates = [new NormalizationGateArtifact(gateId, "normalize", schema, [first, second])];
+        context.VersionService.GetById(Arg.Any<GetOrchestrationVersionByIdQuery>(), Arg.Any<CancellationToken>()).Returns(version);
+        context.VersionService.Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>()).Returns(true);
+        Assert.IsType<RedirectToPageResult>(await context.Page.OnPostRemoveNormalizationGateAsync("orch-1", "version-1", gateId.ToString(), "V2"));
+        await context.VersionService.Received(1).Update(Arg.Is<UpdateOrchestrationVersionCommand>(command => command.UpdateNormalizationGates &&
+            command.NormalizationGates.Single().Inputs.Count == 1 && command.NormalizationGates.Single().Inputs[0].Key == "v1"), Arg.Any<CancellationToken>());
+        version.NormalizationGates = [version.NormalizationGates[0] with { Inputs = [first] }];
+        Assert.IsType<BadRequestObjectResult>(await context.Page.OnPostRemoveNormalizationGateAsync("orch-1", "version-1", gateId.ToString(), "v1"));
+        await context.VersionService.Received(1).Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task AddNormalizationVariantPreservesGateAndRejectsDuplicateKeys()
+    {
+        var context = CreateContext();
+        var orchestration = Id.New().ToString();
+        var version = CreateVersion(); version.OrchestrationDefinitionId = orchestration;
+        var gateId = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(), "canonical", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+        version.NormalizationGates = [new NormalizationGateArtifact(gateId, "normalize", schema, [new NormalizationInputArtifact("v1", schema, mapping)])];
+        context.VersionService.GetById(Arg.Any<GetOrchestrationVersionByIdQuery>(), Arg.Any<CancellationToken>()).Returns(version);
+        context.VersionService.Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>()).Returns(true);
+        var inputId = Id.New(); var provider = Id.New();
+        var result = await context.Page.OnPostAddNormalizationVariantAsync(orchestration, "version-1", gateId.ToString(), "v2", "source", "2.0.0", inputId.ToString(), provider.ToString(), "{}");
+        Assert.IsType<RedirectToPageResult>(result);
+        await context.VersionService.Received(1).Update(Arg.Is<UpdateOrchestrationVersionCommand>(command => command.UpdateNormalizationGates &&
+            command.NormalizationGates.Single().Id == gateId && command.NormalizationGates.Single().CanonicalOutput == schema &&
+            command.NormalizationGates.Single().Inputs.Count == 2 && command.NormalizationGates.Single().Inputs[1].InputSchema.ContractId == inputId), Arg.Any<CancellationToken>());
+        var duplicate = await context.Page.OnPostAddNormalizationVariantAsync(orchestration, "version-1", gateId.ToString(), "V1", "source", "2.0.0", inputId.ToString(), provider.ToString(), "{}");
+        Assert.IsType<BadRequestObjectResult>(duplicate);
+        await context.VersionService.Received(1).Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task AddNormalizationGateBuildsSchemaBindingsAndRejectsInvalidInput()
+    {
+        var context = CreateContext();
+        var orchestration = Id.New().ToString();
+        var version = CreateVersion();
+        version.OrchestrationDefinitionId = orchestration;
+        context.VersionService.GetById(Arg.Any<GetOrchestrationVersionByIdQuery>(), Arg.Any<CancellationToken>()).Returns(version);
+        context.VersionService.Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>()).Returns(true);
+        var outputId = Id.New(); var inputId = Id.New(); var providerId = Id.New();
+        var result = await context.Page.OnPostAddNormalizationGateAsync(orchestration, "version-1", "normalize", "canonical", "1.0.0", outputId.ToString(),
+            "v1", "source", "2.1.0", inputId.ToString(), providerId.ToString(), "{}");
+        Assert.IsType<RedirectToPageResult>(result);
+        await context.VersionService.Received(1).Update(Arg.Is<UpdateOrchestrationVersionCommand>(command => command.UpdateNormalizationGates &&
+            command.NormalizationGates.Single().CanonicalOutput.ContractId == outputId &&
+            command.NormalizationGates.Single().Inputs.Single().InputSchema.ContractId == inputId), Arg.Any<CancellationToken>());
+        var invalid = await context.Page.OnPostAddNormalizationGateAsync(orchestration, "version-1", "normalize", "canonical", "bad", outputId.ToString(),
+            "v1", "source", "2.1.0", inputId.ToString(), providerId.ToString(), "{}");
+        Assert.IsType<BadRequestObjectResult>(invalid);
+        await context.VersionService.Received(1).Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task NormalizationGateEndpointSavesDraftAndRejectsForeignOrIncompleteRequests()
+    {
+        var context = CreateContext();
+        context.VersionService.Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>()).Returns(true);
+        var gateId = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(), "payload", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+        var gate = new NormalizationGateArtifact(gateId, "normalize", schema, [new NormalizationInputArtifact("v1", schema, mapping)]);
+        var request = new VersionDetailsModel.SaveNormalizationGatesRequest { OrchestrationId = "orch-1", VersionId = "version-1", Gates = [gate] };
+
+        Assert.IsType<JsonResult>(await context.Page.OnPostNormalizationGatesAsync(request));
+        await context.VersionService.Received(1).Update(Arg.Is<UpdateOrchestrationVersionCommand>(command =>
+            command.UpdateNormalizationGates && command.NormalizationGates.Single().Id == gateId), Arg.Any<CancellationToken>());
+        request.OrchestrationId = "other";
+        Assert.IsType<NotFoundResult>(await context.Page.OnPostNormalizationGatesAsync(request));
+        request.OrchestrationId = "orch-1";
+        request.Gates = null;
+        Assert.IsType<BadRequestObjectResult>(await context.Page.OnPostNormalizationGatesAsync(request));
+        await context.VersionService.Received(1).Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void TriggerPathSummaryShowsEachPathAndItsSharedNodes()
+    {
+        var first = Id.New(); var second = Id.New(); var left = Id.New(); var right = Id.New(); var shared = Id.New();
+        var graph = new TriggerPathGraphArtifact([left, right, shared], [new(left, shared), new(right, shared)], [new(first, left), new(second, right)]);
+        var paths = TriggerPathSummary.Build(graph);
+        Assert.Equal(2, paths.Count);
+        Assert.Equal(new[] { left, shared }, paths[0].Nodes);
+        Assert.Equal(new[] { right, shared }, paths[1].Nodes);
+        Assert.Equal(new[] { shared }, paths[0].SharedNodes);
+        Assert.Equal(new[] { shared }, paths[1].SharedNodes);
+        Assert.Single(paths[0].Connections);
+        Assert.Equal(left, paths[0].Connections[0].From);
+        Assert.Single(paths[1].Connections);
+        Assert.Equal(right, paths[1].Connections[0].From);
+    }
+
+    [Fact]
+    public async Task TriggerPathEditorSendsParsedGraphAndRejectsMalformedIds()
+    {
+        var context = CreateContext();
+        var trigger = Id.New();
+        var stage = Id.New();
+        var task = Id.New();
+        var result = await context.Page.OnPostTriggerPathsAsync("orch-1", "version-1",
+            $"{stage}\n{task}", $"{stage},{task}", $"{trigger},{stage}");
+
+        Assert.IsType<RedirectToPageResult>(result);
+        await context.VersionService.Received(1).Update(Arg.Is<UpdateOrchestrationVersionCommand>(command =>
+            command.UpdateTriggerPathGraph && command.TriggerPathGraph.Nodes.Count == 2 &&
+            command.TriggerPathGraph.Entries[0].Trigger == trigger), Arg.Any<CancellationToken>());
+
+        var invalid = await context.Page.OnPostTriggerPathsAsync("orch-1", "version-1", "not-an-id", "", "");
+        Assert.IsType<BadRequestObjectResult>(invalid);
+        await context.VersionService.Received(1).Update(Arg.Any<UpdateOrchestrationVersionCommand>(), Arg.Any<CancellationToken>());
+    }
+
     [Theory]
     [InlineData("RequestDeployment")]
     [InlineData("RequestDeprecation")]

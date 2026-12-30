@@ -46,7 +46,8 @@ internal sealed class MessagingEngineHarness : IDisposable
 
     public static async Task<MessagingEngineHarness> CreateAsync(
         OrchestrationArtifact artifact,
-        Action<IServiceCollection>? configureServices = null)
+        Action<IServiceCollection>? configureServices = null,
+        Func<IServiceProvider, Task>? initializeStorage = null)
     {
         ArgumentNullException.ThrowIfNull(artifact);
 
@@ -61,6 +62,7 @@ internal sealed class MessagingEngineHarness : IDisposable
 
         var provider = services.BuildServiceProvider();
         var scope = provider.CreateScope();
+        if (initializeStorage is not null) await initializeStorage(scope.ServiceProvider);
         var artifactId = await SeedArtifactAsync(scope.ServiceProvider, artifact);
         await SeedBackchannelAsync(scope.ServiceProvider, artifactId, artifact);
 
@@ -256,7 +258,7 @@ internal sealed class MessagingEngineHarness : IDisposable
         Provider.Dispose();
     }
 
-    private static async Task<Id> SeedArtifactAsync(
+    internal static async Task<Id> SeedArtifactAsync(
         IServiceProvider services,
         OrchestrationArtifact artifact)
     {
@@ -281,7 +283,7 @@ internal sealed class MessagingEngineHarness : IDisposable
         return artifactId;
     }
 
-    private static Task SeedBackchannelAsync(
+    internal static Task SeedBackchannelAsync(
         IServiceProvider services,
         Id artifactId,
         OrchestrationArtifact artifact)

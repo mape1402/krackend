@@ -103,6 +103,7 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
         {
             var package = Parse(packageJson);
             var artifact = DeserializeArtifact(package);
+            NormalizationGateRemapper.ValidateSwitches(artifact.TriggerPathGraph, artifact.SwitchGates);
             var taskCount = artifact.StageDefinitions.Sum(x => x.TaskDefinitions?.Count ?? 0);
             return new(true, "Package is valid and can be imported as a Draft in the selected orchestration.", artifact.Key,
                 artifact.TriggerBindings?.Count ?? 0, artifact.StageDefinitions?.Count ?? 0, taskCount,
@@ -110,7 +111,7 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
                 package.Source.OrchestrationDescription,
                 package.Source.DomainName);
         }
-        catch (Exception exception) when (exception is InvalidOperationException or JsonException)
+        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or JsonException)
         {
             return new(false, exception.Message);
         }
@@ -135,6 +136,7 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
 
         var package = Parse(packageJson);
         var artifact = DeserializeArtifact(package);
+        NormalizationGateRemapper.ValidateSwitches(artifact.TriggerPathGraph, artifact.SwitchGates);
         var definitionId = PrimitiveParser.ParseId(orchestrationDefinitionId);
         var definition = await _definitionRepository.GetById(definitionId, cancellationToken)
             ?? throw new InvalidOperationException("The destination orchestration was not found.");
@@ -269,6 +271,24 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
             }
         }
 
+        var localIds = new Dictionary<Id, Id>
+        {
+            [artifact.OrchestrationVersionId] = target.Id,
+            [artifact.OrchestrationDefinitionId] = target.OrchestrationDefinitionId
+        };
+        foreach (var pair in triggerIds) localIds[pair.Key] = pair.Value;
+        foreach (var pair in stageIds) localIds[pair.Key] = pair.Value;
+        foreach (var pair in taskIds) localIds[pair.Key] = pair.Value;
+        var (gates, gateIds) = NormalizationGateRemapper.Copy(artifact.NormalizationGates, localIds);
+        if (artifact.NormalizationGates is not null) target.NormalizationGates = gates;
+        if (artifact.TriggerPathGraph is { } graph)
+        {
+            graph.ValidateReferences(artifact);
+            NormalizationGateRemapper.CopyGraph(graph, artifact.SwitchGates, localIds, gateIds, target);
+        }
+        if (artifact.TriggerPathGraph is not null || artifact.NormalizationGates is not null)
+            await _versionRepository.Update(target, cancellationToken);
+
         foreach (var stage in artifact.StageDefinitions)
         {
             foreach (var rule in stage.BranchRules ?? [])
@@ -288,6 +308,9 @@ public sealed class OrchestrationVersionPackageService : IOrchestrationVersionPa
         Id = source.Id, OrchestrationDefinitionId = source.OrchestrationDefinitionId, Version = source.Version ?? new SemanticVersion(0, 0, 0),
         Status = source.Status, VersionLabel = source.VersionLabel, Description = source.Description, Checksum = source.Checksum,
         MaxInstanceDurationSeconds = source.MaxInstanceDurationSeconds, IdleDurationSeconds = source.IdleDurationSeconds,
+        TriggerPathGraph = source.TriggerPathGraph,
+        NormalizationGates = source.NormalizationGates,
+        SwitchGates = source.SwitchGates,
         TriggerBindings = source.TriggerBindings, VariableDefinitions = source.VariableDefinitions, StageDefinitions = source.StageDefinitions,
         MetadataDescriptors = source.MetadataDescriptors, Notes = source.Notes, CreatedOnUtc = source.CreatedOnUtc, CreatedBy = source.CreatedBy,
     };

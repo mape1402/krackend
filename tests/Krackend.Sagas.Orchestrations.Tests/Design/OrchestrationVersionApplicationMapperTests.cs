@@ -1,6 +1,7 @@
 namespace Krackend.Sagas.Orchestrations.Tests.Design;
 
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 
@@ -37,5 +38,11 @@ public sealed class OrchestrationVersionApplicationMapperTests
         Assert.Equal(0, model.TriggerBindingsCount);
         Assert.Equal(0, model.StageDefinitionsCount);
         Assert.Equal(0, model.VariableDefinitionsCount);
+        Assert.Null(model.TriggerPathGraph);
+
+        var trigger = Id.New();
+        var node = Id.New();
+        version.TriggerPathGraph = new TriggerPathGraphArtifact([node], [], [new(trigger, node)]);
+        Assert.Same(version.TriggerPathGraph, new OrchestrationVersionApplicationMapper().ToModel(version).TriggerPathGraph);
     }
 }

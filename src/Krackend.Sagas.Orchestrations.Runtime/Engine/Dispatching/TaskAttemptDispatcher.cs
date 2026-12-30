@@ -21,6 +21,8 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
     private const string DeliveryProviderKeyMetadataKey = "Runtime.Delivery.ProviderKey";
     private const string DeliveryCommandMetadataKey = "Runtime.Delivery.Command";
 
+    private readonly ILinkedOrchestrationRouteSelector _childRoute;
+    private readonly string _childNode;
     private readonly ITaskRuntimeAdapterRegistry _adapterRegistry;
     private readonly ITaskExecutionRepository _taskRepository;
     private readonly ITaskExecutionAttemptRepository _attemptRepository;
@@ -52,8 +54,12 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
         IOrchestrationPropagationMetadataStore propagationMetadataStore = null,
         IOrchestrationInstanceCoordinator instanceCoordinator = null,
         IServiceProvider serviceProvider = null,
-        RuntimeTrafficCounters trafficCounters = null)
+        RuntimeTrafficCounters trafficCounters = null,
+        ILinkedOrchestrationRouteSelector childRoute = null,
+        Microsoft.Extensions.Options.IOptions<LinkedOrchestrationOptions> childOptions = null)
     {
+        _childRoute = childRoute;
+        _childNode = childOptions?.Value.NodeKey;
         _adapterRegistry = adapterRegistry ?? throw new ArgumentNullException(nameof(adapterRegistry));
         _taskRepository = taskRepository ?? throw new ArgumentNullException(nameof(taskRepository));
         _attemptRepository = attemptRepository ?? throw new ArgumentNullException(nameof(attemptRepository));
@@ -96,6 +102,19 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
             return;
         }
 
+        if (request.Task.LinkedCall is { } childCall)
+        {
+            var key = $"TriggerGraph.ChildNode:{childCall.Task}";
+            var node = request.Instance.Metadata.TryGetValue(key, out var chosen)
+                ? chosen.GetValue<string>() : _childRoute?.SelectNode(childCall) ?? _childNode;
+            if (!childCall.AllowCrossNode && !string.Equals(node, _childNode, StringComparison.Ordinal))
+            {
+                await MarkDispatchConfigurationFailedAsync(request, "ChildNodeRestricted",
+                    "The linked call does not allow a different runtime node.", "TaskDispatchConfigurationFailed", cancellationToken);
+                return;
+            }
+            if (node is not null) request.Instance.Metadata[key] = JsonValue.Create(node);
+        }
         var executionPolicy = _executionPolicyResolver.Resolve(new ExecutionPolicyResolutionRequest
         {
             StageKey = request.StageKey,
@@ -141,7 +160,8 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
             Id = Id.NewDistributed(),
             TaskExecutionAttemptId = attempt.Id,
             DispatchType = request.Task.DispatchType.ToString(),
-            Destination = adapter.GetDestination(request.Task),
+            Destination = request.Task.LinkedCall is { } child
+                ? $"child:{child.ChildVersion}:{child.Entry}" : adapter.GetDestination(request.Task),
             RequestPayload = requestPayload?.DeepClone(),
             DispatchStatus = "Scheduled",
             CommandId = Id.NewDistributed().ToString(),
@@ -165,6 +185,7 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
         attempt.DispatchId = dispatch.Id;
         ApplyExecutionPolicySnapshot(taskExecution, attempt, dispatch, executionPolicy.ResolvedPolicy);
 
+        Persistence.TriggerPortState.Track(request.Instance, taskExecution, request.Task.Id);
         PrepareRunningState(request, taskExecution, attemptNumber, now, requestPayload);
 
         PreparedDispatch preparedDispatch;
@@ -205,7 +226,7 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
 
         var preparedOnUtc = DateTime.UtcNow;
         var waitsForImmediateResponse = !hasDeferredDispatch &&
-            request.Task.DispatchType != TaskDispatchType.FireAndForget;
+            (request.Task.LinkedCall is not null || request.Task.DispatchType != TaskDispatchType.FireAndForget);
         if (waitsForImmediateResponse)
         {
             // The dispatch graph is the durable publication intent. Arm the response
@@ -377,7 +398,10 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
             Dispatch = dispatch,
             Payload = commandPayload
         };
-        var descriptor = await adapter.BuildCommandAsync(commandRequest, cancellationToken);
+        var descriptor = request.Task.LinkedCall is { } call
+            ? LinkedOrchestrationCommand.Describe(request.Instance, call, false, request.Instance.Metadata.TryGetValue($"TriggerGraph.ChildNode:{call.Task}", out var selectedNode)
+                ? selectedNode.GetValue<string>() : _childRoute?.SelectNode(call) ?? _childNode)
+            : await adapter.BuildCommandAsync(commandRequest, cancellationToken);
         var propagationMetadata = _propagationMetadataStore.Load(request.Instance);
         var messageMetadata = new OrchestrationMessageMetadata
         {
@@ -406,7 +430,7 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
             DispatchId = dispatch.Id.ToString(),
             StageKey = request.StageKey,
             TaskKey = request.Task.Key,
-            AwaitResponse = request.Task.DispatchType != TaskDispatchType.FireAndForget,
+            AwaitResponse = request.Task.LinkedCall is not null || request.Task.DispatchType != TaskDispatchType.FireAndForget,
             ScheduledOnUtc = scheduledOnUtc,
             PropagationMetadata = propagationMetadata,
             MessageMetadata = messageMetadata
@@ -540,6 +564,7 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
         string initialTransitionType,
         CancellationToken cancellationToken)
     {
+        request.PreparationFailed = true;
         var failedOnUtc = DateTime.UtcNow;
         if (request.Kind == TaskAttemptDispatchKind.Retry)
         {
@@ -581,6 +606,7 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
         }
 
         var failedTask = CreateInitialTaskExecution(request, failedOnUtc);
+        Persistence.TriggerPortState.Track(request.Instance, failedTask, request.Task.Id);
         failedTask.Status = TaskExecutionStatus.Failed;
         failedTask.AwaitResponse = false;
         failedTask.FailedOnUtc = failedOnUtc;
@@ -630,6 +656,7 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
         TaskDispatchPreparationException exception,
         CancellationToken cancellationToken)
     {
+        request.PreparationFailed = true;
         var failedOnUtc = DateTime.UtcNow;
         dispatch.DispatchStatus = "Failed";
         dispatch.FailedOnUtc = failedOnUtc;
@@ -676,6 +703,7 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
         Exception exception,
         CancellationToken cancellationToken)
     {
+        request.PreparationFailed = true;
         var failedOnUtc = DateTime.UtcNow;
         dispatch.DispatchStatus = "Failed";
         dispatch.FailedOnUtc = failedOnUtc;
@@ -932,7 +960,7 @@ internal sealed class TaskAttemptDispatcher : ITaskAttemptDispatcher
             SkipReason = string.Empty,
             ExecutionConditionResult = true,
             OnErrorPolicy = request.Task.OnErrorPolicy,
-            AwaitResponse = request.Task.DispatchType != TaskDispatchType.FireAndForget,
+            AwaitResponse = request.Task.LinkedCall is not null || request.Task.DispatchType != TaskDispatchType.FireAndForget,
             StartedOnUtc = now,
             LastAttemptNumber = 1,
             CorrelationId = string.IsNullOrWhiteSpace(request.Instance.CorrelationId)

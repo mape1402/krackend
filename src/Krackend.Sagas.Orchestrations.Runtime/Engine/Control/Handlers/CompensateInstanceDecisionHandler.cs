@@ -83,21 +83,44 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
         {
             var now = DateTime.UtcNow;
             var instance = await _instanceRepository.GetById(decision.InstanceId, cancellationToken);
+            if (instance.Metadata.ContainsKey("TriggerGraph.Parent") &&
+                !instance.Metadata.ContainsKey("TriggerGraph.CascadeAuthorized") &&
+                !IsCompensationTerminal(instance.Status))
+            {
+                instance.Status = OrchestrationInstanceStatus.Failed;
+                instance.FailedOnUtc ??= now;
+                instance.DispatchCancellationPending = true;
+                await PersistStateAsync(token => _instanceRepository.Update(instance, token), cancellationToken);
+                return;
+            }
             if (IsCompensationTerminal(instance.Status) ||
                 HasCompensationTerminalFailure(instance))
             {
                 return;
             }
 
-            var completedTasks = (await _taskRepository.GetByInstanceId(decision.InstanceId, cancellationToken))
-                .Where(x => x.Status == TaskExecutionStatus.Completed)
-                .OrderByDescending(x => x.CompletedOnUtc)
-                .ToArray();
+            var executions = await _taskRepository.GetByInstanceId(decision.InstanceId, cancellationToken);
+            TaskExecution[] completedTasks;
             var resolvedArtifact = await _artifactResolver.ResolveAsync(decision.ArtifactId, cancellationToken);
+            TriggerCompensationPath path = null;
+            if (resolvedArtifact.Artifact.TriggerPathGraph is not null)
+            {
+                path = TriggerCompensationPath.Restore(instance, resolvedArtifact, executions,
+                    await _stageRepository.GetByInstanceId(instance.Id, cancellationToken));
+                completedTasks = path.Tasks;
+            }
+            else
+            {
+                if (TriggerEventJournalState.Read(instance) is not null)
+                    throw new InvalidOperationException("A graph instance cannot compensate on a linear artifact.");
+                completedTasks = executions.Where(x => x.Status == TaskExecutionStatus.Completed)
+                    .OrderByDescending(x => x.CompletedOnUtc).ToArray();
+            }
             var stageArtifacts = resolvedArtifact.Artifact.StageDefinitions
-                .ToDictionary(x => x.Key, StringComparer.OrdinalIgnoreCase);
+                .ToDictionary(x => x.Key, path is null ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
-            if (instance.Status != OrchestrationInstanceStatus.Compensating)
+            if (instance.Status != OrchestrationInstanceStatus.Compensating ||
+                (path is not null && instance.CompensationStartedOnUtc is null))
             {
                 instance.Status = OrchestrationInstanceStatus.Compensating;
                 instance.DispatchCancellationPending = true;
@@ -136,8 +159,16 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                 }
 
                 var taskArtifact = stageArtifact.TaskDefinitions.FirstOrDefault(candidate =>
-                    string.Equals(candidate.Key, task.TaskKey, StringComparison.OrdinalIgnoreCase));
+                    string.Equals(candidate.Key, task.TaskKey, path is null ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
 
+                if (taskArtifact?.LinkedCall is not null)
+                {
+                    taskArtifact = taskArtifact with
+                    {
+                        Compensation = new CompensationArtifact(TaskKind.Messaging, null, null,
+                            taskArtifact.Configuration, null, null, TaskDispatchType.FireAndForget)
+                    };
+                }
                 if (taskArtifact?.Compensation is null || taskArtifact.Compensation.Configuration is null)
                 {
                     continue;
@@ -161,7 +192,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                     },
                     taskArtifact.Compensation,
                     "Task",
-                    decision.Payload,
+                    path is null ? decision.Payload : taskArtifact.LinkedCall is not null ? null :
+                        TriggerPortState.Payload(instance, taskArtifact.Id, false)?.ToJsonString(),
                     cancellationToken);
                 if (!dispatched)
                 {
@@ -169,12 +201,12 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                 }
             }
 
-            var trigger = resolvedArtifact.Artifact.TriggerBindings?
+            var trigger = path is not null ? path.Trigger : resolvedArtifact.Artifact.TriggerBindings?
                 .FirstOrDefault(x =>
                     x.IsEnabled &&
                     x.TriggerChannel is EventTriggerChannelArtifact &&
                     x.Compensation?.Configuration is not null);
-            if (trigger is not null)
+            if (trigger?.Compensation?.Configuration is not null)
             {
                 var triggerKey = $"trigger:{trigger.Id}";
                 var dispatched = await ExecuteCompensationAsync(
@@ -188,7 +220,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                     CreateTriggerCompensationTask(trigger, triggerKey),
                     trigger.Compensation,
                     "Trigger",
-                    decision.Payload,
+                    path is null ? decision.Payload : path.RawPayload,
                     cancellationToken);
                 if (!dispatched)
                 {
@@ -854,7 +886,9 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
             var adapter = _adapterRegistry.TryGet(compensationArtifact.CompensationTaskKind, out var resolvedAdapter)
                 ? resolvedAdapter
                 : null;
-            var compensationTaskKey = compensationTaskDefinitionId.HasValue
+            var compensationTaskKey = transformationTask.LinkedCall is { } child
+                ? $"child:{child.ChildVersion}:{child.Entry}"
+                : compensationTaskDefinitionId.HasValue
                 ? transformationTask.Key
                 : ResolveCompensationTaskKey(adapter, compensationArtifact);
             var existingCompensation = await FindExistingCompensationAsync(
@@ -874,6 +908,8 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
                 stageKey,
                 sourceElementKey,
                 resolvedArtifact.Artifact.MetadataDescriptors);
+            if (resolvedArtifact.Artifact.TriggerPathGraph is not null)
+                payloadContext.ContextPayload["input"] = ParsePayload(fallbackPayload);
             var condition = await _conditionEvaluator.EvaluateAsync(
                 new OrchestrationConditionEvaluationRequest
                 {
@@ -963,7 +999,9 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
 
             try
             {
-                var descriptor = await adapter.BuildCompensationCommandAsync(
+                var descriptor = transformationTask.LinkedCall is { } call
+                    ? LinkedOrchestrationCommand.Describe(instance, call, true)
+                    : await adapter.BuildCompensationCommandAsync(
                     new TaskRuntimeCompensationCommandRequest
                     {
                         Instance = instance,

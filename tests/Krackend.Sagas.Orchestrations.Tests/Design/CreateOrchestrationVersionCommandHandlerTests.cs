@@ -1,4 +1,5 @@
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ConditionConfigurations;
@@ -12,6 +13,90 @@ namespace Krackend.Sagas.Orchestrations.Tests.Design;
 
 public sealed class CreateOrchestrationVersionCommandHandlerTests
 {
+    [Fact]
+    public async Task CloneRejectsSwitchGatesWithoutAGraph()
+    {
+        var fixture = new Fixture(); var definitionId = Id.New();
+        var previous = Version(definitionId, "1.0.0"); var source = SourceSnapshot(definitionId);
+        source.SwitchGates = [new SwitchGateArtifact(Id.New(), "switch", [])];
+        fixture.VersionRepository.GetLatestByOrchestrationDefinitionId(definitionId, Arg.Any<Id?>(), Arg.Any<CancellationToken>()).Returns(previous);
+        fixture.SnapshotBuilder.Build(previous, Arg.Any<CancellationToken>()).Returns(source);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Handler.Handle(Command(definitionId, "1.1.0"), CancellationToken.None));
+        Assert.Contains("switch requires a trigger graph", error.Message, StringComparison.Ordinal);
+        Assert.Empty(fixture.CreatedTriggers);
+        Assert.Empty(fixture.CreatedStages);
+    }
+
+    [Fact]
+    public async Task CloneRetainsJoinSourceAndRemapsSwitchAndOptionIdentities()
+    {
+        var fixture = new Fixture();
+        var definitionId = Id.New();
+        var previous = Version(definitionId, "1.0.0");
+        var source = SourceSnapshot(definitionId);
+        var stage = source.StageDefinitions[0].Id;
+        var task = source.StageDefinitions[0].TaskDefinitions[0].Id;
+        var gate = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Task, task, Id.New(), "order",
+            new SemanticVersion(1, 0, 0), Id.New(), true);
+        var condition = new ExecutionConditionArtifact(EngineType.DSL,
+            new DslConditionConfigurationArtifact(new Expression("true"))) { IsEnabled = true };
+        var option = new SwitchOptionArtifact(Id.New(), "yes", condition, task, schema);
+        source.SwitchGates = [new SwitchGateArtifact(gate, "route", [option])];
+        source.TriggerPathGraph = new TriggerPathGraphArtifact([stage, gate, task],
+            [new(stage, gate), new(gate, task), new(stage, task)], [new(source.TriggerBindings[0].Id, stage)])
+        {
+            Joins = [new(new(task, TriggerEventPortKind.TaskStarted), [stage, gate], TriggerJoinMode.AllActive, schema, gate)]
+        };
+        fixture.VersionRepository.GetLatestByOrchestrationDefinitionId(definitionId, Arg.Any<Id?>(), Arg.Any<CancellationToken>()).Returns(previous);
+        fixture.SnapshotBuilder.Build(previous, Arg.Any<CancellationToken>()).Returns(source);
+        await fixture.Handler.Handle(Command(definitionId, "1.1.0"), CancellationToken.None);
+        var copy = Assert.Single(fixture.CreatedVersions);
+        var branch = Assert.Single(copy.SwitchGates);
+        var join = Assert.Single(copy.TriggerPathGraph.Joins);
+        Assert.NotEqual(gate, branch.Id);
+        Assert.NotEqual(option.Id, branch.Options.Single().Id);
+        Assert.Equal(branch.Id, join.PayloadSource);
+        Assert.Equal(branch.Options.Single().Target, join.Target.Element);
+        Assert.Equal(join.Target.Element, join.CanonicalPayload.ElementId);
+        Assert.NotEqual(task, join.Target.Element);
+        Assert.Equal(schema.ContractId, join.CanonicalPayload.ContractId);
+        Assert.Equal(gate, source.TriggerPathGraph.Joins.Single().PayloadSource);
+    }
+
+    [Fact]
+    public async Task CloneRemapsNormalizationGatesAndTheirGraphReferences()
+    {
+        var fixture = new Fixture();
+        var definitionId = Id.New();
+        var previous = Version(definitionId, "1.0.0");
+        var source = SourceSnapshot(definitionId);
+        var gateId = Id.New();
+        var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(),
+            "input", new SemanticVersion(1, 0, 0), Id.New(), false);
+        var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+        var inputSchema = schema with { Id = Id.New(), ElementType = ElementType.Task, ElementId = source.StageDefinitions[0].TaskDefinitions[0].Id };
+        source.NormalizationGates = [new NormalizationGateArtifact(gateId, "normalize", schema,
+            [new NormalizationInputArtifact("v1", inputSchema, mapping)])];
+        var sourceStage = source.StageDefinitions[0].Id;
+        source.TriggerPathGraph = new TriggerPathGraphArtifact([gateId, sourceStage], [new(gateId, sourceStage)],
+            [new(source.TriggerBindings[0].Id, gateId)]);
+        fixture.VersionRepository.GetLatestByOrchestrationDefinitionId(definitionId, Arg.Any<Id?>(), Arg.Any<CancellationToken>()).Returns(previous);
+        fixture.SnapshotBuilder.Build(previous, Arg.Any<CancellationToken>()).Returns(source);
+
+        await fixture.Handler.Handle(Command(definitionId, "1.1.0"), CancellationToken.None);
+        var cloned = Assert.Single(fixture.CreatedVersions);
+        var gate = Assert.Single(cloned.NormalizationGates);
+        Assert.NotEqual(gateId, gate.Id);
+        Assert.NotEqual(schema.Id, gate.CanonicalOutput.Id);
+        Assert.Equal(gate.Id, gate.CanonicalOutput.ElementId);
+        Assert.Equal(schema.ContractId, gate.CanonicalOutput.ContractId);
+        Assert.Equal(fixture.CreatedTasks.Single(task => task.Key == "inventories.reserve").Id, gate.Inputs[0].InputSchema.ElementId);
+        Assert.Equal(inputSchema.ContractId, gate.Inputs[0].InputSchema.ContractId);
+        Assert.Equal(gate.Id, Assert.Single(cloned.TriggerPathGraph.Entries).Entry);
+        Assert.Contains(gate.Id, cloned.TriggerPathGraph.Nodes);
+    }
+
     [Fact]
     public async Task HandleCreatesVersionWithoutRoadmapWhenThereIsNoPreviousVersion()
     {
@@ -50,6 +135,13 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
         var definitionId = Id.New();
         var previous = Version(definitionId, "1.0.0");
         var source = SourceSnapshot(definitionId);
+        var sourceStage = source.StageDefinitions[0].Id;
+        var sourceTask = source.StageDefinitions[0].TaskDefinitions[0].Id;
+        source.TriggerPathGraph = new TriggerPathGraphArtifact([sourceStage, sourceTask],
+            [new(sourceStage, sourceTask)], [new(source.TriggerBindings[0].Id, sourceStage)])
+        {
+            Terminals = [new(sourceTask, TriggerPathTerminalOutcome.Success)]
+        };
         fixture.VersionRepository
             .GetLatestByOrchestrationDefinitionId(definitionId, Arg.Any<Id?>(), Arg.Any<CancellationToken>())
             .Returns(previous);
@@ -95,6 +187,15 @@ public sealed class CreateOrchestrationVersionCommandHandlerTests
 
         var reserveTask = fixture.CreatedTasks.Single(x => x.Key == "inventories.reserve");
         var chargeTask = fixture.CreatedTasks.Single(x => x.Key == "payments.charge");
+        var clonedGraph = Assert.Single(fixture.CreatedVersions).TriggerPathGraph;
+        Assert.Contains(inventoryStage.Id, clonedGraph.Nodes);
+        Assert.Contains(reserveTask.Id, clonedGraph.Nodes);
+        Assert.Equal(clonedTrigger.Id, Assert.Single(clonedGraph.Entries).Trigger);
+        Assert.Equal(inventoryStage.Id, Assert.Single(clonedGraph.Entries).Entry);
+        Assert.Equal(reserveTask.Id, Assert.Single(clonedGraph.Edges).To);
+        Assert.Equal(reserveTask.Id, Assert.Single(clonedGraph.Terminals).Node);
+        Assert.Equal(TriggerPathTerminalOutcome.Success, Assert.Single(clonedGraph.Terminals).Outcome);
+        Assert.Equal(sourceTask, Assert.Single(source.TriggerPathGraph.Terminals).Node);
         Assert.Equal(inventoryStage.Id, reserveTask.StageDefinitionId);
         Assert.Equal(paymentStage.Id, chargeTask.StageDefinitionId);
         Assert.Equal(clonedGroup.Id, reserveTask.ParallelGroupId);

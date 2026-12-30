@@ -1397,6 +1397,12 @@ public sealed class MessagingDecisionE2ETests
         await harness.StartAsync(BusinessPayload("trigger"), "correlation-timeout-transaction");
 
         var command = harness.Dispatcher.Commands.Single();
+        // Observation by the recording transport precedes the isolated delivery
+        // receipt. Finish that initial activation before measuring timeout writes.
+        await harness.WaitUntilAsync(async () => (await harness.GetRequiredService<ITaskDispatchRepository>()
+            .GetById(IdFrom(command.DispatchId))).SentOnUtc.HasValue);
+        Assert.True(await harness.GetRequiredService<IOrchestrationInstanceCoordinator>().TryExecuteAsync(
+            IdFrom(command.OrchestrationInstanceId), _ => Task.CompletedTask));
         var task = await harness.GetTaskAsync(command);
         var processor = harness.GetRequiredService<IOrchestrationTimeoutProcessor>();
         unitOfWork.Operations.Clear();

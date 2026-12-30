@@ -137,6 +137,7 @@ namespace Krackend.Sagas.Orchestrations.Runtime.Engine.Control.Handlers
             instance.LastUpdatedOnUtc = now;
             if (succeeded)
             {
+                TriggerPortState.CompleteTask(instance, task, responsePayload);
                 instance.RecordCompletedTasks(1);
                 instance.SnapshotPayload = _payloadState.ApplyCallbackPayload(
                     instance,

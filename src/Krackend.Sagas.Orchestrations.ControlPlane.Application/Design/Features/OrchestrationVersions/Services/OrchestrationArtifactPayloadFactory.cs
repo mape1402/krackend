@@ -51,12 +51,38 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             MaxInstanceDurationSeconds = version.MaxInstanceDurationSeconds,
             IdleDurationSeconds = version.IdleDurationSeconds,
             CompensationPlan = CreateCompensationPlanArtifact(version.CompensationPlan),
+            TriggerPathGraph = version.TriggerPathGraph,
+            NormalizationGates = version.NormalizationGates,
+            SwitchGates = version.SwitchGates,
             MetadataDescriptors = (version.MetadataDescriptors ?? [])
                 .OrderBy(x => x.Key, StringComparer.Ordinal)
                 .Select(MapMetadataDescriptor)
                 .ToArray()
         };
 
+        if (artifact.NormalizationGates is not null)
+            foreach (var gate in artifact.NormalizationGates)
+                (gate ?? throw new ArgumentException("Normalization gate definitions cannot be null.")).Validate();
+        if (artifact.SwitchGates is not null)
+            foreach (var gate in artifact.SwitchGates)
+                (gate ?? throw new ArgumentException("Switch gate definitions cannot be null.")).Validate();
+        artifact.TriggerPathGraph?.ValidateReferences(artifact);
+        if (artifact.TriggerPathGraph is { } graph)
+        {
+            graph = graph.WithCommandPaths();
+            var stages = artifact.StageDefinitions.Select(stage => stage.Id).ToArray();
+            var owners = artifact.StageDefinitions.SelectMany(stage => stage.TaskDefinitions.Select(task => (task.Id, stage.Id))).ToArray();
+            var gateIds = (artifact.NormalizationGates ?? []).Select(gate => gate.Id)
+                .Concat((artifact.SwitchGates ?? []).Select(gate => gate.Id)).ToArray();
+            var enabled = artifact.TriggerBindings.Where(trigger => trigger.IsEnabled).Select(trigger => trigger.Id).ToHashSet();
+            enabled.UnionWith((graph.CallableEntries ?? []).Select(e => e.Id));
+            artifact = artifact with
+            {
+                RequiredCapabilities = [.. artifact.RequiredCapabilities, TriggerGraphRequirements.Capability],
+                TriggerEventPlans = graph.Entries.Where(entry => enabled.Contains(entry.Trigger))
+                    .Select(entry => TriggerEventGraph.Expand(graph, entry.Trigger, stages, owners, gateIds).Freeze()).ToArray()
+            };
+        }
         return JsonSerializer.Serialize(artifact);
     }
 
@@ -130,9 +156,9 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             MapTriggerChannel(trigger.TriggerChannel),
             trigger.IsEnabled,
             trigger.Description,
-            MapCompensation(trigger.CompensationDefinition));
+            MapCompensation(trigger.CompensationDefinition)) { Key = trigger.Key };
 
-    private static ITriggerChannelArtifact MapTriggerChannel(ITriggerChannel channel)
+    internal static ITriggerChannelArtifact MapTriggerChannel(ITriggerChannel channel)
     {
         if (channel is EventTriggerChannel eventChannel)
         {
@@ -174,7 +200,7 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             descriptor.SchemaJson,
             descriptor.ContentHash);
 
-    private static StageArtifact MapStage(StageDefinition stage)
+    internal static StageArtifact MapStage(StageDefinition stage)
         => new(
             stage.Id,
             stage.Key,
@@ -328,7 +354,7 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             _ => throw new InvalidOperationException($"Validation configuration '{configuration.GetType().Name}' is not supported.")
         };
 
-    private static ITaskConfigurationArtifact MapTaskConfiguration(ITaskConfiguration configuration)
+    internal static ITaskConfigurationArtifact MapTaskConfiguration(ITaskConfiguration configuration)
         => configuration switch
         {
             MessagingTaskConfiguration messaging => new MessagingTaskConfigurationArtifact(
@@ -409,7 +435,7 @@ public sealed class OrchestrationArtifactPayloadFactory : IOrchestrationArtifact
             _ => throw new InvalidOperationException($"Timeout behavior policy '{policy.GetType().Name}' is not supported.")
         };
 
-    private static SchemaBindingArtifact MapSchemaBinding(SchemaBinding binding, bool isValidationEnabled)
+    internal static SchemaBindingArtifact MapSchemaBinding(SchemaBinding binding, bool isValidationEnabled)
         => MapSchemaBinding(binding, isValidationEnabled, binding?.ContractKind ?? SchemaContractKind.Unspecified);
 
     private static SchemaBindingArtifact MapSchemaBinding(SchemaBinding binding, bool isValidationEnabled, SchemaContractKind contractKind)

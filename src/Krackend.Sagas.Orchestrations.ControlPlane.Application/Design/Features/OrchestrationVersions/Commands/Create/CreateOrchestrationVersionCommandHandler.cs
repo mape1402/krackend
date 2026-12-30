@@ -1,4 +1,5 @@
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.Storage;
@@ -96,6 +97,8 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
             return;
         }
 
+        NormalizationGateRemapper.ValidateSwitches(source.TriggerPathGraph, source.SwitchGates);
+
         targetVersion.MaxInstanceDurationSeconds = source.MaxInstanceDurationSeconds;
         targetVersion.IdleDurationSeconds = source.IdleDurationSeconds;
         await _repository.Update(targetVersion, cancellationToken);
@@ -103,6 +106,22 @@ public sealed class CreateOrchestrationVersionCommandHandler : IRequestHandler<C
         var triggerIdMap = await CloneTriggers(targetVersion.Id, source, cancellationToken);
         await CloneVariables(targetVersion.Id, source, cancellationToken);
         var idMaps = await CloneStagesGroupsAndTasks(targetVersion.Id, source, cancellationToken);
+        var localIds = new Dictionary<Id, Id> { [source.Id] = targetVersion.Id };
+        foreach (var pair in triggerIdMap) localIds[pair.Key] = pair.Value;
+        foreach (var pair in idMaps.StageIds) localIds[pair.Key] = pair.Value;
+        foreach (var pair in idMaps.TaskIds) localIds[pair.Key] = pair.Value;
+        var (gates, gateIds) = NormalizationGateRemapper.Copy(source.NormalizationGates, localIds);
+        if (source.NormalizationGates is not null) targetVersion.NormalizationGates = gates;
+        if (source.TriggerPathGraph is not null)
+        {
+            var graph = source.TriggerPathGraph;
+            graph.ValidateReferences(idMaps.StageIds.Keys.Concat(idMaps.TaskIds.Keys).Concat(gateIds.Keys)
+                .Concat((source.SwitchGates ?? []).Select(g => g.Id)),
+                source.TriggerBindings.Select(t => (t.Id, t.IsEnabled)), false);
+            NormalizationGateRemapper.CopyGraph(graph, source.SwitchGates, localIds, gateIds, targetVersion);
+        }
+        if (source.TriggerPathGraph is not null || source.NormalizationGates is not null)
+            await _repository.Update(targetVersion, cancellationToken);
         await CloneBranchRules(source, idMaps, cancellationToken);
         await CloneCompensationPlan(targetVersion.Id, source, triggerIdMap, idMaps, cancellationToken);
     }

@@ -1,4 +1,5 @@
 using Pelican.Mediator;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 
@@ -19,6 +20,14 @@ public sealed record UpdateOrchestrationVersionCommand(
     public int? MaxInstanceDurationSeconds { get; init; }
     /// <summary>Idle duration in seconds; null inherits the runtime default.</summary>
     public int? IdleDurationSeconds { get; init; }
+    /// <summary>Indicates whether to replace or clear the trigger path graph.</summary>
+    public bool UpdateTriggerPathGraph { get; init; }
+    /// <summary>Replacement graph, or null to restore legacy linear execution.</summary>
+    public TriggerPathGraphArtifact TriggerPathGraph { get; init; }
+    /// <summary>Indicates whether to replace or clear the normalization gates.</summary>
+    public bool UpdateNormalizationGates { get; init; }
+    /// <summary>Replacement gates, or null to remove them.</summary>
+    public IReadOnlyList<NormalizationGateArtifact> NormalizationGates { get; init; }
 }
 
 

@@ -92,6 +92,18 @@ public sealed class OrchestrationVersionArtifactSnapshotBuilder : IOrchestration
         return version;
     }
 
+    /// <inheritdoc />
+    public async Task<OrchestrationVersion> BuildForGraphEditing(
+        OrchestrationVersion version, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+        version.TriggerBindings = (await _triggerBindingRepository.GetAll(version.Id, cancellationToken)).ToList();
+        version.StageDefinitions = (await _stageRepository.GetAll(version.Id, cancellationToken)).ToList();
+        foreach (var stage in version.StageDefinitions)
+            stage.TaskDefinitions = (await _taskRepository.GetAll(stage.Id, cancellationToken)).ToList();
+        return version;
+    }
+
     private static void ValidateCompensationPlan(OrchestrationVersion version)
     {
         var plan = version.CompensationPlan;
@@ -137,20 +149,20 @@ public sealed class OrchestrationVersionArtifactSnapshotBuilder : IOrchestration
 
     private void ValidateSnapshot(OrchestrationVersion version)
     {
-        if (!version.TriggerBindings.Any(x => x.IsEnabled))
+        if (!version.TriggerBindings.Any(x => x.IsEnabled) && version.TriggerPathGraph?.CallableEntries is not { Count: > 0 })
         {
             throw new InvalidOperationException($"Orchestration version '{version.Id}' does not have an enabled trigger.");
         }
 
         var enabledStages = version.StageDefinitions.Where(x => x.IsEnabled).ToArray();
-        if (enabledStages.Length == 0)
+        if (enabledStages.Length == 0 && version.TriggerPathGraph is null)
         {
             throw new InvalidOperationException($"Orchestration version '{version.Id}' does not have enabled stages.");
         }
 
         foreach (var stage in enabledStages)
         {
-            if (!stage.TaskDefinitions.Any(x => x.IsEnabled))
+            if (version.TriggerPathGraph is null && !stage.TaskDefinitions.Any(x => x.IsEnabled))
             {
                 throw new InvalidOperationException($"Stage '{stage.Key}' does not have enabled tasks.");
             }

@@ -1,4 +1,6 @@
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.Runtime.Engine.Dispatching;
+using Microsoft.Extensions.Logging;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime;
 using Krackend.Sagas.Orchestrations.Abstractions.Runtime.Storage;
 using Krackend.Sagas.Orchestrations.Runtime.Distribution;
@@ -63,8 +65,63 @@ public static class EndpointRouteBuilderExtensions
         MapIngresses(group, options);
         MapDesignNodes(group, options);
         MapManualPull(group, options);
+        MapLinkedCommands(group, options);
 
         return endpoints;
+    }
+
+    /// <summary>Reason supplied for an authenticated operator override.</summary>
+    public sealed record ChildCompensationRequest(string Reason);
+
+    private static void MapLinkedCommands(RouteGroupBuilder group, RuntimeRestApiOptions options)
+    {
+        var force = group.MapPost("/instances/{instanceId}/force-child-compensation", async (string instanceId,
+            [FromBody] ChildCompensationRequest request, System.Security.Claims.ClaimsPrincipal user,
+            [FromServices] Krackend.Sagas.Orchestrations.Runtime.Operations.IChildCompensationOperations operations,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryParseId(instanceId, out var id)) return Results.BadRequest(new { error = "Invalid child instance." }) as IResult;
+            var actor = user.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? user.Identity?.Name;
+            try
+            {
+                return await operations.ForceAsync(id, actor, request.Reason, cancellationToken)
+                    ? Results.Accepted() : Results.Conflict();
+            }
+            catch (UnauthorizedAccessException) { return Results.Forbid(); }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException)
+            {
+                return Results.BadRequest(new { error = "The child compensation request is invalid." });
+            }
+        });
+        if (string.IsNullOrWhiteSpace(options.Authorization.ForceChildCompensationPolicy))
+            force.RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireAssertion(_ => false));
+        else
+            force.RequireAuthorization(options.Authorization.ForceChildCompensationPolicy)
+                .RequireAuthorization(policy => policy.RequireAuthenticatedUser());
+        var endpoint = group.MapPost("/linked-commands", async ([FromBody] RemoteCommand command,
+            [FromServices] ILinkedOrchestrationReceiver receiver, [FromServices] ILogger<ILinkedOrchestrationReceiver> logger, CancellationToken cancellationToken) =>
+        {
+            try { return Results.Ok(await receiver.ReceiveAsync(command, cancellationToken)) as IResult; }
+            catch (UnauthorizedAccessException) { return Results.Forbid(); }
+            catch (Krackend.Sagas.Orchestrations.Runtime.Operations.RuntimeAdmissionRejectedException)
+            {
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+            catch (Exception error) when (error is ArgumentException or FormatException or System.Text.Json.JsonException)
+            {
+                return Results.BadRequest(new { error = "Invalid linked command." });
+            }
+            catch (InvalidOperationException error)
+            {
+                logger.LogWarning(error, "Rejected a linked runtime command that is no longer actionable.");
+                return Results.BadRequest(new { error = "Linked command is no longer actionable." });
+            }
+        });
+        if (string.IsNullOrWhiteSpace(options.Authorization.LinkedCallsPolicy))
+            endpoint.RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireAssertion(_ => false));
+        else
+            endpoint.RequireAuthorization(options.Authorization.LinkedCallsPolicy)
+                .RequireAuthorization(policy => policy.RequireAuthenticatedUser());
     }
 
     private static IResult HealthResult(RuntimeHealthSnapshot snapshot)

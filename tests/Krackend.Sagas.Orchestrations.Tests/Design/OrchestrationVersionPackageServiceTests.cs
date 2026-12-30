@@ -15,6 +15,25 @@ namespace Krackend.Sagas.Orchestrations.Tests.Design;
 public sealed class OrchestrationVersionPackageServiceTests
 {
     [Fact]
+    public async Task ImportRejectsSwitchGatesWithoutAGraph()
+    {
+        var service = CreateService();
+        var inspection = service.Inspect(CreatePackageJson(includeSwitch: true));
+        Assert.False(inspection.IsValid);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.ImportAsync(Id.New().ToString(), CreatePackageJson(includeSwitch: true), "operator"));
+        Assert.Contains("switch requires a trigger graph", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PackageWithNormalizationGateIsReportedAsImportable()
+    {
+        var service = CreateService();
+        var package = CreatePackageJson(includeGates: true);
+        var inspection = service.Inspect(package);
+        Assert.True(inspection.IsValid);
+    }
+
+    [Fact]
     public void InspectAcceptsACurrentIntegrityProtectedPackage()
     {
         var service = CreateService();
@@ -97,6 +116,72 @@ public sealed class OrchestrationVersionPackageServiceTests
         var importedTask = Assert.Single(createdTasks);
         var messaging = Assert.IsType<MessagingTaskConfiguration>(importedTask.Configuration);
         Assert.Equal("sales-commands", messaging.RoutingScope);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ImportRemapsTriggerGraphToImportedStagesAndTasks(bool includeSwitch)
+    {
+        var definitions = Substitute.For<IOrchestrationDefinitionRepository>();
+        var versions = Substitute.For<IOrchestrationVersionRepository>();
+        var unitOfWork = Substitute.For<IControlPlaneUnitOfWork>();
+        var stages = Substitute.For<IStageRepository>();
+        var tasks = Substitute.For<ITaskRepository>();
+        var createdVersions = new List<OrchestrationVersion>();
+        var createdStages = new List<StageDefinition>();
+        var createdTasks = new List<TaskDefinition>();
+        var definitionId = Id.New();
+        definitions.GetById(definitionId, Arg.Any<CancellationToken>()).Returns(CreateDefinition(definitionId));
+        versions.GetAll(definitionId, Arg.Any<PagedSettings>(), Arg.Any<CancellationToken>()).Returns(EmptyVersions());
+        versions.Create(Arg.Do<OrchestrationVersion>(createdVersions.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+        stages.Create(Arg.Do<StageDefinition>(createdStages.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+        tasks.Create(Arg.Do<TaskDefinition>(createdTasks.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+        unitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<Func<CancellationToken, Task>>(0)(call.ArgAt<CancellationToken>(1)));
+        var packageJson = CreatePackageJson(includeGraph: true, includeGates: true, includeSwitch: includeSwitch);
+        var original = JsonSerializer.Deserialize<OrchestrationArtifact>(
+            JsonSerializer.Deserialize<OrchestrationVersionPackage>(packageJson)!.ArtifactJson)!;
+
+        await CreateService(definitions, versions, stages, unitOfWork, taskDefinitions: tasks)
+            .ImportAsync(definitionId.ToString(), packageJson, "operator");
+
+        var graph = Assert.Single(createdVersions).TriggerPathGraph;
+        Assert.Equal(Assert.Single(createdStages).Id, graph.Entries[0].Entry);
+        var gate = Assert.Single(Assert.Single(createdVersions).NormalizationGates);
+        Assert.Equal(gate.Id, graph.Edges[0].To);
+        if (includeSwitch)
+        {
+            var branch = Assert.Single(createdVersions.Single().SwitchGates);
+            var option = Assert.Single(branch.Options);
+            Assert.NotEqual(original.SwitchGates.Single().Id, branch.Id);
+            Assert.NotEqual(original.SwitchGates.Single().Options.Single().Id, option.Id);
+            Assert.Equal(branch.Id, option.PayloadSchema.ElementId);
+            Assert.Equal(branch.Id, graph.Edges[1].To);
+            Assert.Equal(Assert.Single(createdTasks).Id, graph.Edges[2].To);
+            Assert.Equal(option.Target, graph.Edges[2].To);
+            var join = Assert.Single(graph.Joins);
+            Assert.Equal(option.Target, join.Target.Element);
+            Assert.Equal(branch.Id, join.PayloadSource);
+            Assert.Equal(new[] { gate.Id, branch.Id }, join.Sources);
+            Assert.Equal(branch.Id, join.CanonicalPayload.ElementId);
+            Assert.Equal(original.TriggerPathGraph.Joins.Single().CanonicalPayload.ContractId, join.CanonicalPayload.ContractId);
+            Assert.NotEqual(original.TriggerPathGraph.Joins.Single().CanonicalPayload.Id, join.CanonicalPayload.Id);
+        }
+        else
+        {
+            Assert.Equal(Assert.Single(createdTasks).Id, graph.Edges[1].To);
+            Assert.Null(graph.Joins);
+        }
+        Assert.Equal(Assert.Single(createdTasks).Id, Assert.Single(graph.Terminals).Node);
+        Assert.Equal(TriggerPathTerminalOutcome.Success, Assert.Single(graph.Terminals).Outcome);
+        Assert.NotEqual(original.NormalizationGates[0].Id, gate.Id);
+        Assert.Equal(original.NormalizationGates[0].CanonicalOutput.ContractId, gate.CanonicalOutput.ContractId);
+        Assert.Equal(gate.Id, gate.CanonicalOutput.ElementId);
+        Assert.Equal(Assert.Single(createdTasks).Id, gate.Inputs[0].InputSchema.ElementId);
+        Assert.Equal(original.NormalizationGates[0].Inputs[0].InputSchema.ContractId, gate.Inputs[0].InputSchema.ContractId);
+        Assert.NotEqual(original.TriggerPathGraph.Entries[0].Trigger, graph.Entries[0].Trigger);
+        await versions.Received(1).Update(Arg.Any<OrchestrationVersion>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -205,6 +290,8 @@ public sealed class OrchestrationVersionPackageServiceTests
         var definitions = Substitute.For<IOrchestrationDefinitionRepository>();
         var payloads = Substitute.For<IOrchestrationArtifactPayloadFactory>();
         var version = CreateVersion(versionId, definitionId, OrchestrationVersionStatus.Deployed);
+        var node = Id.New();
+        version.TriggerPathGraph = new TriggerPathGraphArtifact([node], [], [new(Id.New(), node)]);
         version.Version = new SemanticVersion(2, 4, 1);
         version.VersionLabel = "stable";
         versions.GetById(versionId, Arg.Any<CancellationToken>()).Returns(version);
@@ -221,6 +308,8 @@ public sealed class OrchestrationVersionPackageServiceTests
         Assert.Equal("Deployed", package.Source.Status);
         Assert.Equal("stable", package.Source.Label);
         Assert.Equal("sha256:66dbce477a155b8d58cc5c4a007df1d37b2fb7cbc22b2a0664bafce51ba78334", package.ArtifactChecksum);
+        payloads.Received(1).CreatePayloadJson(Arg.Any<OrchestrationDefinition>(),
+            Arg.Is<OrchestrationVersion>(copy => copy.TriggerPathGraph == version.TriggerPathGraph));
     }
 
     private static OrchestrationVersionPackageService CreateService(
@@ -277,7 +366,7 @@ public sealed class OrchestrationVersionPackageServiceTests
 
     private static PagedResult<OrchestrationVersion> EmptyVersions() => new(1, 1, 0, 1000, []);
 
-    private static string CreatePackageJson()
+    private static string CreatePackageJson(bool includeGraph = false, bool includeGates = false, bool includeSwitch = false)
     {
         var task = new TaskArtifact(
             Id.New(), "sales.create", "Create sale", 0, string.Empty, TaskKind.Messaging,
@@ -291,6 +380,60 @@ public sealed class OrchestrationVersionPackageServiceTests
             Id.New(), Id.New(), "sales.sale.created", "Sale created", "Sales", new SemanticVersion(0, 0, 0),
             new Checksum("draft:portable"), [], [],
             [new StageArtifact(Id.New(), "sales", "Sales", 0, true, null!, [task], [], [])]);
+        if (includeGraph)
+        {
+            var trigger = new TriggerBindingArtifact(Id.New(), TriggerType.Event,
+                new EventTriggerChannelArtifact(null!, "events.sales", new SemanticVersion(1, 0, 0)), true);
+            var stage = artifact.StageDefinitions[0];
+            artifact = artifact with
+            {
+                TriggerBindings = [trigger],
+                TriggerPathGraph = new TriggerPathGraphArtifact([stage.Id, task.Id],
+                    [new(stage.Id, task.Id)], [new(trigger.Id, stage.Id)])
+                {
+                    Terminals = [new(task.Id, TriggerPathTerminalOutcome.Success)]
+                }
+            };
+        }
+        if (includeGates)
+        {
+            var gateId = Id.New();
+            var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(),
+                "input", new SemanticVersion(1, 0, 0), Id.New(), false);
+            var mapping = new TransformationArtifact(EngineType.DSL, new DslTransformationConfigurationArtifact { Dsl = "{}" }) { IsEnabled = true };
+            var inputSchema = schema with { Id = Id.New(), ElementType = ElementType.Task, ElementId = task.Id };
+            artifact = artifact with { NormalizationGates = [new NormalizationGateArtifact(gateId, "normalize", schema,
+                [new NormalizationInputArtifact("v1", inputSchema, mapping)])] };
+            if (artifact.TriggerPathGraph is { } graph)
+            {
+                var gate = artifact.NormalizationGates[0];
+                var oldEdge = graph.Edges[0];
+                artifact = artifact with { TriggerPathGraph = new TriggerPathGraphArtifact(
+                    [.. graph.Nodes, gate.Id], [new(oldEdge.From, gate.Id), new(gate.Id, oldEdge.To)], graph.Entries)
+                    { Terminals = graph.Terminals } };
+            }
+        }
+        if (includeSwitch)
+        {
+            var gateId = Id.New();
+            var schema = new SchemaBindingArtifact(Id.New(), ElementType.Orchestration, gateId, Id.New(), "payload", new SemanticVersion(1, 0, 0), Id.New(), false);
+            var condition = new ExecutionConditionArtifact(EngineType.DSL, new DslConditionConfigurationArtifact(new Expression("true"))) { IsEnabled = true };
+            artifact = artifact with { SwitchGates = [new SwitchGateArtifact(gateId, "switch", [new(Id.New(), "yes", condition, task.Id, schema)])] };
+            if (artifact.TriggerPathGraph is { } graph)
+            {
+                var origin = graph.Edges.Last().From;
+                artifact = artifact with
+                {
+                    TriggerPathGraph = graph with
+                    {
+                        Nodes = [.. graph.Nodes, gateId],
+                        Edges = [.. graph.Edges.SkipLast(1), new(origin, gateId), new(gateId, task.Id), new(origin, task.Id)],
+                        Joins = [new(new(task.Id, TriggerEventPortKind.TaskStarted), [origin, gateId],
+                            TriggerJoinMode.AllActive, schema, gateId)]
+                    }
+                };
+            }
+        }
         var artifactJson = JsonSerializer.Serialize(artifact);
         var package = new OrchestrationVersionPackage
         {

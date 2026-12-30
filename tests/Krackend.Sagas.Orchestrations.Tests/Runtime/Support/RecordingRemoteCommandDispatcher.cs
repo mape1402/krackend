@@ -29,6 +29,8 @@ internal sealed class RecordingRemoteCommandDispatcher : IRemoteCommandDispatche
         _dispatchRepository = dispatchRepository ?? throw new ArgumentNullException(nameof(dispatchRepository));
     }
 
+    public IRemoteCommandExecutor? LinkedExecutor { get; set; }
+
     public IReadOnlyList<RemoteCommand> Commands => _commands;
 
     public void FailNext(Exception exception)
@@ -49,19 +51,9 @@ internal sealed class RecordingRemoteCommandDispatcher : IRemoteCommandDispatche
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        _commands.Add(Clone(command));
-        var matchingFailure = _plannedMatchingFailures.FindIndex(failure => failure.Predicate(command));
-        if (matchingFailure >= 0)
-        {
-            var exception = _plannedMatchingFailures[matchingFailure].Exception;
-            _plannedMatchingFailures.RemoveAt(matchingFailure);
-            throw exception;
-        }
-
-        if (_plannedFailures.Count > 0)
-        {
-            throw _plannedFailures.Dequeue();
-        }
+        RecordAttempt(command);
+        if (command.RemoteCommandTransport == RemoteCommandTransport.LinkedOrchestration && LinkedExecutor is not null)
+            await LinkedExecutor.ExecuteAsync(command, cancellationToken);
 
         if (!HasRuntimeDispatchState(command))
         {
@@ -107,6 +99,24 @@ internal sealed class RecordingRemoteCommandDispatcher : IRemoteCommandDispatche
         await _instanceRepository.Update(instance, cancellationToken);
     }
 
+    internal void RecordAttempt(RemoteCommand command)
+    {
+        _commands.Add(Clone(command));
+        var matchingFailure = _plannedMatchingFailures.FindIndex(failure => failure.Predicate(command));
+        if (matchingFailure >= 0)
+        {
+            var exception = _plannedMatchingFailures[matchingFailure].Exception;
+            _plannedMatchingFailures.RemoveAt(matchingFailure);
+            throw exception;
+        }
+
+        if (_plannedFailures.Count > 0)
+        {
+            throw _plannedFailures.Dequeue();
+        }
+
+    }
+
     private static RemoteCommand Clone(RemoteCommand command)
         => new()
         {
@@ -137,6 +147,7 @@ internal sealed class RecordingRemoteCommandDispatcher : IRemoteCommandDispatche
                 CurrentTasks = metadata.CurrentTasks?.ToArray(),
                 CorrelationId = metadata.CorrelationId,
                 TaskExecutionId = metadata.TaskExecutionId,
+                CompensationExecutionId = metadata.CompensationExecutionId,
                 DispatchId = metadata.DispatchId,
                 Attempt = metadata.Attempt,
                 ReplyAddress = Clone(metadata.ReplyAddress)

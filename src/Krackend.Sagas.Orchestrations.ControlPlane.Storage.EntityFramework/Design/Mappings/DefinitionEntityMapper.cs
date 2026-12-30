@@ -1,4 +1,6 @@
 using System.Text.Json.Nodes;
+using System.Text.Json;
+using Krackend.Sagas.Orchestrations.Abstractions.Artifacts;
 using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core.ConditionConfigurations;
@@ -91,6 +93,9 @@ internal static class DefinitionEntityMapper
             VersionLabel = definition.VersionLabel,
             MaxInstanceDurationSeconds = definition.MaxInstanceDurationSeconds,
             IdleDurationSeconds = definition.IdleDurationSeconds,
+            TriggerPathGraphJson = definition.TriggerPathGraph is null ? null : JsonSerializer.Serialize(definition.TriggerPathGraph),
+            NormalizationGatesJson = definition.NormalizationGates is null ? null : JsonSerializer.Serialize(definition.NormalizationGates),
+            SwitchGatesJson = definition.SwitchGates is null ? null : JsonSerializer.Serialize(definition.SwitchGates),
             Description = definition.Description,
             Checksum = definition.Checksum.ToString(),
             Notes = definition.Notes,
@@ -120,6 +125,9 @@ internal static class DefinitionEntityMapper
             VersionLabel = entity.VersionLabel,
             MaxInstanceDurationSeconds = entity.MaxInstanceDurationSeconds,
             IdleDurationSeconds = entity.IdleDurationSeconds,
+            TriggerPathGraph = string.IsNullOrEmpty(entity.TriggerPathGraphJson) ? null : JsonSerializer.Deserialize<TriggerPathGraphArtifact>(entity.TriggerPathGraphJson),
+            NormalizationGates = string.IsNullOrEmpty(entity.NormalizationGatesJson) ? null : JsonSerializer.Deserialize<NormalizationGateArtifact[]>(entity.NormalizationGatesJson),
+            SwitchGates = string.IsNullOrEmpty(entity.SwitchGatesJson) ? null : JsonSerializer.Deserialize<SwitchGateArtifact[]>(entity.SwitchGatesJson),
             Description = entity.Description,
             Checksum = new Checksum(entity.Checksum),
             Notes = entity.Notes,

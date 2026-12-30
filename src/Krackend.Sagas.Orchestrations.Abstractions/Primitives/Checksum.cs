@@ -9,6 +9,7 @@ public readonly struct Checksum
     /// Initializes a new instance of the Checksum class using the specified checksum value.
     /// </summary>
     /// <param name="value">The checksum value represented as a string. This parameter cannot be null or empty.</param>
+    [System.Text.Json.Serialization.JsonConstructor]
     public Checksum(string value)
     {
         if (string.IsNullOrEmpty(value))
