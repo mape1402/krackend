@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.ButterMorph;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Authorization;
 using Krackend.Sagas.Orchestrations.SchemaRegistry;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -46,6 +47,7 @@ public sealed class OrchestrationButterMorphContextCompatibilityTests
         builder.Services.AddSingleton(Substitute.For<IOrchestrationVersionApplicationService>());
         builder.Services.AddSingleton(Substitute.For<ISchemaContractCatalog>());
         builder.Services.AddOptions();
+        builder.Services.AddScoped<DesignActionAuthorizationFilter>();
         builder.Services.AddRazorPages(options =>
             options.Conventions.AddAreaPageRoute("OrchestratorDesign", "/OrchestrationStages/Details", "stage"))
             .AddApplicationPart(typeof(StageDetailsModel).Assembly);

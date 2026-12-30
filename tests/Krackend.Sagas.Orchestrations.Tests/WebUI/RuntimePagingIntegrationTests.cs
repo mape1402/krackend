@@ -16,6 +16,7 @@ using RuntimeNodesPage = Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.Orche
 using RuntimeArtifactsPage = Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Artifacts.IndexModel;
 using TeamsPage = Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Security.Areas.OrchestratorSecurity.Pages.Teams.IndexModel;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Security;
+using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Security.Authorization;
 
 namespace Krackend.Sagas.Orchestrations.Tests.WebUI;
 
@@ -52,6 +53,7 @@ public sealed class RuntimePagingIntegrationTests
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddSingleton(service);
+        builder.Services.AddScoped<SecurityMemberAuthorizationFilter>();
         builder.Services.AddRazorPages(options =>
             options.Conventions.AddAreaPageRoute("OrchestratorSecurity", "/Teams/Index", "teams"))
             .AddApplicationPart(typeof(TeamsPage).Assembly);
