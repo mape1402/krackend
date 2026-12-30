@@ -3,6 +3,7 @@
 @model Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Artifacts.LifecycleModel
 @{
     ViewData["Title"] = "Manage installed version";
+    ViewData["OrchestratorOwnsPageHeading"] = true;
     var selection = Model.Selection;
     var artifactId = selection.Artifact.Id.ToString();
     var retiring = selection.Artifact.LifecycleStatus == RuntimeOrchestrationLifecycleStatus.Deprecated;

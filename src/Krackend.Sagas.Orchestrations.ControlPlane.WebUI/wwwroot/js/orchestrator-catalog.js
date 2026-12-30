@@ -50,17 +50,17 @@
         if (target) target.append(toolbarEnd);
         if (viewControls) toolbarEnd.append(viewControls);
     };
-    const setLoadedCount = (loaded, total) => {
-        gridCount.textContent = total > loaded
+    const counts = window.KrackendCatalogUI.createLoadedCount({ element: gridCount, format: (loaded, total) => total > loaded
             ? `Showing ${loaded.toLocaleString()} loaded of ${total.toLocaleString()}`
-            : total ? `Showing ${loaded.toLocaleString()} of ${total.toLocaleString()}` : 'Showing 0 records';
-    };
+            : total ? `Showing ${loaded.toLocaleString()} of ${total.toLocaleString()}` : 'Showing 0 records'
+    });
 
     const button = (icon, label) => {
         const element = document.createElement('button');
         element.type = 'button';
         element.className = 'z-button z-button-ghost od-icon-action';
         element.title = label;
+        element.dataset.zTooltipText = label;
         element.setAttribute('aria-label', label);
         const glyph = document.createElement('i');
         glyph.className = `bi ${icon}`;
@@ -68,6 +68,10 @@
         element.append(glyph);
         return element;
     };
+    const configureConfirmation = (target, action, subject, consequence = '') => Object.assign(target.dataset, {
+        confirm: 'true', confirmTitle: action, confirmMessage: `${action} "${subject}"?${consequence ? ` ${consequence}` : ''}`,
+        confirmAccept: action, confirmType: 'warning'
+    });
     const actions = item => {
         if (kind === 'releases') {
             const details = button('bi-eye', `Details for release ${item.id}`);
@@ -115,6 +119,8 @@
                     const target = document.getElementById(formId);
                     target.elements.runtimeNodeId.value = item.id;
                     Object.entries(fields).forEach(([key, value]) => { target.elements[key].value = value; });
+                    if (fields.status || danger) configureConfirmation(target, text, item.displayName,
+                        danger ? 'Existing release references will be preserved.' : '');
                     target.requestSubmit();
                 });
                 li.append(action);
@@ -149,6 +155,7 @@
                 const statusForm = document.getElementById('team-status-form');
                 statusForm.elements.teamId.value = item.id;
                 statusForm.elements.isActive.value = String(!item.isActive);
+                configureConfirmation(statusForm, item.isActive ? 'Disable team' : 'Enable team', item.displayName);
                 statusForm.requestSubmit();
             });
             group.append(edit, members, change);
@@ -170,6 +177,7 @@
             link.href = item.openUrl;
             link.title = kind === 'reviews' ? 'Open review' : kind === 'assignments' ? 'View attempts' : 'Open releases';
             link.setAttribute('aria-label', `${link.title} for ${item.displayName}`);
+            link.dataset.zTooltipText = `${link.title} for ${item.displayName}`;
             const icon = document.createElement('i');
             icon.className = 'bi bi-eye';
             icon.setAttribute('aria-hidden', 'true');
@@ -209,6 +217,7 @@
             change.addEventListener('click', () => {
                 form.elements.orchestrationId.value = item.id;
                 form.action = item.isActive ? form.dataset.inactiveUrl : form.dataset.activeUrl;
+                configureConfirmation(form, item.isActive ? 'Set orchestration inactive' : 'Set orchestration active', item.displayName);
                 form.requestSubmit();
             });
             entry(change);
@@ -237,6 +246,7 @@
             remove.textContent = 'Delete metadata';
             remove.addEventListener('click', () => {
                 form.elements.metadataDescriptorId.value = item.id;
+                configureConfirmation(form, 'Delete metadata', item.displayName, 'Existing orchestration snapshots keep their copied schema.');
                 form.requestSubmit();
             });
             deleteItem.append(remove);
@@ -255,6 +265,7 @@
         toggle.addEventListener('click', () => {
             form.elements.domainId.value = item.id;
             form.elements.isActive.value = String(!item.isActive);
+            configureConfirmation(form, item.isActive ? 'Disable domain' : 'Enable domain', item.displayName);
             form.requestSubmit();
         });
         group.append(edit, toggle);
@@ -299,7 +310,8 @@
             }
             return null;
         },
-        onLoaded: (result, loaded) => { if (!gridView.hidden) setLoadedCount(loaded, Number(result.totalCount ?? 0)); }
+        onLoaded: (result, loaded) => counts.update('grid', loaded, Number(result.totalCount ?? 0)),
+        onReset: () => counts.reset('grid')
     });
 
     const appendCard = item => {
@@ -348,7 +360,7 @@
             request?.abort();
             request = null;
             page = 0;
-            cards.replaceChildren();
+            cards.replaceChildren(); counts.reset('cards');
         }
         if (searchPending || request || (!reset && !hasMore)) return;
         const currentGeneration = generation;
@@ -373,7 +385,7 @@
             hasMore = result.hasMore;
             feedback.complete(query, cards.childElementCount);
             more.hidden = !hasMore;
-            if (!cardView.hidden) setLoadedCount(cards.childElementCount, Number(result.totalCount ?? 0));
+            counts.update('cards', cards.childElementCount, Number(result.totalCount ?? 0));
             if (hasMore && result.items.length) requestAnimationFrame(() => {
                 const rect = sentinel.getBoundingClientRect();
                 if (currentGeneration === generation && !cardView.hidden && rect.top <= window.innerHeight + 200 && rect.bottom >= -200) load(false);
@@ -401,11 +413,19 @@
         searchTimer = setTimeout(() => load(true), 200);
     });
     sort.addEventListener('change', () => load(true));
-    if (kind === 'runtime-nodes') document.addEventListener('krackend:runtime-node-updated', () => {
-        catalogGrid.refresh();
-        if (!cardView.hidden) load(true);
-        else page = 0;
-    });
+    const refreshCatalog = () => {
+        clearTimeout(searchTimer);
+        catalogGrid?.refresh();
+        if (!cardView.hidden) return load(true);
+        generation++;
+        request?.abort();
+        request = null;
+        page = 0;
+        cards.replaceChildren(); counts.reset('cards');
+        cardView.removeAttribute('aria-busy');
+    };
+    root.addEventListener('krackend:catalog:refresh', refreshCatalog);
+    if (kind === 'runtime-nodes') document.addEventListener('krackend:runtime-node-updated', refreshCatalog);
     more.addEventListener('click', () => load(false));
     if ('IntersectionObserver' in window) {
         new IntersectionObserver(entries => {
@@ -417,6 +437,7 @@
         gridView.hidden = showCards;
         cardView.hidden = !showCards;
         placeToolbarEnd(showCards);
+        counts.select(showCards ? 'cards' : 'grid');
         root.querySelectorAll('[data-catalog-view]').forEach(item =>
             item.setAttribute('aria-pressed', String(item === control)));
         try { localStorage.setItem(preferenceKey, control.dataset.catalogView); } catch { /* Preference is optional. */ }

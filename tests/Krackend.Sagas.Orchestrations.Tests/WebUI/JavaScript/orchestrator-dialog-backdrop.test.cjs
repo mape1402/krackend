@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const resolvePublishedZoorcePackage = require('./published-zoorce-package.cjs');
 
 test('capture dialogs disable backdrop closing and retain explicit close', () => {
     const rootPath = path.resolve(__dirname, '../../../..');
@@ -23,15 +24,9 @@ test('capture dialogs disable backdrop closing and retain explicit close', () =>
     roots.forEach(visit);
     assert.ok(count > 0);
 
-    const packages = process.env.NUGET_PACKAGES || path.join(process.env.USERPROFILE || process.env.HOME, '.nuget', 'packages');
-    const foundation = path.join(packages, 'zoorce.web.ui.foundation');
-    const version = fs.readdirSync(foundation, { withFileTypes: true })
-        .filter(entry => entry.isDirectory())
-        .map(entry => entry.name)
-        .sort((left, right) => left.localeCompare(right, undefined, { numeric: true }))
-        .at(-1);
-    assert.ok(version, 'The Zoorce foundation package is restored.');
-    const source = fs.readFileSync(path.join(foundation, version, 'staticwebassets/js/zoorce-foundation-controls.js'), 'utf8');
+    const { directory } = resolvePublishedZoorcePackage('Zoorce.Web.UI.Foundation');
+    const formState = fs.readFileSync(path.join(directory, 'staticwebassets/js/zoorce-foundation-form-state.js'), 'utf8');
+    const source = fs.readFileSync(path.join(directory, 'staticwebassets/js/zoorce-foundation-controls.js'), 'utf8');
     const handlers = {};
     const closeButton = { addEventListener(name, handler) { handlers[`close-${name}`] = handler; } };
     const dialog = { focus() {}, querySelectorAll() { return []; } };
@@ -42,7 +37,9 @@ test('capture dialogs disable backdrop closing and retain explicit close', () =>
         addEventListener(name, handler) { handlers[name] = handler; }, dispatchEvent() {}
     };
     const document = { activeElement: null, addEventListener() {}, querySelectorAll: selector => selector === '[data-z-component-dialog]' ? [root] : [] };
-    vm.runInNewContext(source, { document, HTMLElement: class {}, CustomEvent: class {} });
+    const context = { document, window: {}, HTMLElement: class {}, CustomEvent: class {} };
+    vm.runInNewContext(formState, context);
+    vm.runInNewContext(source, context);
     root.open();
     handlers.click({ target: root });
     assert.equal(root.hidden, false);

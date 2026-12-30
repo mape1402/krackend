@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   group: krackend-verification-${{ github.event.pull_request.number || github.sha }}
@@ -25,6 +26,7 @@ jobs:
     timeout-minutes: 30
     env:
       PACKAGE_VERSION: ${{ !inputs.verify-release && format('0.0.0-verify.{0}.{1}', github.run_id, github.run_attempt) || '' }}
+      NuGetPackageSourceCredentials_elysium: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,6 +38,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
       - name: Record toolchain
         run: dotnet --info
       - name: Verify read-only release guard
@@ -46,6 +51,9 @@ jobs:
       - name: Build every solution project
         if: ${{ !inputs.verify-release }}
         run: python eng/verify.py build
+      - name: Verify the matched package cohort and WebUI JavaScript
+        if: ${{ !inputs.verify-release }}
+        run: node --test tests/Krackend.Sagas.Orchestrations.Tests/WebUI/JavaScript/*.test.cjs tests/Krackend.Sagas.Orchestrations.Tests/WebUI/*.test.cjs
       - name: Run analyzers
         if: ${{ !inputs.verify-release }}
         run: python eng/verify.py analyzers

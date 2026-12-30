@@ -50,6 +50,7 @@
 <script src="/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestrator-buttermorph-contrast.js" asp-append-version="true"></script>
 <script>
 (() => {
+    let activeMetadataEditor = null;
     const openPayloadSchemaDesigner = (descriptorId) => {
         if (!descriptorId) return;
         if (!window.ButterMorphHost?.openFrame) {
@@ -68,6 +69,7 @@
             width: '96vw',
             height: '92vh'
         });
+        activeMetadataEditor = frame ? { frame, source: frame.contentWindow, contextKey } : null;
         prepareMetadataSchemaFrame(frame);
     };
 
@@ -370,15 +372,20 @@
     });
 
     window.addEventListener('message', (event) => {
-        if (event.origin !== window.location.origin || !event.data) return;
-        const messageType = event.data.type || '';
-        const contextKey = event.data.contextKey || '';
-        if (messageType === 'ButterMorphPayloadSchemaDesignerSaved' ||
-            (messageType === 'ButterMorphDesignerSaved' && contextKey.startsWith('metadata:'))) {
-            window.ButterMorphHost?.closeFrame?.();
-            window.location.href = window.location.pathname;
-        }
-    });
+        const messageType = event.data?.type;
+        if (messageType !== 'ButterMorphPayloadSchemaDesignerSaved' && messageType !== 'ButterMorphDesignerSaved') return;
+
+        // Validate before the published host's broad Saved listener closes its frame.
+        event.stopImmediatePropagation();
+        const editor = activeMetadataEditor;
+        if (event.origin !== window.location.origin || !editor || !editor.frame.isConnected
+            || event.source !== editor.source || event.data.contextKey !== editor.contextKey) return;
+
+        activeMetadataEditor = null;
+        window.ButterMorphHost?.closeFrame?.();
+        document.querySelector('[data-catalog="metadata"]')?.dispatchEvent(new CustomEvent('krackend:catalog:refresh'));
+        window.OrchestratorMessages?.notify({ title: 'Metadata saved', message: 'The metadata schema was saved.', type: 'success' });
+    }, true);
 })();
 </script>
 <script src="~/_content/Krackend.Sagas.Orchestrations.ControlPlane.WebUI/js/orchestrator-catalog.js" asp-append-version="true"></script>

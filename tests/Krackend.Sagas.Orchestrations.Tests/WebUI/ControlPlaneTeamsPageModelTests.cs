@@ -31,7 +31,7 @@ public sealed class ControlPlaneTeamsPageModelTests
     public async Task UpsertTrimsInputAndReturnsPageWhenModelStateIsInvalid()
     {
         var service = new FakeTeamApplicationService();
-        var page = new TeamsIndexModel(service);
+        var page = new TeamsIndexModel(service).WithTempData();
         page.Input.Key = " sales-team ";
         page.Input.DisplayName = " Sales Team ";
         page.Input.Description = " Owns sales ";
@@ -65,6 +65,7 @@ public sealed class ControlPlaneTeamsPageModelTests
                 }
             }
         };
+        page.WithTempData();
         page.Input.Key = "team";
         page.Input.DisplayName = "Team";
 
@@ -77,7 +78,7 @@ public sealed class ControlPlaneTeamsPageModelTests
     public async Task UpsertIgnoresMemberAndCreateIdValidationState()
     {
         var service = new FakeTeamApplicationService();
-        var page = new TeamsIndexModel(service);
+        var page = new TeamsIndexModel(service).WithTempData();
         page.Input.Key = " platform ";
         page.Input.DisplayName = " Platform ";
         page.Input.Description = " Platform owners ";
@@ -97,7 +98,7 @@ public sealed class ControlPlaneTeamsPageModelTests
     public async Task SetActiveAndRemoveMemberDelegateAndRedirect()
     {
         var service = new FakeTeamApplicationService();
-        var page = new TeamsIndexModel(service);
+        var page = new TeamsIndexModel(service).WithTempData();
 
         var active = await page.OnPostSetIsActiveAsync("team-1", false);
         var remove = await page.OnPostRemoveMemberAsync("team-1", "user-1");
@@ -114,7 +115,7 @@ public sealed class ControlPlaneTeamsPageModelTests
     public async Task AddMemberTrimsInputAndReloadsSelectedTeamWhenInvalid()
     {
         var service = new FakeTeamApplicationService();
-        var page = new TeamsIndexModel(service);
+        var page = new TeamsIndexModel(service).WithTempData();
         page.MemberInput.TeamId = "team-1";
         page.MemberInput.ExternalUserId = " user-1 ";
         page.MemberInput.DisplayName = " User One ";
@@ -138,7 +139,7 @@ public sealed class ControlPlaneTeamsPageModelTests
     public async Task AddMemberIgnoresTeamFormValidationState()
     {
         var service = new FakeTeamApplicationService();
-        var page = new TeamsIndexModel(service);
+        var page = new TeamsIndexModel(service).WithTempData();
         page.MemberInput.TeamId = "team-1";
         page.MemberInput.ExternalUserId = " user-2 ";
         page.MemberInput.DisplayName = " User Two ";
@@ -158,7 +159,7 @@ public sealed class ControlPlaneTeamsPageModelTests
     public async Task MembersEndpointReturnsJsonRows()
     {
         var service = new FakeTeamApplicationService();
-        var page = new TeamsIndexModel(service);
+        var page = new TeamsIndexModel(service).WithTempData();
 
         var result = await page.OnGetMembersAsync("team-1");
 
@@ -174,7 +175,7 @@ public sealed class ControlPlaneTeamsPageModelTests
     public async Task MemberListClampsPageSizeAndTrimsSearch()
     {
         var service = new FakeTeamApplicationService();
-        var page = new TeamsIndexModel(service);
+        var page = new TeamsIndexModel(service).WithTempData();
 
         Assert.IsType<JsonResult>(await page.OnGetMemberListAsync("team-1", -2, 200, " User "));
         Assert.Equal(1, service.LastMemberSearch.PageNumber);
@@ -191,7 +192,7 @@ public sealed class ControlPlaneTeamsPageModelTests
         service.SearchMembers(Arg.Any<SearchTeamMembersQuery>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<ApplicationPagedResult<TeamMemberModel>>(
                 unsupported ? new NotSupportedException() : new InvalidOperationException()));
-        var page = new TeamsIndexModel(service);
+        var page = new TeamsIndexModel(service).WithTempData();
 
         var result = Assert.IsType<ObjectResult>(await page.OnGetMemberListAsync("team-1"));
         Assert.Equal(status, result.StatusCode);
@@ -201,7 +202,7 @@ public sealed class ControlPlaneTeamsPageModelTests
     public async Task ListUsesCatalogSearchAndPaging()
     {
         var service = new FakeTeamApplicationService();
-        var page = new TeamsIndexModel(service);
+        var page = new TeamsIndexModel(service).WithTempData();
 
         var result = await page.OnGetListAsync(2, 25, " sales ", "key", true);
 

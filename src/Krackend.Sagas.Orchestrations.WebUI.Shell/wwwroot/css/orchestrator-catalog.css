@@ -1,4 +1,6 @@
 .od-list-context { display:flex; align-items:center; gap:.75rem; min-height:2rem; margin-bottom:.5rem; font-size:.875rem; }
+.od-page-heading { margin:0 0 .75rem; }
+.od-page-heading h1 { margin:0; color:var(--z-text); font-size:1.25rem; font-weight:650; line-height:1.4; overflow-wrap:anywhere; }
 .od-list-context span { color:var(--od-muted, #64748b); }
 .od-runtime-live-context { justify-content:flex-end; }
 .od-panel:is([data-artifact-catalog], [data-design-node-catalog], .od-instances-panel) { padding:0; border:0; background:transparent; box-shadow:none; }

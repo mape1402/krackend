@@ -15,13 +15,15 @@ function history() {
         '[data-history-count]': field(''), '[data-history-clear]': field(''), '#historyGrid': field('')
     };
     const root = { dataset: { source: '/instances?handler=List', defaultFrom: '2026-10-01', detailTemplate: '/detail/__instance_id__' },
+        setAttribute() {},
         querySelector: selector => controls[selector] };
     const calls = [];
     let gridOptions, refreshes = 0;
     const api = { setGridOption(name) { if (name === 'datasource') refreshes++; }, destroy() {} };
     const agGrid = { themeQuartz: { withParams: () => ({}) }, createGrid(element, options) { gridOptions = options; return api; } };
-    const document = { querySelector: () => root, documentElement: {}, createElement: () => ({ setAttribute() {} }) };
+    const document = { readyState: 'loading', addEventListener() {}, querySelector: () => root, documentElement: {}, createElement: () => ({ setAttribute() {} }) };
     const window = { agGrid, KrackendInstanceInspector: { create: () => ({ open() {}, close() {} }) }, addEventListener(type, callback) { handlers[type] = callback; } };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../../src/Krackend.Sagas.Orchestrations.WebUI.Shell/wwwroot/js/orchestrator-catalog-ui.js'), 'utf8'), { window, document });
     const source = fs.readFileSync(path.join(__dirname, '../../../src/Krackend.Sagas.Orchestrations.Runtime.WebUI/wwwroot/js/orchestrator-runtime-history-ag-grid.js'), 'utf8');
     class MutationObserver { observe() {} disconnect() {} }
     vm.runInNewContext(source, { window, document, agGrid, MutationObserver, URL, AbortController, Date, setTimeout, clearTimeout,

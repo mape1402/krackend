@@ -1,7 +1,10 @@
 @page
 @using Zoorce.Web.UI.Foundation.Skeleton
 @model Krackend.Sagas.Orchestrations.Runtime.WebUI.Areas.OrchestratorRuntime.Pages.Health.IndexModel
-@{ ViewData["Title"] = "Runtime health"; }
+@{
+    ViewData["Title"] = "Runtime health";
+    ViewData["OrchestratorOwnsPageHeading"] = !Model.CanViewDiagnostics;
+}
 @section Head {
     <link rel="stylesheet" href="/_content/Krackend.Sagas.Orchestrations.Runtime.WebUI/css/orchestrator-runtime.css" asp-append-version="true" />
     <link rel="stylesheet" href="/_content/Krackend.Sagas.Orchestrations.Runtime.WebUI/css/runtime-health.css" asp-append-version="true" />

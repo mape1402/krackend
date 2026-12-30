@@ -90,6 +90,7 @@ public sealed class ControlPlanePageAuditResourceTests
         descriptor.RouteValues["page"] = pagePath;
         var pageContext = new PageContext(new ActionContext(http, new RouteData(), descriptor));
         page.PageContext = pageContext;
+        page.WithTempData();
         var handlerMethod = new HandlerMethodDescriptor { Name = "OnPostUpsertAsync" };
         var filters = new List<IFilterMetadata>();
         var context = new PageHandlerExecutingContext(pageContext, filters, handlerMethod,

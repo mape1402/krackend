@@ -202,6 +202,8 @@
 
 @section Scripts {
     <script src="~/_content/Krackend.Sagas.Orchestrations.Runtime.WebUI/js/orchestrator-runtime-design-nodes.js" asp-append-version="true"></script>
+    <script src="~/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-node-wizard-requests.js" asp-append-version="true"></script>
+    <script src="~/_content/Krackend.Sagas.Orchestrations.WebUI.Shell/js/orchestrator-node-wizard-persistence.js" asp-append-version="true"></script>
     <script>
         (() => {
             const setupModalElement = document.getElementById('designNodeSetupModal');
@@ -232,6 +234,7 @@
             let currentNode = null;
             let setupSequence = ['basic', 'policy', 'runtimeCredentials', 'designCredentials'];
             let setupStep = 'basic';
+            let activationConfirmation = null;
 
             const baseSequences = {
                 DesignPublishesToRuntime: ['basic', 'policy', 'runtimeCredentials'],
@@ -274,38 +277,31 @@
                 currentNode?.dataset.distributionMode ||
                 'HybridSync';
 
-            const postWizardForm = async (form, busyTitle, busyMessage) => {
-                if (!form) throw new Error('Wizard form is not available.');
-                const hideBusy = showBusy({ title: busyTitle, message: busyMessage });
-                try {
-                    const response = await fetch(form.action, {
-                        method: 'POST',
-                        body: new FormData(form),
-                        headers: {
-                            'X-Requested-With': 'XMLHttpRequest'
-                        }
-                    });
-                    const responseText = await response.text();
-                    let payload = {};
-                    if (responseText) {
-                        try {
-                            payload = JSON.parse(responseText);
-                        } catch {
-                            payload = { message: responseText };
-                        }
-                    }
+            const wizardRequests = new window.OrchestratorNodeWizardRequests({
+                fetch: (url, options) => fetch(url, options), createFormData: form => new FormData(form),
+                readNodeId: () => currentNode?.dataset.id, showBusy
+            });
+            const editableFormFields = id => [...document.getElementById(id).querySelectorAll('input[name],select[name],textarea[name]')]
+                .filter(field => field.type !== 'hidden');
+            const wizardPersistence = new window.OrchestratorNodeWizardPersistence({
+                dialog: setupModal, requests: wizardRequests, readNodeId: () => currentNode?.dataset.id,
+                confirmDiscard: options => window.OrchestratorMessages?.confirm?.(options) ?? false, baseUrl: location.href,
+                contracts: [
+                    { form: document.getElementById('setupBasicForm'), handler: 'WizardUpsert', identityField: 'Input.DesignNodeId',
+                        fields: { key: 'Input.Key', name: 'Input.Name', description: 'Input.Description' }, scopes: () => editableFormFields('setupBasicForm') },
+                    { form: document.getElementById('setupPolicyForm'), handler: 'WizardPolicy', identityField: 'Policy.DesignNodeId',
+                        fields: { distributionMode: 'Policy.DistributionMode' }, scopes: () => editableFormFields('setupPolicyForm') }
+                ]
+            });
+            const postWizardForm = (form, busyTitle, busyMessage) => wizardPersistence.post(form, busyTitle, busyMessage);
+            setupModalElement?.addEventListener('zoorce:dialog:close', event => {
+                if (event.target !== setupModalElement) return;
+                activationConfirmation = null;
+                wizardRequests.invalidate();
+                if (wizardPersistence.requiresReload || currentNode && !currentNode.isConnected) window.location.reload();
+            });
 
-                    if (!response.ok) {
-                        throw new Error(payload.message || 'The wizard operation failed.');
-                    }
-
-                    return payload;
-                } finally {
-                    hideBusy();
-                }
-            };
-
-            const showWizardError = error => notify({
+            const showWizardError = error => error?.name === 'StaleWizardResponseError' ? Promise.resolve() : notify({
                 title: 'Review the configuration',
                 message: error?.message || 'The wizard operation failed.',
                 type: 'error'
@@ -356,7 +352,7 @@
 
                 updateCardChrome();
                 fillReadOnlyFields(currentNode);
-                fillSetupFields(currentNode);
+                fillSetupFields(currentNode, false);
             };
 
             const applyCredentialVisibility = node => {
@@ -406,14 +402,16 @@
                 setValue('designNodeDescriptionInput', node?.dataset.description);
             };
 
-            const fillSetupFields = node => {
+            const fillSetupFields = (node, initialize = true) => {
                 const isNew = !node;
                 setText('designNodeSetupModal-title', isNew ? 'Create design node' : 'Configure design node');
                 setText('designNodeSetupSubtitle', isNew ? 'New Runtime-side Design node' : `${node.dataset.name || '-'} | ${node.dataset.key || '-'}`);
                 setValue('setupDesignNodeId', node?.dataset.id);
-                setValue('setupDesignNodeKey', node?.dataset.key);
-                setValue('setupDesignNodeName', node?.dataset.name);
-                setValue('setupDesignNodeDescription', node?.dataset.description);
+                if (initialize) {
+                    setValue('setupDesignNodeKey', node?.dataset.key);
+                    setValue('setupDesignNodeName', node?.dataset.name);
+                    setValue('setupDesignNodeDescription', node?.dataset.description);
+                }
                 setValue('setupPolicyDesignNodeId', node?.dataset.id);
                 setValue('setupGenerateDesignNodeId', node?.dataset.id);
                 setValue('credentialDesignNodeIdInput', node?.dataset.id);
@@ -422,7 +420,7 @@
                 setValue('setupStatusValue', 'Enabled');
 
                 const mode = node?.dataset.distributionMode || 'HybridSync';
-                document.querySelectorAll('#designNodeSetupModal input[name="Policy.DistributionMode"]').forEach(input => {
+                if (initialize) document.querySelectorAll('#designNodeSetupModal input[name="Policy.DistributionMode"]').forEach(input => {
                     input.checked = input.value === mode;
                 });
 
@@ -440,11 +438,13 @@
                 setText('setupOutboundKeyId', node?.dataset.outboundKeyId);
                 setText('setupOutboundCredentialImportedAt', node?.dataset.outboundCredentialImportedAt);
 
-                applySetupPolicy(mode);
+                applySetupPolicy(initialize ? mode : getSelectedMode());
             };
 
             const populateViewModal = node => {
                 if (!viewModal || !node) return;
+                if (setupModal && !setupModal.hidden) { setupModal.open?.(); return; }
+                wizardRequests.invalidate();
                 currentNode = node;
                 setText('designNodeViewModal-title', node.dataset.name);
                 setText('designNodeViewSubtitle', `${node.dataset.key || '-'} | ${node.dataset.distributionModeLabel || '-'}`);
@@ -454,6 +454,9 @@
 
             const populateSetupModal = node => {
                 if (!setupModal) return;
+                if (!setupModal.hidden) { setupModal.open?.(); return; }
+                try { wizardPersistence.prepare(); } catch (error) { void showWizardError(error); return; }
+                wizardRequests.invalidate();
                 currentNode = node || null;
                 fillSetupFields(currentNode);
                 showSetupStep('basic');
@@ -518,25 +521,39 @@
             };
 
             const enablePendingNodeIfReady = async () => {
-                if (currentNode?.dataset.status !== 'Pending') return;
+                if (currentNode?.dataset.status !== 'Pending') return true;
+                if (activationConfirmation || setupModal.hidden) return false;
 
                 if (!isCurrentNodeConfigured()) {
                     throw new Error('Complete the required credentials before enabling the design node.');
                 }
 
-                const payload = await postWizardForm(
-                    document.getElementById('setupStatusForm'),
-                    'Enabling design node',
-                    'Runtime is validating the completed configuration.');
-                updateCurrentNode(payload.node);
+                const confirmation = window.OrchestratorMessages?.confirm?.({
+                    title: 'Enable design node?',
+                    message: 'Enable this design node and finish setup?',
+                    confirmText: 'Enable',
+                    type: 'warning'
+                });
+                activationConfirmation = confirmation;
+                try {
+                    if (await confirmation !== true || activationConfirmation !== confirmation || setupModal.hidden) return false;
+                    if (setupModal.hasUnsavedChanges()) throw new Error('Save the remaining node edits before finishing the setup.');
+
+                    const payload = await postWizardForm(
+                        document.getElementById('setupStatusForm'),
+                        'Enabling design node',
+                        'Runtime is validating the completed configuration.');
+                    updateCurrentNode(payload.node);
+                    return true;
+                } finally {
+                    if (activationConfirmation === confirmation) activationConfirmation = null;
+                }
             };
 
             const completeSetup = async () => {
-                await enablePendingNodeIfReady();
-                setupModal?.close?.();
-                if (currentNode && !currentNode.isConnected) {
-                    window.location.reload();
-                }
+                if (setupModal.hasUnsavedChanges()) throw new Error('Save the remaining node edits before finishing the setup.');
+                if (await enablePendingNodeIfReady() !== true) return;
+                await setupModal?.close?.();
             };
 
             const moveNextOrClose = async () => {
