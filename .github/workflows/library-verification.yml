@@ -23,8 +23,12 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
     env:
       PACKAGE_VERSION: ${{ !inputs.verify-release && format('0.0.0-verify.{0}.{1}', github.run_id, github.run_attempt) || '' }}
+      NuGetPackageSourceCredentials_elysium: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
     steps:
       - uses: actions/checkout@v4
         with:
