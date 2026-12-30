@@ -4,6 +4,10 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Krackend.Sagas.Orchestrations.ControlPlane.Api;
+using Krackend.Sagas.Orchestrations.Abstractions.Primitives;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
+using Krackend.Sagas.Orchestrations.ControlPlane.Design.Storage;
+using Krackend.Sagas.Orchestrations.ControlPlane.Security.Storage;
 using Krackend.Sagas.Orchestrations.ControlPlane.Api.Auditing;
 using Krackend.Sagas.Orchestrations.ControlPlane.Auditing;
 using Krackend.Sagas.Orchestrations.Abstractions.Distribution;
@@ -26,6 +30,7 @@ namespace Krackend.Sagas.Orchestrations.Tests.Security;
 /// <summary>Verifies audit identities at the actual Control Plane HTTP boundary before service effects.</summary>
 public sealed class ControlPlaneApiActorTests
 {
+    private const string OwnedReviewId = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
     [Fact]
     public async Task CorrelatedExportWorksWithAndWithoutOptionalIdentitySource()
     {
@@ -85,11 +90,11 @@ public sealed class ControlPlaneApiActorTests
 
         var reviewer = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim("oid", "reviewer-1"), new Claim(ClaimTypes.Role, "Reviewer")], "test"));
-        await using (var host = await BuildHostAsync(reviewer, authorizationAdapter: adapter))
+        await using (var host = await BuildHostAsync(reviewer, authorizationAdapter: adapter, withOwnership: true))
         {
             host.Reviews.Approve(Arg.Any<CPDesign.ApproveOrchestrationVersionReviewCommand>(), Arg.Any<CancellationToken>())
                 .Returns(true);
-            using var response = await SendAsync(host.App, "approve", "forged-reviewer");
+            using var response = await SendAsync(host.App, "approve", "forged-reviewer", OwnedReviewId);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             await host.Reviews.Received(1).Approve(Arg.Any<CPDesign.ApproveOrchestrationVersionReviewCommand>(),
                 Arg.Any<CancellationToken>());
@@ -506,7 +511,7 @@ public sealed class ControlPlaneApiActorTests
     private static async Task<Host> BuildHostAsync(ClaimsPrincipal principal, bool requireAuthentication = true,
         IOperationAuditStore auditStore = null, IOperationAuditResourceReferenceProvider references = null,
         IIdentityAuditSource identitySource = null, bool allowAuditRead = false,
-        IKrackendAuthorizationAdapter authorizationAdapter = null)
+        IKrackendAuthorizationAdapter authorizationAdapter = null, bool withOwnership = false)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -515,6 +520,33 @@ public sealed class ControlPlaneApiActorTests
         {
             builder.Services.AddKrackendAuthorization();
             builder.Services.AddSingleton(authorizationAdapter);
+        }
+        if (withOwnership)
+        {
+            var resource = new Id(Ulid.Parse(OwnedReviewId));
+            var ownerTeam = Id.New();
+            var reviewRecords = Substitute.For<IOrchestrationVersionReviewRepository>();
+            reviewRecords.GetById(resource, Arg.Any<CancellationToken>()).Returns(new OrchestrationVersionReview
+            {
+                Id = resource, OrchestrationVersionId = resource
+            });
+            var versionRecords = Substitute.For<IOrchestrationVersionRepository>();
+            versionRecords.GetById(resource, Arg.Any<CancellationToken>()).Returns(new OrchestrationVersion
+            {
+                Id = resource, OrchestrationDefinitionId = resource, Checksum = new Checksum("fixture"), CreatedBy = "creator"
+            });
+            var definitionRecords = Substitute.For<IOrchestrationDefinitionRepository>();
+            definitionRecords.GetById(resource, Arg.Any<CancellationToken>()).Returns(new OrchestrationDefinition
+            {
+                Id = resource, OwnerTeamId = ownerTeam, Key = "orders", Name = "Orders", CreatedBy = "creator"
+            });
+            var members = Substitute.For<ITeamMemberRepository>();
+            members.Exists(ownerTeam, "reviewer-1", Arg.Any<CancellationToken>()).Returns(true);
+            builder.Services.AddKrackendControlPlaneOwnership();
+            builder.Services.AddSingleton(reviewRecords);
+            builder.Services.AddSingleton(versionRecords);
+            builder.Services.AddSingleton(definitionRecords);
+            builder.Services.AddSingleton(members);
         }
         if (auditStore is not null) builder.Services.AddSingleton(auditStore);
         if (identitySource is not null) builder.Services.AddSingleton(identitySource);
@@ -546,7 +578,8 @@ public sealed class ControlPlaneApiActorTests
         return new Host(app, reviews, versions, releases, delivery, teams, definitions);
     }
 
-    private static async Task<HttpResponseMessage> SendAsync(WebApplication app, string operation, string actor = "forged-actor")
+    private static async Task<HttpResponseMessage> SendAsync(WebApplication app, string operation, string actor = "forged-actor",
+        string reviewId = "review")
     {
         var path = operation switch
         {
@@ -556,7 +589,7 @@ public sealed class ControlPlaneApiActorTests
             "abandon" => "/design/versions/version/abandon",
             "team-status" => "/security/teams/team/status",
             "activate" or "deactivate" => $"/design/orchestrations/definition/{operation}",
-            _ => $"/design/reviews/review/{operation}"
+            _ => $"/design/reviews/{reviewId}/{operation}"
         };
         object body = operation == "release"
             ? new CPDistribution.CreateReleaseInput("artifact", actor, "Direct", ["node"], "notes")
