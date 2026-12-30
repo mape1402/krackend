@@ -45,6 +45,11 @@ version properties. In protected mode, an unrestricted owner-team scope is produ
 only by the ownership service's explicit bypass decision. Legacy hosts without the
 action authorization service keep their existing behavior.
 
+The optional identity-audit reader uses the host's WolfAuth audit store when
+available. Authentication-only hosts can omit a local identity store and retain
+operation-only export; the reader contributes no identity events in that mode.
+This keeps Runtime-only host registration independent of Control Plane storage.
+
 ## WolfAuth adapter
 
 Configure WolfAuth's subject resolver and evaluator in the host, then call
