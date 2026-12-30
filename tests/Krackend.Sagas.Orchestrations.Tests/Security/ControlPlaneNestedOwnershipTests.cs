@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 
@@ -25,6 +26,47 @@ namespace Krackend.Sagas.Orchestrations.Tests.Security;
 /// <summary>Checks ownership at the authenticated HTTP boundary of a nested design resource.</summary>
 public sealed class ControlPlaneNestedOwnershipTests
 {
+    [Theory]
+    [InlineData("ownership", false)]
+    [InlineData("members", false)]
+    [InlineData("definitions", false)]
+    [InlineData("ownership", true)]
+    [InlineData("members", true)]
+    [InlineData("definitions", true)]
+    public async Task IncompleteProtectedApiDeniesCatalogAndNestedReads(string missing, bool nested)
+    {
+        var orchestrations = Substitute.For<IOrchestrationApplicationService>();
+        var versions = Substitute.For<IOrchestrationVersionApplicationService>();
+        var builder = WebApplication.CreateBuilder();
+        builder.Host.UseDefaultServiceProvider(options => options.ValidateOnBuild = false);
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, "subject"), new Claim("permission", "krackend.view")], "test")));
+        builder.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, PrincipalHandler>("test", _ => { });
+        builder.Services.AddAuthorization();
+        if (missing == "ownership") builder.Services.AddKrackendAuthorization();
+        else builder.Services.AddKrackendControlPlaneOwnership();
+        if (missing != "members") builder.Services.AddSingleton(Substitute.For<ITeamMemberRepository>());
+        if (missing != "definitions") builder.Services.AddSingleton(Substitute.For<IOrchestrationDefinitionRepository>());
+        builder.Services.AddSingleton<IKrackendAuthorizationAdapter, ClaimGrantAdapter>();
+        builder.Services.AddSingleton(orchestrations);
+        builder.Services.AddSingleton(versions);
+        await using var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapKrackendOrchestrationsControlPlaneApi();
+        await app.StartAsync();
+
+        var route = nested ? $"/api/v1/control-plane/design/versions/{Id.New()}"
+            : "/api/v1/control-plane/design/orchestrations?pageNumber=1&pageSize=25&descending=false";
+        using var response = await app.GetTestClient().GetAsync(route);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.DoesNotContain("totalCount", await response.Content.ReadAsStringAsync());
+        Assert.Empty(orchestrations.ReceivedCalls());
+        Assert.Empty(versions.ReceivedCalls());
+    }
+
     [Theory]
     [InlineData(true, false, HttpStatusCode.OK)]
     [InlineData(false, false, HttpStatusCode.NotFound)]

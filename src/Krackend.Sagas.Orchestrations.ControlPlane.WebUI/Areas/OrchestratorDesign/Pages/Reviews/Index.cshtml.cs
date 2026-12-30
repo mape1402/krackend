@@ -4,6 +4,7 @@ using Krackend.Sagas.Orchestrations.ControlPlane.Application.Design;
 using Krackend.Sagas.Orchestrations.ControlPlane.Design.Core;
 using Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Authorization;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
+using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
 
 namespace Krackend.Sagas.Orchestrations.ControlPlane.WebUI.Design.Areas.OrchestratorDesign.Pages.Reviews;
 
@@ -15,18 +16,21 @@ public sealed class IndexModel : PageModel
     private readonly IOrchestrationVersionApplicationService _versionService;
     private readonly IOrchestrationApplicationService _orchestrationService;
     private readonly KrackendOrchestrationOwnershipService _ownership;
+    private readonly KrackendAuthorizationService _authorization;
 
     /// <summary>Initializes a new instance.</summary>
     public IndexModel(
         IOrchestrationVersionReviewApplicationService reviewService,
         IOrchestrationVersionApplicationService versionService,
         IOrchestrationApplicationService orchestrationService,
-        KrackendOrchestrationOwnershipService ownership = null)
+        KrackendOrchestrationOwnershipService ownership = null,
+        KrackendAuthorizationService authorization = null)
     {
         _reviewService = reviewService ?? throw new ArgumentNullException(nameof(reviewService));
         _versionService = versionService ?? throw new ArgumentNullException(nameof(versionService));
         _orchestrationService = orchestrationService ?? throw new ArgumentNullException(nameof(orchestrationService));
         _ownership = ownership;
+        _authorization = authorization;
     }
 
     /// <summary>Displays the review catalog; records are loaded on demand.</summary>
@@ -36,6 +40,7 @@ public sealed class IndexModel : PageModel
     public async Task<IActionResult> OnGetListAsync([FromQuery(Name = "page")] int page = 1, int pageSize = 25,
         string search = null, string sort = null, bool descending = false, CancellationToken cancellationToken = default)
     {
+        if (_authorization is not null && _ownership is null) return StatusCode(503);
         try
         {
             var visibleOwnerTeamIds = _ownership is null ? null

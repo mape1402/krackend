@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Auditing;
 using Krackend.Sagas.Orchestrations.ControlPlane.Application.Authorization;
 using Krackend.Sagas.Orchestrations.Abstractions.Authorization;
@@ -25,6 +26,7 @@ public static class ServiceCollectionExtensions
         DistributionApplicationServices.AddOrchestratorDistributionApplication(services);
         SecurityApplicationServices.AddOrchestratorSecurityApplication(services);
         services.AddHttpContextAccessor();
+        services.TryAddSingleton(new ControlPlaneApplicationRegistration());
         if (services.Any(descriptor => descriptor.ServiceType == typeof(KrackendAuthorizationService)))
             services.AddKrackendControlPlaneOwnership();
         return services;

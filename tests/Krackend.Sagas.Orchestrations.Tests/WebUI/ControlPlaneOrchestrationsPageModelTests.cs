@@ -33,9 +33,13 @@ public sealed class ControlPlaneOrchestrationsPageModelTests
         var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
         adapter.CanAsync(Arg.Any<KrackendAuthorizationRequest>(), Arg.Any<CancellationToken>())
             .Returns(call => ValueTask.FromResult(call.Arg<KrackendAuthorizationRequest>().Permission == "krackend.view"));
+        var authorization = new KrackendAuthorizationService(adapter);
+        var ownership = new KrackendOrchestrationOwnershipService(authorization,
+            new ClaimsKrackendSubjectIdentityResolver(), Substitute.For<ITeamMemberRepository>(),
+            Substitute.For<IOrchestrationDefinitionRepository>());
         var page = new OrchestrationsIndexPageModel(
             fixture.OrchestrationService, fixture.DomainService, fixture.TeamService,
-            new KrackendAuthorizationService(adapter));
+            authorization, ownership);
         page.PageContext = new PageContext
         {
             HttpContext = new DefaultHttpContext
@@ -64,9 +68,13 @@ public sealed class ControlPlaneOrchestrationsPageModelTests
         var adapter = Substitute.For<IKrackendAuthorizationAdapter>();
         adapter.CanAsync(Arg.Any<KrackendAuthorizationRequest>(), Arg.Any<CancellationToken>())
             .Returns(call => ValueTask.FromResult(call.Arg<KrackendAuthorizationRequest>().Permission == "krackend.view"));
+        var authorization = new KrackendAuthorizationService(adapter);
+        var ownership = new KrackendOrchestrationOwnershipService(authorization,
+            new ClaimsKrackendSubjectIdentityResolver(), Substitute.For<ITeamMemberRepository>(),
+            Substitute.For<IOrchestrationDefinitionRepository>());
         var page = new OrchestrationDetailsPageModel(
             fixture.OrchestrationService, fixture.VersionService, fixture.ReviewService, fixture.PackageService,
-            fixture.StageService, fixture.TaskService, fixture.TriggerService, new KrackendAuthorizationService(adapter));
+            fixture.StageService, fixture.TaskService, fixture.TriggerService, authorization, ownership);
         page.PageContext = new PageContext
         {
             HttpContext = new DefaultHttpContext
