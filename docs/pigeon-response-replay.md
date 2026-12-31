@@ -2,7 +2,8 @@
 
 ## Explicit consumer participation
 
-Configure completion replay for the exact Pigeon topic, version and subscription:
+Configure terminal rejection callbacks and completion replay for the exact Pigeon
+topic, version and subscription:
 
 ```csharp
 pigeon.ForConsumer("orders", SemanticVersion.Default, "billing")
@@ -16,10 +17,11 @@ Spider extension alone cannot identify a route during a terminal inbox decision.
 Configure each participating route once. Enabling one subscription does not
 enable other subscriptions, topics or versions in the host.
 
-The global observer continues to handle terminal rejections. Completed duplicate
-decisions on routes without this explicit opt-in emit no orchestration callback,
-even when incoming orchestration metadata or retained response data is present.
-Inbox completion alone is never proof of orchestration participation.
+Terminal rejections and completed duplicate decisions on routes without this
+explicit opt-in emit no orchestration callback, even when incoming orchestration
+metadata, a reply address or retained response data is present. The integration
+does not register a global terminal observer. Inbox completion alone is never
+proof of orchestration participation.
 
 The Pigeon orchestration client retains the original logical callback response
 after its producer accepts publication. Non-null responses use the configured

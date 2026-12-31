@@ -187,13 +187,10 @@ public sealed class PigeonClientOutboxIntegrationTests
             var observers = scope.ServiceProvider.GetServices<IConsumeDecisionObserver>()
                 .Where(observer => observer.GetType().Name == "KrackendPigeonConsumeDecisionObserver")
                 .ToArray();
-            IConsumeDecisionObserver observer = Assert.Single(observers);
-            if (kind == PigeonConsumeOutcomeKind.AlreadyProcessed)
-            {
-                var replayType = observer.GetType().Assembly.GetType(
-                    "Krackend.Sagas.Orchestrations.Client.Messaging.Pigeon.KrackendPigeonReplayDecisionObserver", true)!;
-                observer = (IConsumeDecisionObserver)scope.ServiceProvider.GetRequiredService(replayType);
-            }
+            Assert.Empty(observers);
+            var replayType = typeof(PigeonOrchestrationConsumerRouteExtensions).Assembly.GetType(
+                "Krackend.Sagas.Orchestrations.Client.Messaging.Pigeon.KrackendPigeonReplayDecisionObserver", true)!;
+            var observer = (IConsumeDecisionObserver)scope.ServiceProvider.GetRequiredService(replayType);
             var context = new ConsumeContext();
             var metadata = new OrchestrationMessageMetadata
             {
