@@ -26,5 +26,8 @@ the opted-in route replays the business payload, while an unconfigured consumer
 does not emit a callback. A concurrent-consumer case enables one subscription
 and leaves another passive, then checks separate inbox completion, one execution
 per handler, unchanged business data, and the retry's current attempt.
-The regular adapter tests additionally cover unavailable/corrupt snapshots,
-original failures, publishing failures, rejected deliveries and scope restoration.
+The same route opt-in also controls terminal rejection callbacks. Passive
+consumers do not publish a failure merely because incoming metadata contains a
+reply address. The regular adapter tests cover typed and transport rejections
+across enabled/passive concurrent routes, outbox delivery, unavailable/corrupt
+snapshots, original failures, publishing failures and scope restoration.

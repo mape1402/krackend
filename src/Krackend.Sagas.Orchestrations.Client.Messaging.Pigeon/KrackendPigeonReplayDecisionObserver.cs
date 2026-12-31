@@ -2,7 +2,7 @@ namespace Krackend.Sagas.Orchestrations.Client.Messaging.Pigeon;
 
 using global::Pigeon.Messaging.Consuming.Dispatching;
 
-/// <summary>Replays completed responses only for an explicitly opted-in consumer route.</summary>
+/// <summary>Publishes terminal and replay callbacks only for an explicitly opted-in consumer route.</summary>
 internal sealed class KrackendPigeonReplayDecisionObserver : IConsumeDecisionObserver
 {
     private readonly KrackendPigeonConsumeDecisionObserver _completionPublisher;
@@ -19,6 +19,10 @@ internal sealed class KrackendPigeonReplayDecisionObserver : IConsumeDecisionObs
             observation.Result.Outcome?.Kind == PigeonConsumeOutcomeKind.AlreadyProcessed)
         {
             await _completionPublisher.PublishAlreadyProcessedAsync(observation, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            await _completionPublisher.ObserveAsync(observation, cancellationToken).ConfigureAwait(false);
         }
     }
 }
