@@ -475,7 +475,7 @@ public sealed class AdaptersAndContractsTests
             Krackend.Sagas.Orchestrations.Client.Messaging.Pigeon.ServiceCollectionExtensions.AddPigeon(builder, configuration, _ => { }, null!));
 
         var returned = Krackend.Sagas.Orchestrations.Client.Messaging.Pigeon.ServiceCollectionExtensions.AddPigeon(builder);
-        Assert.Single(services, descriptor =>
+        Assert.DoesNotContain(services, descriptor =>
             descriptor.ServiceType.Name == "IConsumeDecisionObserver" &&
             descriptor.ImplementationType?.Name == "KrackendPigeonConsumeDecisionObserver");
         var configured = Krackend.Sagas.Orchestrations.Client.Messaging.Pigeon.ServiceCollectionExtensions.AddPigeon(
@@ -497,9 +497,10 @@ public sealed class AdaptersAndContractsTests
         Assert.Contains(services, descriptor =>
             descriptor.ServiceType.Name == "IPublishInterceptor" &&
             descriptor.ImplementationType?.Name == "KrackendClientPublishInterceptor");
-        Assert.Contains(services, descriptor =>
-            descriptor.ImplementationType?.Name == "KrackendPigeonConsumeDecisionObserver");
         Assert.Single(services, descriptor =>
+            descriptor.ServiceType.Name == "KrackendPigeonConsumeDecisionObserver" &&
+            descriptor.Lifetime == ServiceLifetime.Scoped);
+        Assert.DoesNotContain(services, descriptor =>
             descriptor.ServiceType.Name == "IConsumeDecisionObserver" &&
             descriptor.ImplementationType?.Name == "KrackendPigeonConsumeDecisionObserver");
     }
