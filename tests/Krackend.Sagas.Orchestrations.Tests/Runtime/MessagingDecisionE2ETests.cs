@@ -54,13 +54,17 @@ public sealed class MessagingDecisionE2ETests
         services.Replace(ServiceDescriptor.Scoped<IOrchestrationClientPublisher, RecordingOrchestrationClientPublisher>());
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
-        var globalObserver = scope.ServiceProvider.GetServices<IConsumeDecisionObserver>()
-            .Single(x => x.GetType().Name == "KrackendPigeonConsumeDecisionObserver");
-        var replayObserverType = globalObserver.GetType().Assembly.GetType(
+        Assert.DoesNotContain(scope.ServiceProvider.GetServices<IConsumeDecisionObserver>(),
+            observer => observer.GetType().Name == "KrackendPigeonConsumeDecisionObserver");
+        var adapterAssembly = typeof(Krackend.Sagas.Orchestrations.Client.Messaging.Pigeon.ServiceCollectionExtensions).Assembly;
+        var completionPublisherType = adapterAssembly.GetType(
+            "Krackend.Sagas.Orchestrations.Client.Messaging.Pigeon.KrackendPigeonConsumeDecisionObserver", true)!;
+        var completionPublisher = scope.ServiceProvider.GetRequiredService(completionPublisherType);
+        var replayObserverType = adapterAssembly.GetType(
             "Krackend.Sagas.Orchestrations.Client.Messaging.Pigeon.KrackendPigeonReplayDecisionObserver", true)!;
         var observer = (IConsumeDecisionObserver)Activator.CreateInstance(
             replayObserverType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-            binder: null, args: [globalObserver], culture: null)!;
+            binder: null, args: [completionPublisher], culture: null)!;
         var context = new ConsumeContext();
         var field = typeof(ConsumeContext).GetField("_metadata", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var metadata = (ConcurrentDictionary<string, object>)field.GetValue(context)!;
@@ -84,7 +88,6 @@ public sealed class MessagingDecisionE2ETests
 
         var publisher = (RecordingOrchestrationClientPublisher)scope.ServiceProvider.GetRequiredService<IOrchestrationClientPublisher>();
         var observation = new ConsumeDecisionObservation(context, decision);
-        await globalObserver.ObserveAsync(observation, CancellationToken.None);
         Assert.Equal(0, publisher.PublishCount);
         await observer.ObserveAsync(observation, CancellationToken.None);
 
